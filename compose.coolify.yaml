@@ -1,0 +1,78 @@
+# Coolify deployment (Docker Compose resource). Images are built by .github/workflows/build-images.yml.
+#
+# Domains (set in Coolify per service):
+#   scheduler → https://curator.tlis.sk            the web app
+#   icecast   → https://curator.tlis.sk/stream     streams: /stream/<name>.mp3 (Coolify strips the /stream prefix)
+# Traefik picks the longer path first, so /stream/* goes to Icecast and everything else to the app.
+#
+# Env vars to set in Coolify (secrets stay in Coolify, never in the repo):
+#   ICECAST_SOURCE_PASSWORD, ICECAST_RELAY_PASSWORD, ICECAST_ADMIN_USERNAME, ICECAST_ADMIN_PASSWORD,
+#   HARBOR_SOURCE_PASSWORD, SCHEDULER_TOKEN
+#   optional: IMAGE_TAG (default latest), HARBOR_PORT (default 8100), STREAMS (default tlis)
+services:
+  icecast:
+    image: ghcr.io/tlis-radio/streamserver-icecast:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    expose:
+      - "8000"
+    environment:
+      ICECAST_SOURCE_PASSWORD: ${ICECAST_SOURCE_PASSWORD}
+      ICECAST_RELAY_PASSWORD: ${ICECAST_RELAY_PASSWORD}
+      ICECAST_ADMIN_USERNAME: ${ICECAST_ADMIN_USERNAME:-admin}
+      ICECAST_ADMIN_PASSWORD: ${ICECAST_ADMIN_PASSWORD}
+      ICECAST_HOSTNAME: ${ICECAST_HOSTNAME:-curator.tlis.sk}
+      ICECAST_MAX_CLIENTS: ${ICECAST_MAX_CLIENTS:-420}
+      ICECAST_MAX_SOURCES: ${ICECAST_MAX_SOURCES:-5}
+      # trust X-Forwarded-For from Coolify's Traefik so listener stats get real IPs
+      ICECAST_TRUSTED_PROXY: ${ICECAST_TRUSTED_PROXY:-coolify-proxy}
+    labels:
+      com.pctracker.project: tlis-streamserver
+
+  liquidsoap:
+    image: ghcr.io/tlis-radio/streamserver-liquidsoap:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    ports:
+      - "${HARBOR_PORT:-8100}:8100" # the studio streams in here (harbor /studio.mp3, /extra.mp3)
+    environment:
+      ICECAST_SOURCE_PASSWORD: ${ICECAST_SOURCE_PASSWORD}
+      HARBOR_SOURCE_PASSWORD: ${HARBOR_SOURCE_PASSWORD}
+      SCHEDULER_URL: http://scheduler:3000
+      SCHEDULER_TOKEN: ${SCHEDULER_TOKEN}
+      SCHEDULER_STREAM: tlis
+    volumes:
+      - fallback-music:/music
+      - replay:/replay
+      - scheduler-data:/data:ro
+    depends_on:
+      - icecast
+      - scheduler
+    labels:
+      com.pctracker.project: tlis-streamserver
+
+  scheduler:
+    image: ghcr.io/tlis-radio/streamserver-scheduler:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    expose:
+      - "3000"
+    environment:
+      CMS_URL: ${CMS_URL:-https://cms.tlis.sk}
+      ICECAST_URL: http://icecast:8000
+      ICECAST_ADMIN_USERNAME: ${ICECAST_ADMIN_USERNAME:-admin}
+      ICECAST_ADMIN_PASSWORD: ${ICECAST_ADMIN_PASSWORD}
+      SCHEDULER_TOKEN: ${SCHEDULER_TOKEN}
+      STREAMS: ${STREAMS:-tlis}
+    volumes:
+      - scheduler-data:/data
+    labels:
+      com.pctracker.project: tlis-streamserver
+
+volumes:
+  fallback-music:
+    labels:
+      com.pctracker.project: tlis-streamserver
+  replay:
+    labels:
+      com.pctracker.project: tlis-streamserver
+  scheduler-data:
+    labels:
+      com.pctracker.project: tlis-streamserver

@@ -1,0 +1,34 @@
+// Rule validation: DAY, TIME, LENGTH, REPEAT (+ priority, optional until).
+import { db, schema } from '@/db';
+import { HttpError } from './auth';
+import { expiryFor } from './schedule';
+import { streamOf } from './streams';
+
+export interface RuleInput {
+  segmentId: number; name?: string; stream?: string;
+  days?: number[]; date?: string | null; // weekly: ISO weekdays 1..7; once: YYYY-MM-DD
+  startMinute: number; lengthMin: number;
+  repeat: 'weekly' | 'once'; priority?: number;
+  until?: number | null; // weekly only, ms
+}
+
+export function ruleValues(b: RuleInput) {
+  const repeat = b.repeat === 'once' ? 'once' : 'weekly';
+  const days = [...new Set((b.days ?? []).map(Number).filter((d) => d >= 1 && d <= 7))].sort();
+  const startMinute = Math.round(Number(b.startMinute));
+  const lengthMin = Math.round(Number(b.lengthMin));
+  if (!(startMinute >= 0 && startMinute < 1440)) throw new HttpError(400, 'Zlý čas začiatku.');
+  if (!(lengthMin >= 1 && lengthMin <= 24 * 60)) throw new HttpError(400, 'Dĺžka musí byť 1 až 1440 minút.');
+  if (repeat === 'weekly' && !days.length) throw new HttpError(400, 'Vyber aspoň jeden deň.');
+  if (repeat === 'once' && !/^\d{4}-\d{2}-\d{2}$/.test(b.date ?? '')) throw new HttpError(400, 'Vyber dátum.');
+  // the Default runs at priority 0, so every rule is at least 1
+  const priority = Math.max(1, Math.min(1000, Math.round(Number(b.priority ?? 1))));
+  const date = repeat === 'once' ? b.date! : null;
+  const v = {
+    segmentId: Number(b.segmentId), stream: streamOf(b.stream), name: (b.name ?? '').trim().slice(0, 40) || 'Pravidlo',
+    days: JSON.stringify(repeat === 'weekly' ? days : []), date, startMinute, lengthMin, repeat, priority,
+  } as const;
+  return { ...v, expiresAt: expiryFor({ repeat, date, startMinute, lengthMin, expiresAt: repeat === 'weekly' ? b.until ?? null : null }) };
+}
+
+export const allRules = () => db().select().from(schema.rules).all();

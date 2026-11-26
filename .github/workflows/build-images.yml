@@ -1,0 +1,51 @@
+name: Build streamserver images
+
+# Builds icecast, liquidsoap and scheduler (curator) images to ghcr.io/tlis-radio/streamserver-<name>.
+# Tags: main → latest, any other branch → its name (feat/dj-scheduler → feat-dj-scheduler), plus the commit sha.
+# Optional redeploy: set repo secrets DEPLOY_URL (Coolify .../api/v1/deploy), DEPLOY_ID (resource uuid), DEPLOY_SECRET.
+
+on:
+  push:
+    branches: [ "main", "dev", "feat/**" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        service: [ icecast, liquidsoap, scheduler ]
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Log in to GitHub Container Registry
+      run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
+
+    - name: Build and push
+      run: |
+        IMAGE=ghcr.io/${{ github.repository_owner }}/streamserver-${{ matrix.service }}
+        BRANCH="${GITHUB_REF_NAME//\//-}"
+        TAG=$([ "$GITHUB_REF_NAME" = "main" ] && echo latest || echo "$BRANCH")
+        docker build ./${{ matrix.service }} \
+          --label org.opencontainers.image.source=https://github.com/${{ github.repository }} \
+          --tag $IMAGE:$TAG \
+          --tag $IMAGE:${{ github.sha }}
+        docker push $IMAGE:$TAG
+        docker push $IMAGE:${{ github.sha }}
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+    - name: Redeploy on Coolify
+      env:
+        DEPLOY_URL: ${{ secrets.DEPLOY_URL }}
+        DEPLOY_ID: ${{ secrets.DEPLOY_ID }}
+        DEPLOY_SECRET: ${{ secrets.DEPLOY_SECRET }}
+      run: |
+        if [ -z "$DEPLOY_URL" ] || [ -z "$DEPLOY_ID" ]; then echo "No deploy secrets, skipping."; exit 0; fi
+        curl -fsS -X POST "$DEPLOY_URL?uuid=$DEPLOY_ID&force=false" -H "Authorization: Bearer $DEPLOY_SECRET"

@@ -1,0 +1,6 @@
+# scripts run inside Linux containers: keep LF even on Windows checkouts
+*.sh text eol=lf
+*.liq text eol=lf
+crontab text eol=lf
+*.conf text eol=lf
+*.xml text eol=lf

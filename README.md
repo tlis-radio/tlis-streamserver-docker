@@ -5,6 +5,9 @@ This repository contains the TLIS streamserver in the form of Docker microservic
 1. Icecast (audio stream server)
 2. Liquidsoap (fallback stream generator)
 3. Filebrowser (for managing fallback audio files)
+4. Scheduler, "TLIS Kurátor" (web calendar that tells liquidsoap what to play, plus listener statistics). See [scheduler/README.md](scheduler/README.md)
+
+Deployment on Coolify uses `compose.coolify.yaml` with the images built by `.github/workflows/build-images.yml`.
 
 ## Setup guide
 

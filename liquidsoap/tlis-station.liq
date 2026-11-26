@@ -72,6 +72,40 @@ end
 
 thread.run(every=60., queue_scheduled_audio)
 
+# curator (scheduler web app): it decides what plays from the calendar (segments, rules, priorities, Default).
+# We ask it for the next item; it answers with an annotated request URI, or 204 when it has nothing
+# (then the time-of-day folders below play, as before).
+scheduler_url = environment.get(default="http://scheduler:3000", "SCHEDULER_URL")
+scheduler_token = environment.get(default="", "SCHEDULER_TOKEN")
+scheduler_stream = environment.get(default="tlis", "SCHEDULER_STREAM")
+scheduler_headers = [("Authorization", "Bearer #{scheduler_token}")]
+
+def scheduler_next()
+    try
+        resp = http.get(timeout=5.0, headers=scheduler_headers, "#{scheduler_url}/api/liquidsoap/next?stream=#{scheduler_stream}")
+        if resp.status_code == 200 then
+            let json.parse (item : {uri: string}) = resp
+            log.info(label="curator", "next: #{item.uri}")
+            request.create(item.uri)
+        else
+            null
+        end
+    catch err do
+        log.important(label="curator", "next failed: #{err.kind}: #{err.message}")
+        null
+    end
+end
+
+curator = request.dynamic(id="curator", retry_delay=5.0, scheduler_next)
+
+# tell the curator when its item really went on air, so its timing estimates stay right
+curator.on_track(synchronous=false, fun (m) -> begin
+    log_id = m["tlis_log_id"]
+    if log_id != "" then
+        ignore(http.post(timeout=5.0, headers=scheduler_headers, data="", "#{scheduler_url}/api/liquidsoap/played?log_id=#{log_id}"))
+    end
+end)
+
 # select tracks from playlists based on time of day
 fallback_music = switch([
     ({ 0h-6h }, play0006),
@@ -83,11 +117,16 @@ fallback_music = switch([
 # add jingles
 fallback_rotation = rotate(weights=[1,3],[jingles, fallback_music])
 
-# add scheduled audio to fallback rotation
+# add scheduled audio to fallback rotation:
+#   1. one-off files from planovane_relacie/scheduled.json
+#   2. the curator (calendar segments, Default)
+#   3. the old time-of-day folders, if the curator is down or has nothing
+# track_sensitive: a switch always waits for the current song to end
 fallback_rotation = fallback(
     track_sensitive=true,
     [
         schedule_queue,
+        curator,
         fallback_rotation
     ]
 )

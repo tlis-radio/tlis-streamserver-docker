@@ -1,0 +1,129 @@
+// SQLite schema (drizzle). After changing it run `npm run db:generate` to write a migration into ./drizzle.
+//
+//   users            everyone who logged in through the CMS (Directus); only id/name/role are kept
+//   role_permissions which Directus roles may use the app (set by an admin on the settings screen)
+//   tracks           audio files in the library volume: songs and jingles, with duration and last played time
+//   segments         a named block of music, e.g. "Chill Music": its songs, its jingles, start/end jingle, jingle ratio.
+//                    One of them is the Default (is_default): it runs 24/7 below every rule.
+//   segment_tracks   which tracks belong to a segment (role = song | jingle); `position` is unused for now
+//                    (shuffle only) but kept so a "play in order" mode can be added without a migration of the data
+//   rules            when a segment plays: days + start time + length + repeat (weekly | once) + priority
+//   play_log         every item the scheduler handed to liquidsoap, and when it actually started
+import { sqliteTable, text, integer, primaryKey, index } from 'drizzle-orm/sqlite-core';
+
+export const users = sqliteTable('users', {
+  id: text('id').primaryKey(), // Directus user id
+  name: text('name').notNull(),
+  email: text('email'),
+  roleId: text('role_id'),
+  lastSeen: integer('last_seen').notNull(), // ms
+});
+
+export const rolePermissions = sqliteTable('role_permissions', {
+  roleId: text('role_id').primaryKey(), // Directus role id
+  roleName: text('role_name').notNull(),
+  allowed: integer('allowed', { mode: 'boolean' }).notNull().default(false), // may log in and manage own segments
+  manageAll: integer('manage_all', { mode: 'boolean' }).notNull().default(false), // may edit everyone's segments/rules/tracks
+});
+
+export const tracks = sqliteTable('tracks', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  kind: text('kind', { enum: ['song', 'jingle'] }).notNull().default('song'),
+  title: text('title').notNull(),
+  artist: text('artist'),
+  file: text('file').notNull().unique(), // path relative to the library folder
+  durationSec: integer('duration_sec').notNull().default(0),
+  lastPlayedAt: integer('last_played_at'), // ms, set when the scheduler hands it out; drives the shuffle buckets
+  uploadedBy: text('uploaded_by').references(() => users.id, { onDelete: 'set null' }),
+  createdAt: integer('created_at').notNull(),
+});
+
+export const segments = sqliteTable('segments', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  name: text('name').notNull(),
+  color: text('color').notNull().default('#96120f'),
+  ownerId: text('owner_id').references(() => users.id, { onDelete: 'set null' }),
+  // exactly one row: the 24/7 default that plays whenever no rule is on air (no rules, lowest priority, can't be deleted)
+  isDefault: integer('is_default', { mode: 'boolean' }).notNull().default(false),
+  orderMode: text('order_mode', { enum: ['shuffle'] }).notNull().default('shuffle'), // future: 'in_order'
+  jingleEvery: integer('jingle_every').notNull().default(3), // one jingle after every N songs; 0 = none
+  startJingleId: integer('start_jingle_id').references(() => tracks.id, { onDelete: 'set null' }),
+  endJingleId: integer('end_jingle_id').references(() => tracks.id, { onDelete: 'set null' }),
+  createdAt: integer('created_at').notNull(),
+});
+
+export const segmentTracks = sqliteTable('segment_tracks', {
+  segmentId: integer('segment_id').notNull().references(() => segments.id, { onDelete: 'cascade' }),
+  trackId: integer('track_id').notNull().references(() => tracks.id, { onDelete: 'cascade' }),
+  role: text('role', { enum: ['song', 'jingle'] }).notNull(),
+  position: integer('position').notNull().default(0),
+}, (t) => [primaryKey({ columns: [t.segmentId, t.trackId, t.role] })]);
+
+export const rules = sqliteTable('rules', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  segmentId: integer('segment_id').notNull().references(() => segments.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(), // e.g. "MORNING"
+  stream: text('stream').notNull().default('tlis'), // which channel's calendar (lib/streams.ts)
+  days: text('days').notNull().default('[]'), // JSON array of ISO weekdays 1 = Mon .. 7 = Sun (weekly rules)
+  date: text('date'), // YYYY-MM-DD (once rules)
+  startMinute: integer('start_minute').notNull(), // minutes after local midnight, 420 = 07:00
+  lengthMin: integer('length_min').notNull(),
+  repeat: text('repeat', { enum: ['weekly', 'once'] }).notNull().default('weekly'),
+  priority: integer('priority').notNull().default(1), // higher wins when rules overlap
+  expiresAt: integer('expires_at'), // ms; once rules: their end, weekly rules: optional "until"
+  createdBy: text('created_by').references(() => users.id, { onDelete: 'set null' }),
+  createdAt: integer('created_at').notNull(),
+});
+
+export const playLog = sqliteTable('play_log', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  trackId: integer('track_id').references(() => tracks.id, { onDelete: 'set null' }),
+  segmentId: integer('segment_id').references(() => segments.id, { onDelete: 'set null' }),
+  ruleId: integer('rule_id').references(() => rules.id, { onDelete: 'set null' }),
+  stream: text('stream').notNull().default('tlis'),
+  occurrence: text('occurrence').notNull(), // "<ruleId>@<start ms>": one run of a rule; "default:<stream>@<ms>": one Default gap
+  kind: text('kind', { enum: ['song', 'jingle', 'start_jingle', 'end_jingle'] }).notNull(),
+  requestedAt: integer('requested_at').notNull(), // ms, when liquidsoap asked
+  expectedStart: integer('expected_start').notNull(), // ms, our estimate (corrected by startedAt)
+  durationSec: integer('duration_sec').notNull(),
+  startedAt: integer('started_at'), // ms, reported by liquidsoap when it went on air
+}, (t) => [index('play_log_occurrence').on(t.occurrence), index('play_log_stream').on(t.stream)]);
+
+// ---------- listener statistics (polled from Icecast /admin/listclients) ----------
+//   listeners          one row per IP + user agent ("fingerprint"); reconnects of the same client land on the same row,
+//                      which is what makes the 20-minute-reconnect bots visible as one long-lived listener
+//   listener_sessions  one row per Icecast connection (Icecast's client id), with first/last time we saw it
+//   listener_samples   one row per poll and mount: how many connections / how many of them humans, and the segment on air
+
+export const listeners = sqliteTable('listeners', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  fingerprint: text('fingerprint').notNull().unique(), // sha256(ip + "\n" + user agent), first 32 hex
+  ip: text('ip').notNull(),
+  userAgent: text('user_agent').notNull(),
+  firstSeen: integer('first_seen').notNull(),
+  lastSeen: integer('last_seen').notNull(),
+  totalSec: integer('total_sec').notNull().default(0),
+  sessions: integer('sessions').notNull().default(0),
+  isBot: integer('is_bot', { mode: 'boolean' }).notNull().default(false), // heuristic result (see lib/listeners.ts)
+  botReason: text('bot_reason'),
+  override: text('override', { enum: ['human', 'bot'] }), // admin's manual verdict wins over the heuristic
+}, (t) => [index('listeners_ip').on(t.ip)]);
+
+export const listenerSessions = sqliteTable('listener_sessions', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  listenerId: integer('listener_id').notNull().references(() => listeners.id, { onDelete: 'cascade' }),
+  icecastId: text('icecast_id').notNull(),
+  mount: text('mount').notNull(),
+  startedAt: integer('started_at').notNull(), // ms, now - Icecast's "Connected" seconds at first sight
+  lastSeen: integer('last_seen').notNull(),
+  endedAt: integer('ended_at'), // set when it disappears from the client list
+}, (t) => [index('sessions_open').on(t.endedAt), index('sessions_listener').on(t.listenerId), index('sessions_started').on(t.startedAt)]);
+
+export const listenerSamples = sqliteTable('listener_samples', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  at: integer('at').notNull(),
+  mount: text('mount').notNull(),
+  total: integer('total').notNull(),
+  humans: integer('humans').notNull(),
+  segment: text('segment'), // scheduler segment on air (null = studio / not from the scheduler)
+}, (t) => [index('samples_at').on(t.at)]);

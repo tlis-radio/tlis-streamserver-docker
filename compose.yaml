@@ -1,3 +1,4 @@
+# Local / self-built setup (images built from this repo). Coolify uses compose.coolify.yaml (prebuilt ghcr images).
 services:
   icecast:
     build: ./icecast # build image from directory
@@ -16,9 +17,33 @@ services:
     env_file:
       - ./auth.env
       - ./.env
+    environment:
+      SCHEDULER_URL: http://scheduler:3000
+      SCHEDULER_STREAM: tlis
     volumes:
       - fallback-music:/music
       - replay:/replay
+      - scheduler-data:/data:ro # curator's library, same paths as in the scheduler
+
+  # curator: calendar web app + the brain that tells liquidsoap what to play (see scheduler/README.md)
+  scheduler:
+    build: ./scheduler
+    image: tlis-streamserver-scheduler:dev
+    container_name: tlis-streamserver-scheduler
+    restart: unless-stopped
+    ports:
+      - "8400:3000"
+    env_file:
+      - ./auth.env
+      - ./.env
+    environment:
+      CMS_URL: https://cms.tlis.sk
+      ICECAST_URL: http://icecast:8000
+      STREAMS: tlis
+    volumes:
+      - scheduler-data:/data
+    labels:
+      com.pctracker.project: tlis-streamserver
 
   music-filebrowser:
     image: filebrowser/filebrowser:s6
@@ -51,3 +76,7 @@ volumes:
   replay:
   filebrowser-db:
   filebrowser-config:
+  scheduler-data:
+    name: tlis-streamserver-scheduler-data
+    labels:
+      com.pctracker.project: tlis-streamserver
