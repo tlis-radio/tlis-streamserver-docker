@@ -15,6 +15,7 @@ COPY --from=build /app/package.json /app/next.config.mjs ./
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/.next ./.next
 COPY --from=build /app/drizzle ./drizzle
+COPY --from=build /app/public ./public
 RUN mkdir -p /data/library && chown -R node:node /data
 USER node
 VOLUME /data
