@@ -119,20 +119,20 @@ export const TOOLS: Tool[] = [
       return db().select().from(schema.tracks).all()
         .filter((t) => (!a.kind || t.kind === a.kind)
           && (folder === undefined || t.folder === folder || (a.recursive && folder !== '' && t.folder.startsWith(`${folder}/`)) || (a.recursive && folder === ''))
-          && (!genre || (t.genre ?? '').toLowerCase() === genre)
+          && (!genre || parseTags(t.genres).some((g) => g.toLowerCase() === genre))
           && (!tag || parseTags(t.tags).includes(tag))
           && (!q || `${t.title} ${t.artist ?? ''}`.toLowerCase().includes(q)))
         .slice(0, Math.min(Number(a.limit) || 200, 1000))
-        .map((t) => ({ id: t.id, kind: t.kind, title: t.title, artist: t.artist, genre: t.genre, folder: t.folder, tags: parseTags(t.tags), durationSec: t.durationSec, lastPlayedAt: time(t.lastPlayedAt) }));
+        .map((t) => ({ id: t.id, kind: t.kind, title: t.title, artist: t.artist, genres: parseTags(t.genres), folder: t.folder, tags: parseTags(t.tags), durationSec: t.durationSec, lastPlayedAt: time(t.lastPlayedAt) }));
     },
   },
   {
     name: 'update_track',
-    description: 'Edit a track you uploaded (or any, with "manage all"): title, artist, genre, kind (song | jingle), folder (path, created if missing), tags (replaces the list).',
+    description: 'Edit a track you uploaded (or any, with "manage all"): title, artist, genres (replaces the list), kind (song | jingle), folder (path, created if missing), tags (replaces the list).',
     inputSchema: {
       type: 'object', required: ['id'],
       properties: {
-        id: num, title: { type: 'string' }, artist: { type: 'string' }, genre: { type: 'string' }, kind: { type: 'string', enum: ['song', 'jingle'] },
+        id: num, title: { type: 'string' }, artist: { type: 'string' }, genres: { type: 'array', items: { type: 'string' } }, kind: { type: 'string', enum: ['song', 'jingle'] },
         folder: { type: 'string' }, tags: { type: 'array', items: { type: 'string' } },
       },
     },

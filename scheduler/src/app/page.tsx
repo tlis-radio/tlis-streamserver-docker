@@ -15,6 +15,7 @@ import LibraryView from '@/ui/LibraryView';
 import SettingsView from '@/ui/SettingsView';
 import ListenersView from '@/ui/ListenersView';
 import AgentsView from '@/ui/AgentsView';
+import { DialogHost } from '@/ui/dialogs';
 
 const AFTER: { view: View; label: string; icon: IconDefinition; admin?: boolean }[] = [
   { view: 'library', label: 'Knižnica', icon: faMusic },
@@ -122,6 +123,7 @@ export default function Page() {
 
   return (
     <NavContext.Provider value={nav ? { ...nav, route: r } : null}>
+      <DialogHost />
       <button onClick={() => setDrawer(true)} className="md:hidden fixed top-3 left-3 z-30 bg-gray-800 text-white p-2 rounded-md shadow-lg">
         <FontAwesomeIcon icon={faBars} />
       </button>
@@ -184,8 +186,8 @@ function Login({ onDone }: { onDone: () => void }) {
         try { await login(email, password); onDone(); } catch (x) { setErr((x as Error).message); } finally { setBusy(false); }
       }}>
         <div className="rounded-md shadow-sm space-y-4">
-          <input className="input w-full" type="email" placeholder="Emailová adresa" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" required disabled={busy} />
-          <input className="input w-full" type="password" placeholder="Heslo" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required disabled={busy} />
+          <input className="field w-full" type="email" placeholder="Emailová adresa" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" required disabled={busy} />
+          <input className="field w-full" type="password" placeholder="Heslo" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required disabled={busy} />
         </div>
         {err && <div className="rounded-md bg-red-900/50 p-4"><p className="text-sm text-red-200">{err}</p></div>}
         <button type="submit" disabled={busy} className="btn-primary w-full">{busy ? 'Prihlasujem…' : 'Prihlásiť sa'}</button>

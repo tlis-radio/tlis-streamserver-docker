@@ -4,7 +4,7 @@ import { db, schema } from '@/db';
 import { route, requireUser, HttpError } from '@/lib/auth';
 import { AUDIO_EXT, libraryPath, saveUpload, readTags } from '@/lib/library';
 import { trackOut } from '@/lib/tracks';
-import { cleanPath, createFolder } from '@/lib/folders';
+import { cleanGenres, cleanPath, createFolder } from '@/lib/folders';
 
 export const dynamic = 'force-dynamic';
 
@@ -27,7 +27,7 @@ export const POST = route(async (req) => {
   const abs = await saveUpload(req.body, rel);
   const tags = await readTags(abs);
   const row = db().insert(schema.tracks).values({
-    kind, file: rel, folder, title: tags.title ?? path.basename(name, path.extname(name)), artist: tags.artist, genre: tags.genre,
+    kind, file: rel, folder, title: tags.title ?? path.basename(name, path.extname(name)), artist: tags.artist, genres: JSON.stringify(cleanGenres(tags.genres)),
     durationSec: tags.durationSec, uploadedBy: u.id, createdAt: Date.now(),
   }).returning().get();
   return Response.json(trackOut(row), { status: 201 });

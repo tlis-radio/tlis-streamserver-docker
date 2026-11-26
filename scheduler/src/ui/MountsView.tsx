@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faCalendarDays, faLayerGroup, faPlus, faTrash, faCopy, faCheck } from '@fortawesome/free-solid-svg-icons';
 import { api, clock, type Occurrence, type Segment, type StreamInfo } from './api';
+import { confirmDialog } from './dialogs';
 import { FilterBar } from './dash';
 import { useNav } from './nav';
 
@@ -28,7 +29,7 @@ export default function MountsView() {
 
   const segName = (id: number) => segs.find((s) => s.id === id)?.name ?? '?';
   const remove = async (s: StreamInfo) => {
-    if (!confirm(`Zmazať /${s.name}.mp3 aj s jeho pravidlami a Defaultom? Segmenty a skladby ostanú.`)) return;
+    if (!await confirmDialog({ title: `Zmazať /${s.name}.mp3?`, text: 'Zmažú sa aj jeho pravidlá a Default. Segmenty a skladby ostanú.', danger: true })) return;
     try { await api(`/api/streams/${s.name}`, { method: 'DELETE' }); await nav.reloadStreams(); } catch (e) { setErr((e as Error).message); }
   };
 
@@ -114,9 +115,9 @@ function NewStream({ onDone, onError }: { onDone: (name: string) => void; onErro
         <div className="text-gray-400 text-xs">Vlastný kalendár a vlastný Default. Liquidsoap ho spustí do pol minúty.</div>
       </div>
       <label className="label">Adresa
-        <div className="flex items-center gap-1 text-sm text-gray-400">/stream/<input className="input w-36" placeholder="chill" value={name} onChange={(e) => setName(e.target.value.toLowerCase())} required />.mp3</div>
+        <div className="flex items-center gap-1 text-sm text-gray-400">/stream/<input className="field w-36" placeholder="chill" value={name} onChange={(e) => setName(e.target.value.toLowerCase())} required />.mp3</div>
       </label>
-      <label className="label">Názov<input className="input w-48" placeholder="Chill rádio" value={title} onChange={(e) => setTitle(e.target.value)} /></label>
+      <label className="label">Názov<input className="field w-48" placeholder="Chill rádio" value={title} onChange={(e) => setTitle(e.target.value)} /></label>
       <button className="btn-primary py-1.5 text-xs">Vytvoriť</button>
     </form>
   );

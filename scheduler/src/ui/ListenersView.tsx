@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
 import { api, type Me } from './api';
+import { Checkbox } from './controls';
 import { FilterBar, StatCard } from './dash';
 
 interface Live { sessionId: number; listenerId: number; mount: string; ip: string; userAgent: string; since: number; sessions: number; isBot: boolean; botReason: string | null; override: 'human' | 'bot' | null }
@@ -122,7 +123,7 @@ export default function ListenersView({ me }: { me: Me }) {
             <h2 className="card-title">Práve pripojení</h2>
             <div className="text-gray-400 text-xs">Rovnaká IP a prehliadač = jeden poslucháč, aj keď sa pripája znova.</div>
           </div>
-          <label className="flex items-center gap-2 text-xs text-gray-400"><input type="checkbox" className="accent-red-600" checked={showBots} onChange={(e) => setShowBots(e.target.checked)} /> aj boti</label>
+          <Checkbox checked={showBots} onChange={setShowBots} label="aj boti" />
         </div>
         {live.length ? (
           <table className="table">

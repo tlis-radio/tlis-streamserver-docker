@@ -10,6 +10,10 @@
   .empty { @apply text-center text-gray-400 py-6 text-xs; }
 
   .input { @apply appearance-none rounded-md block px-3 py-2 border border-gray-600 bg-gray-700 placeholder-gray-400 text-white text-sm focus:outline-none focus:ring-1 focus:ring-red-500 focus:border-red-500 disabled:opacity-60; }
+  /* look of every custom control (controls.tsx): select button, number/time/date fields, search box */
+  .field { @apply rounded-md px-3 py-2 border border-gray-600 bg-gray-700 text-white text-sm transition focus:outline-none focus:border-red-500 focus-within:border-red-500 disabled:opacity-60; }
+  .field-open { @apply border-red-500; }
+  .chip { @apply inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs transition cursor-pointer; }
   .label { @apply flex flex-col gap-1 text-xs text-gray-400; }
 
   .btn { @apply inline-flex items-center justify-center gap-2 px-3 py-1.5 text-xs rounded-lg bg-gray-700 text-gray-200 hover:bg-gray-600 transition disabled:opacity-50 disabled:cursor-default cursor-pointer; }
@@ -31,6 +35,16 @@
   .picker label { @apply flex items-center gap-2 px-2 py-1.5 rounded cursor-pointer text-sm text-gray-200 hover:bg-gray-800; }
 }
 
-/* calendar week grid (48 px per hour) */
-.cal-col { position: relative; height: 1152px; background: repeating-linear-gradient(to bottom, transparent 0 47px, #374151 47px 48px); }
-.cal-hours > div { height: 48px; }
+/* calendar week grid: --hour is set by CalendarView so the whole day fits the window */
+.cal-col { position: relative; height: calc(var(--hour) * 24); background: repeating-linear-gradient(to bottom, transparent 0 calc(var(--hour) - 1px), rgb(55 65 81 / 0.7) calc(var(--hour) - 1px) var(--hour)); }
+.cal-hours > div { height: var(--hour); }
+
+@keyframes drawer-in { from { transform: translateX(24px); opacity: 0; } }
+@keyframes fade-in { from { opacity: 0; } }
+@keyframes pop-in { from { transform: translateY(6px) scale(0.98); opacity: 0; } }
+.drawer-in { animation: drawer-in 0.16s ease-out; }
+.fade-in { animation: fade-in 0.16s ease-out; }
+.pop-in { animation: pop-in 0.14s ease-out; }
+
+/* thin dark scrollbars everywhere instead of the system ones */
+* { scrollbar-width: thin; scrollbar-color: #4b5563 transparent; }

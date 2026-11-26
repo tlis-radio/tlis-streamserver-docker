@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faCopy, faCheck, faKey, faTrash } from '@fortawesome/free-solid-svg-icons';
 import { api, type Me } from './api';
+import { confirmDialog } from './dialogs';
 import { FilterBar } from './dash';
 
 type KeyInfo = { prefix: string; createdAt: number; lastUsedAt: number | null } | null;
@@ -19,12 +20,12 @@ export default function AgentsView({ me }: { me: Me }) {
   useEffect(() => { api<KeyInfo>('/api/apikey').then(setInfo).catch((e) => setErr(e.message)); }, []);
 
   const create = async () => {
-    if (info && !confirm('Vytvoriť nový kľúč? Starý prestane fungovať.')) return;
+    if (info && !await confirmDialog({ title: 'Vytvoriť nový kľúč?', text: 'Starý kľúč prestane fungovať.', confirmLabel: 'Vytvoriť' })) return;
     try { const r = await api<{ key: string; prefix: string; createdAt: number }>('/api/apikey', { method: 'POST' }); setFresh(r.key); setInfo({ prefix: r.prefix, createdAt: r.createdAt, lastUsedAt: null }); }
     catch (e) { setErr((e as Error).message); }
   };
   const revoke = async () => {
-    if (!confirm('Zrušiť kľúč? Pripojení agenti stratia prístup.')) return;
+    if (!await confirmDialog({ title: 'Zrušiť kľúč?', text: 'Pripojení agenti stratia prístup.', confirmLabel: 'Zrušiť kľúč', danger: true })) return;
     await api('/api/apikey', { method: 'DELETE' }); setInfo(null); setFresh(null);
   };
 

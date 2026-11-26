@@ -46,7 +46,7 @@ export const tracks = sqliteTable('tracks', {
   file: text('file').notNull().unique(), // path relative to the library folder
   folder: text('folder').notNull().default(''), // virtual library folder "Kordo/Chill" ('' = root); not the disk path
   tags: text('tags').notNull().default('[]'), // JSON array of lowercase tags
-  genre: text('genre'), // from the file's tags on upload, editable
+  genres: text('genres').notNull().default('[]'), // JSON array; from the file's tags on upload, editable
   durationSec: integer('duration_sec').notNull().default(0),
   lastPlayedAt: integer('last_played_at'), // ms, set when the scheduler hands it out; drives the shuffle buckets
   uploadedBy: text('uploaded_by').references(() => users.id, { onDelete: 'set null' }),

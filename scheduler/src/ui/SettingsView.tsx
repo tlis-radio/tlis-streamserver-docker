@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { api } from './api';
+import { Checkbox } from './controls';
 import { FilterBar } from './dash';
 import { useNav } from './nav';
 
@@ -32,7 +33,7 @@ export default function SettingsView() {
   };
 
   const Box = ({ on, disabled, onChange }: { on: boolean; disabled?: boolean; onChange: () => void }) => (
-    <input type="checkbox" className="accent-red-600 w-4 h-4" checked={on} disabled={disabled} onChange={onChange} />
+    <Checkbox checked={on} disabled={disabled} onChange={onChange} />
   );
 
   return (

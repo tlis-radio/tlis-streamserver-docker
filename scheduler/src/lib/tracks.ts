@@ -2,14 +2,14 @@
 import { eq } from 'drizzle-orm';
 import { db, schema } from '@/db';
 import { HttpError, canEdit, type User } from './auth';
-import { cleanPath, cleanTags, createFolder, parseTags } from './folders';
+import { cleanGenres, cleanPath, cleanTags, createFolder, parseTags } from './folders';
 import { previewUrl } from './preview';
 import { removeFile } from './library';
 
 export type TrackRow = typeof schema.tracks.$inferSelect;
-export interface TrackPatch { title?: string; artist?: string | null; genre?: string | null; kind?: 'song' | 'jingle'; folder?: string; tags?: string[] }
+export interface TrackPatch { title?: string; artist?: string | null; genres?: string[]; genre?: string | null; kind?: 'song' | 'jingle'; folder?: string; tags?: string[] }
 
-export const trackOut = (t: TrackRow) => ({ ...t, tags: parseTags(t.tags), previewUrl: previewUrl(t.id) });
+export const trackOut = (t: TrackRow) => ({ ...t, tags: parseTags(t.tags), genres: parseTags(t.genres), previewUrl: previewUrl(t.id) });
 
 export function loadTrack(id: unknown): TrackRow {
   const t = db().select().from(schema.tracks).where(eq(schema.tracks.id, Number(id))).get();
@@ -24,7 +24,8 @@ export function patchTrack(u: User, t: TrackRow, b: TrackPatch) {
   const row = db().update(schema.tracks).set({
     title: b.title?.trim() || t.title,
     artist: b.artist === undefined ? t.artist : b.artist?.trim() || null,
-    genre: b.genre === undefined ? t.genre : b.genre?.trim().slice(0, 40) || null,
+    // `genre` (one name) is still accepted from older MCP clients
+    genres: b.genres !== undefined ? JSON.stringify(cleanGenres(b.genres)) : b.genre !== undefined ? JSON.stringify(cleanGenres(b.genre ?? '')) : t.genres,
     kind: b.kind === 'jingle' || b.kind === 'song' ? b.kind : t.kind,
     folder: b.folder === undefined ? t.folder : cleanPath(b.folder),
     tags: b.tags === undefined ? t.tags : JSON.stringify(cleanTags(b.tags)),

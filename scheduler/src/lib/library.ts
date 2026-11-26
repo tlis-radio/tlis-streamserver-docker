@@ -33,10 +33,10 @@ export async function readTags(abs: string) {
     const m = await parseFile(abs, { duration: true });
     return {
       durationSec: Math.round(m.format.duration ?? 0), title: m.common.title ?? null, artist: m.common.artist ?? null,
-      genre: m.common.genre?.[0]?.trim() || null,
+      genres: (m.common.genre ?? []).map((g) => g.trim()).filter(Boolean),
     };
   } catch {
-    return { durationSec: 0, title: null, artist: null, genre: null };
+    return { durationSec: 0, title: null, artist: null, genres: [] as string[] };
   }
 }
 

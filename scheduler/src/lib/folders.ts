@@ -14,6 +14,20 @@ export function cleanTags(t: unknown): string[] {
   return [...new Set(list.map((x) => String(x).trim().toLowerCase().replace(/\s+/g, '-').slice(0, 30)).filter(Boolean))].slice(0, 20);
 }
 
+/** Genres keep their spelling; duplicates differing only in case are dropped. */
+export function cleanGenres(g: unknown): string[] {
+  const list = Array.isArray(g) ? g : String(g ?? '').split(',');
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const x of list) {
+    const v = String(x).trim().replace(/\s+/g, ' ').slice(0, 40);
+    if (!v || seen.has(v.toLowerCase())) continue;
+    seen.add(v.toLowerCase());
+    out.push(v);
+  }
+  return out.slice(0, 10);
+}
+
 export const parseTags = (s: string): string[] => { try { return JSON.parse(s) as string[]; } catch { return []; } };
 
 /** Every folder path (explicit ones + every parent of every track's folder), with track counts (incl. subfolders). */
