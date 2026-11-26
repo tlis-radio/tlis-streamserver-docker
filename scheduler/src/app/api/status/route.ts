@@ -3,7 +3,7 @@ import { desc, eq, isNotNull } from 'drizzle-orm';
 import { db, schema } from '@/db';
 import { route, requireUser } from '@/lib/auth';
 import { activeAt } from '@/lib/schedule';
-import { STREAMS } from '@/lib/streams';
+import { streamNames } from '@/lib/streams';
 
 export const dynamic = 'force-dynamic';
 const ICECAST_URL = process.env.ICECAST_URL ?? 'http://icecast:8000';
@@ -27,7 +27,7 @@ export const GET = route(async (req) => {
   const last = d.select().from(schema.playLog).where(isNotNull(schema.playLog.startedAt)).orderBy(desc(schema.playLog.startedAt)).limit(1).get();
   const track = last?.trackId ? d.select().from(schema.tracks).where(eq(schema.tracks.id, last.trackId)).get() : undefined;
   const seg = last?.segmentId ? d.select().from(schema.segments).where(eq(schema.segments.id, last.segmentId)).get() : undefined;
-  const onAir = STREAMS.map((stream) => ({ stream, rule: activeAt(Date.now(), stream) }));
+  const onAir = streamNames().map((stream) => ({ stream, rule: activeAt(Date.now(), stream) }));
   return Response.json({
     mounts, icecastError,
     lastScheduled: last ? { kind: last.kind, startedAt: last.startedAt, title: track?.title ?? null, artist: track?.artist ?? null, segment: seg?.name ?? null } : null,

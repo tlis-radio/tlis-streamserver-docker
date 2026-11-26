@@ -14,12 +14,14 @@
 import { createHash } from 'node:crypto';
 import { and, desc, eq, gte, inArray, isNull, or } from 'drizzle-orm';
 import { db, schema } from '@/db';
-import { STREAMS } from './streams';
+import { streamNames } from './streams';
 
 const ICECAST_URL = process.env.ICECAST_URL ?? 'http://icecast:8000';
 const ADMIN_USER = process.env.ICECAST_ADMIN_USERNAME ?? 'admin';
 const ADMIN_PASS = process.env.ICECAST_ADMIN_PASSWORD ?? '';
-export const MOUNTS = (process.env.LISTENER_MOUNTS ?? [...STREAMS.map((s) => `/${s}.mp3`), '/studio.mp3'].join(',')).split(',').map((m) => m.trim()).filter(Boolean);
+/** Every mountpoint's /<name>.mp3, or LISTENER_MOUNTS. */
+export const mounts = () => (process.env.LISTENER_MOUNTS ?? streamNames().map((s) => `/${s}.mp3`).join(','))
+  .split(',').map((m) => m.trim()).filter(Boolean);
 export const POLL_MS = 30_000;
 
 const VISIT_GAP = 30 * 60_000;
@@ -90,7 +92,8 @@ export function classify(l: Pick<Listener, 'userAgent' | 'override'>, sessions: 
 
 /** Segment the scheduler has on air right now on this mount (null = something else, e.g. the studio). */
 function segmentOnAir(now: number, mount: string): string | null {
-  const stream = STREAMS.find((s) => mount === `/${s}.mp3`) ?? STREAMS[0];
+  const all = streamNames();
+  const stream = all.find((s) => mount === `/${s}.mp3`) ?? all[0];
   const d = db();
   const last = d.select().from(schema.playLog).where(eq(schema.playLog.stream, stream)).orderBy(desc(schema.playLog.startedAt)).limit(1).get();
   if (!last?.startedAt || last.startedAt + last.durationSec * 1000 + 60_000 < now || !last.segmentId) return null;
@@ -105,7 +108,7 @@ export async function pollOnce(now = Date.now()) {
   const perMount: { mount: string; listenerIds: number[] }[] = [];
   const okMounts: string[] = [];
 
-  for (const mount of MOUNTS) {
+  for (const mount of mounts()) {
     let clients: Client[] | null;
     try { clients = await listClients(mount); } catch (e) { console.error('[listeners]', (e as Error).message); continue; }
     okMounts.push(mount);
@@ -242,7 +245,7 @@ export function listenerStats(opts: { days: number; fullIps: boolean }) {
     .orderBy(desc(schema.listeners.totalSec)).limit(50).all()
     .map((l) => ({ id: l.id, ip: ip(l.ip), userAgent: l.userAgent, sessions: l.sessions, hours: Math.round(l.totalSec / 360) / 10, reason: l.botReason, override: l.override, lastSeen: l.lastSeen }));
 
-  return { live, series, bucket, segments, daily, bots, mounts: MOUNTS };
+  return { live, series, bucket, segments, daily, bots, mounts: mounts() };
 }
 
 export function setOverride(listenerId: number, override: 'human' | 'bot' | null) {

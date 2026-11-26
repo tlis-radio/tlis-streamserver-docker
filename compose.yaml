@@ -39,7 +39,6 @@ services:
     environment:
       CMS_URL: https://cms.tlis.sk
       ICECAST_URL: http://icecast:8000
-      STREAMS: tlis
     volumes:
       - scheduler-data:/data
     labels:

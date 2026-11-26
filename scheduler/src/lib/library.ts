@@ -31,9 +31,12 @@ export async function saveUpload(body: ReadableStream<Uint8Array>, rel: string) 
 export async function readTags(abs: string) {
   try {
     const m = await parseFile(abs, { duration: true });
-    return { durationSec: Math.round(m.format.duration ?? 0), title: m.common.title ?? null, artist: m.common.artist ?? null };
+    return {
+      durationSec: Math.round(m.format.duration ?? 0), title: m.common.title ?? null, artist: m.common.artist ?? null,
+      genre: m.common.genre?.[0]?.trim() || null,
+    };
   } catch {
-    return { durationSec: 0, title: null, artist: null };
+    return { durationSec: 0, title: null, artist: null, genre: null };
   }
 }
 

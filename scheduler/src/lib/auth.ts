@@ -1,6 +1,8 @@
 // Login goes through the TLIS CMS (Directus), same as cms-web and Radio Ralley. The browser keeps the CMS token and
 // sends it as `Authorization: Bearer`; every API call validates it against Directus /users/me (cached briefly).
 // Access: Directus admins always; other roles only if an admin allowed them on the settings screen.
+// Agents and scripts can instead send a personal API key (tlk_…), see app/api/apikey and app/api/mcp.
+import { createHash } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { db, schema } from '@/db';
 
@@ -10,7 +12,9 @@ export interface User {
   id: string; name: string; email: string | null;
   roleId: string | null; roleName: string | null;
   admin: boolean; allowed: boolean; manageAll: boolean;
-  token: string;
+  viewIps: boolean; // sees full listener IPs
+  token: string; // the Directus token ('' when the request came with an API key)
+  viaApiKey: boolean;
 }
 
 type Policy = { policy?: { admin_access?: boolean } | null };
@@ -36,21 +40,40 @@ async function fetchMe(token: string): Promise<DirectusMe | null> {
   return me;
 }
 
+export const API_KEY_PREFIX = 'tlk_';
+export const hashKey = (key: string) => createHash('sha256').update(key).digest('hex');
+
+/** A personal API key acts as its owner, with the owner's current role permissions (checked on every call). */
+function userFromApiKey(key: string): User | null {
+  const d = db();
+  const k = d.select().from(schema.apiKeys).where(eq(schema.apiKeys.keyHash, hashKey(key))).get();
+  if (!k) return null;
+  const u = d.select().from(schema.users).where(eq(schema.users.id, k.userId)).get();
+  if (!u) return null;
+  d.update(schema.apiKeys).set({ lastUsedAt: Date.now() }).where(eq(schema.apiKeys.userId, u.id)).run();
+  const perm = u.roleId ? d.select().from(schema.rolePermissions).where(eq(schema.rolePermissions.roleId, u.roleId)).get() : undefined;
+  return {
+    id: u.id, name: u.name, email: u.email, roleId: u.roleId, roleName: perm?.roleName ?? null, token: '', viaApiKey: true,
+    admin: u.isAdmin, allowed: u.isAdmin || !!perm?.allowed, manageAll: u.isAdmin || !!perm?.manageAll, viewIps: u.isAdmin || !!perm?.viewIps,
+  };
+}
+
 export async function userFromRequest(req: Request): Promise<User | null> {
   const token = req.headers.get('authorization')?.replace(/^Bearer\s+/i, '') ?? '';
   if (!token) return null;
+  if (token.startsWith(API_KEY_PREFIX)) return userFromApiKey(token);
   const me = await fetchMe(token);
   if (!me) return null;
   const policies = [...(me.policies ?? []), ...(me.role?.policies ?? [])];
   const admin = policies.some((p) => p.policy?.admin_access);
   const name = [me.first_name, me.last_name].filter(Boolean).join(' ') || me.email || me.id;
   const d = db();
-  d.insert(schema.users).values({ id: me.id, name, email: me.email, roleId: me.role?.id ?? null, lastSeen: Date.now() })
-    .onConflictDoUpdate({ target: schema.users.id, set: { name, email: me.email, roleId: me.role?.id ?? null, lastSeen: Date.now() } }).run();
+  const row = { name, email: me.email, roleId: me.role?.id ?? null, isAdmin: admin, lastSeen: Date.now() };
+  d.insert(schema.users).values({ id: me.id, ...row }).onConflictDoUpdate({ target: schema.users.id, set: row }).run();
   const perm = me.role ? d.select().from(schema.rolePermissions).where(eq(schema.rolePermissions.roleId, me.role.id)).get() : undefined;
   return {
-    id: me.id, name, email: me.email, roleId: me.role?.id ?? null, roleName: me.role?.name ?? null, token,
-    admin, allowed: admin || !!perm?.allowed, manageAll: admin || !!perm?.manageAll,
+    id: me.id, name, email: me.email, roleId: me.role?.id ?? null, roleName: me.role?.name ?? null, token, viaApiKey: false,
+    admin, allowed: admin || !!perm?.allowed, manageAll: admin || !!perm?.manageAll, viewIps: admin || !!perm?.viewIps,
   };
 }
 

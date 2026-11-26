@@ -16,7 +16,18 @@ export const users = sqliteTable('users', {
   name: text('name').notNull(),
   email: text('email'),
   roleId: text('role_id'),
+  isAdmin: integer('is_admin', { mode: 'boolean' }).notNull().default(false), // Directus admin at last login (used for API keys)
   lastSeen: integer('last_seen').notNull(), // ms
+});
+
+// one personal API key per user, for agents (MCP at /api/mcp) and scripts; acts with that user's permissions.
+// Only the sha256 is stored; the key itself is shown once when it's created.
+export const apiKeys = sqliteTable('api_keys', {
+  userId: text('user_id').primaryKey().references(() => users.id, { onDelete: 'cascade' }),
+  keyHash: text('key_hash').notNull().unique(),
+  prefix: text('prefix').notNull(), // first characters, to recognise the key in the UI
+  createdAt: integer('created_at').notNull(),
+  lastUsedAt: integer('last_used_at'),
 });
 
 export const rolePermissions = sqliteTable('role_permissions', {
@@ -24,6 +35,7 @@ export const rolePermissions = sqliteTable('role_permissions', {
   roleName: text('role_name').notNull(),
   allowed: integer('allowed', { mode: 'boolean' }).notNull().default(false), // may log in and manage own segments
   manageAll: integer('manage_all', { mode: 'boolean' }).notNull().default(false), // may edit everyone's segments/rules/tracks
+  viewIps: integer('view_ips', { mode: 'boolean' }).notNull().default(false), // sees full listener IPs (others see 1.2.3.x)
 });
 
 export const tracks = sqliteTable('tracks', {
@@ -32,6 +44,9 @@ export const tracks = sqliteTable('tracks', {
   title: text('title').notNull(),
   artist: text('artist'),
   file: text('file').notNull().unique(), // path relative to the library folder
+  folder: text('folder').notNull().default(''), // virtual library folder "Kordo/Chill" ('' = root); not the disk path
+  tags: text('tags').notNull().default('[]'), // JSON array of lowercase tags
+  genre: text('genre'), // from the file's tags on upload, editable
   durationSec: integer('duration_sec').notNull().default(0),
   lastPlayedAt: integer('last_played_at'), // ms, set when the scheduler hands it out; drives the shuffle buckets
   uploadedBy: text('uploaded_by').references(() => users.id, { onDelete: 'set null' }),
@@ -51,6 +66,32 @@ export const segments = sqliteTable('segments', {
   endJingleId: integer('end_jingle_id').references(() => tracks.id, { onDelete: 'set null' }),
   createdAt: integer('created_at').notNull(),
 });
+
+// Library folders (virtual, like a file browser). A folder exists if a track is in it or it has a row here
+// (so empty folders survive). Paths use "/" and never start or end with it.
+export const folders = sqliteTable('folders', {
+  path: text('path').primaryKey(),
+  createdBy: text('created_by').references(() => users.id, { onDelete: 'set null' }),
+  createdAt: integer('created_at').notNull(),
+});
+
+// A stream = one Icecast mountpoint (/<name>.mp3) with its own calendar (rules.stream = name) and its own Default
+// segment that fills every gap. The main stream (tlis) is the one the studio broadcasts into.
+// Liquidsoap picks new streams up without a restart.
+export const streams = sqliteTable('streams', {
+  name: text('name').primaryKey(), // slug, also the mount name
+  title: text('title').notNull(),
+  defaultSegmentId: integer('default_segment_id').notNull().references(() => segments.id),
+  isMain: integer('is_main', { mode: 'boolean' }).notNull().default(false),
+  createdAt: integer('created_at').notNull(),
+});
+
+// Which Directus roles may program a mountpoint (add/edit rules on it, edit its Default). No rows = open: every role
+// with access may add rules there, and only "manage all" edits its Default. Admins / "manage all" always may.
+export const streamRoles = sqliteTable('stream_roles', {
+  stream: text('stream').notNull().references(() => streams.name, { onDelete: 'cascade' }),
+  roleId: text('role_id').notNull(),
+}, (t) => [primaryKey({ columns: [t.stream, t.roleId] })]);
 
 export const segmentTracks = sqliteTable('segment_tracks', {
   segmentId: integer('segment_id').notNull().references(() => segments.id, { onDelete: 'cascade' }),

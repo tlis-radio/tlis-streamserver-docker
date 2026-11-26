@@ -80,7 +80,8 @@ export function nextItem(stream: string, now = Date.now()): NextItem | null {
   let cur: Slot;
   if (on) cur = { ...on, stream };
   else {
-    const def = d.select().from(schema.segments).where(eq(schema.segments.isDefault, true)).get();
+    const st = d.select().from(schema.streams).where(eq(schema.streams.name, stream)).get();
+    const def = st && d.select().from(schema.segments).where(eq(schema.segments.id, st.defaultSegmentId)).get();
     if (!def) return null;
     cur = { key: recentLast?.occurrence.startsWith(dflt) ? recentLast.occurrence : `${dflt}${t}`, ruleId: null, segmentId: def.id, stream };
   }

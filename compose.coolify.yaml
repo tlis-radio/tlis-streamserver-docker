@@ -8,7 +8,8 @@
 # Env vars to set in Coolify (secrets stay in Coolify, never in the repo):
 #   ICECAST_SOURCE_PASSWORD, ICECAST_RELAY_PASSWORD, ICECAST_ADMIN_USERNAME, ICECAST_ADMIN_PASSWORD,
 #   HARBOR_SOURCE_PASSWORD, SCHEDULER_TOKEN
-#   optional: IMAGE_TAG (default latest), HARBOR_PORT (default 8100), STREAMS (default tlis)
+#   optional: IMAGE_TAG (default latest), HARBOR_PORT (default 8100)
+# Mountpoints are created in the curator UI; /tlis.mp3 is the main one.
 services:
   icecast:
     image: ghcr.io/tlis-radio/streamserver-icecast:${IMAGE_TAG:-latest}
@@ -60,7 +61,6 @@ services:
       ICECAST_ADMIN_USERNAME: ${ICECAST_ADMIN_USERNAME:-admin}
       ICECAST_ADMIN_PASSWORD: ${ICECAST_ADMIN_PASSWORD}
       SCHEDULER_TOKEN: ${SCHEDULER_TOKEN}
-      STREAMS: ${STREAMS:-tlis}
     volumes:
       - scheduler-data:/data
     labels:

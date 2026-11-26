@@ -1,10 +1,15 @@
 'use client';
 // Browser side: keeps the CMS tokens in localStorage, refreshes once on 401.
 
-export interface Me { id: string; name: string; email: string | null; roleName: string | null; admin: boolean; allowed: boolean; manageAll: boolean; streams: string[] }
-export interface Track { id: number; kind: 'song' | 'jingle'; title: string; artist: string | null; file: string; durationSec: number; lastPlayedAt: number | null; uploadedBy: string | null; createdAt: number }
+export interface StreamInfo { name: string; title: string; isMain: boolean; defaultSegmentId: number; roleIds: string[]; canProgram: boolean; canEditDefault: boolean }
+export interface Me { id: string; name: string; email: string | null; roleName: string | null; admin: boolean; allowed: boolean; manageAll: boolean; viewIps: boolean; streams: StreamInfo[] }
+export interface Track {
+  id: number; kind: 'song' | 'jingle'; title: string; artist: string | null; genre: string | null; folder: string; tags: string[];
+  file: string; durationSec: number; lastPlayedAt: number | null; uploadedBy: string | null; createdAt: number; previewUrl?: string;
+}
+export interface Folder { path: string; tracks: number; createdBy: string | null }
 export interface Segment {
-  id: number; name: string; color: string; ownerId: string | null; ownerName: string | null; isDefault: boolean;
+  id: number; name: string; color: string; ownerId: string | null; ownerName: string | null; isDefault: boolean; defaultOf: string | null;
   jingleEvery: number; startJingleId: number | null; endJingleId: number | null; songIds: number[]; jingleIds: number[];
 }
 export interface Rule {

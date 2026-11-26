@@ -2,6 +2,7 @@
 import { and, eq, inArray } from 'drizzle-orm';
 import { db, schema } from '@/db';
 import { HttpError, canEdit, type User } from './auth';
+import { canEditDefault } from './streams';
 
 export type Segment = typeof schema.segments.$inferSelect;
 
@@ -17,9 +18,16 @@ export function loadSegment(id: number): Segment {
   return s;
 }
 
+/** Own segment, or "manage all"; a stream's Default also by the roles listed on that stream. */
+export function canEditSegment(u: User, s: Segment): boolean {
+  if (canEdit(u, s.ownerId)) return true;
+  if (!s.isDefault) return false;
+  const st = db().select().from(schema.streams).where(eq(schema.streams.defaultSegmentId, s.id)).get();
+  return !!st && canEditDefault(u, st.name);
+}
+
 export function assertCanEdit(u: User, s: Segment) {
-  // the Default belongs to everyone who may manage all; its owner is nobody
-  if (!canEdit(u, s.ownerId)) throw new HttpError(403, 'Tento segment nie je tvoj.');
+  if (!canEditSegment(u, s)) throw new HttpError(403, s.isDefault ? 'Default tohto mountpointu môžu meniť len určené roly.' : 'Tento segment nie je tvoj.');
 }
 
 /** Every segment with its song/jingle ids and owner name. */
@@ -28,9 +36,11 @@ export function listSegments() {
   const segs = d.select().from(schema.segments).all();
   const links = d.select().from(schema.segmentTracks).all();
   const owners = new Map(d.select({ id: schema.users.id, name: schema.users.name }).from(schema.users).all().map((u) => [u.id, u.name]));
+  const defaults = new Map(d.select().from(schema.streams).all().map((s) => [s.defaultSegmentId, s.name]));
   return segs.map((s) => ({
     ...s,
     ownerName: s.ownerId ? owners.get(s.ownerId) ?? null : null,
+    defaultOf: defaults.get(s.id) ?? null, // stream whose Default this is
     songIds: links.filter((l) => l.segmentId === s.id && l.role === 'song').sort((a, b) => a.position - b.position).map((l) => l.trackId),
     jingleIds: links.filter((l) => l.segmentId === s.id && l.role === 'jingle').map((l) => l.trackId),
   }));

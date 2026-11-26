@@ -23,9 +23,14 @@ export function db(): Db {
   sqlite.pragma('foreign_keys = ON');
   const d = drizzle(sqlite, { schema });
   migrate(d, { migrationsFolder: path.join(process.cwd(), 'drizzle') });
-  // the 24/7 Default segment always exists
-  if (!d.select({ id: schema.segments.id }).from(schema.segments).where(eq(schema.segments.isDefault, true)).get()) {
-    d.insert(schema.segments).values({ name: 'Default', isDefault: true, jingleEvery: 3, color: '#555555', createdAt: Date.now() }).run();
+  // the main stream and its 24/7 Default segment always exist (older databases: adopt the existing Default)
+  if (!d.select({ name: schema.streams.name }).from(schema.streams).where(eq(schema.streams.isMain, true)).get()) {
+    const name = (process.env.MAIN_STREAM ?? 'tlis').trim();
+    const def = d.select({ id: schema.segments.id }).from(schema.segments).where(eq(schema.segments.isDefault, true)).get()
+      ?? d.insert(schema.segments).values({ name: 'Default', isDefault: true, jingleEvery: 3, color: '#4b5563', createdAt: Date.now() })
+        .returning({ id: schema.segments.id }).get();
+    d.insert(schema.streams).values({ name, title: 'TLIS', defaultSegmentId: def.id, isMain: true, createdAt: Date.now() })
+      .onConflictDoUpdate({ target: schema.streams.name, set: { isMain: true } }).run();
   }
   g.__tlisDb = d;
   return d;

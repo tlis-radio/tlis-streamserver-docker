@@ -1,0 +1,299 @@
+// MCP tools for agents. Every tool runs as the API key's owner with that user's permissions:
+// they see everything a logged-in member sees, and change only what that member may change in the UI.
+import { and, eq, inArray } from 'drizzle-orm';
+import { db, schema } from '@/db';
+import { HttpError, canEdit, type User } from './auth';
+import { listSegments, loadSegment, assertCanEdit, canEditSegment, saveSegment, type SegmentInput } from './segments';
+import { ruleValues, type RuleInput } from './rules';
+import { occurrences, liveRules, winner, activeAt } from './schedule';
+import { listenerStats } from './listeners';
+import { listStreams, streamNames, streamOf, streamsFor, assertCanProgram } from './streams';
+import { listFolders, cleanPath, cleanTags, parseTags } from './folders';
+import { loadTrack, patchTrack, type TrackPatch } from './tracks';
+
+type Json = Record<string, unknown>;
+interface Tool { name: string; description: string; inputSchema: Json; run: (u: User, a: Json) => unknown | Promise<unknown> }
+
+const num = { type: 'integer' };
+const ids = { type: 'array', items: num };
+const DAYS_HINT = 'ISO weekdays: 1 = Monday … 7 = Sunday';
+
+const time = (ms: number | null | undefined) => (ms ? new Date(ms).toISOString() : null);
+const segmentOut = (s: ReturnType<typeof listSegments>[number]) => ({
+  id: s.id, name: s.name, color: s.color, isDefault: s.isDefault, owner: s.ownerName,
+  jingleEvery: s.jingleEvery, startJingleId: s.startJingleId, endJingleId: s.endJingleId, songIds: s.songIds, jingleIds: s.jingleIds,
+});
+const ruleOut = (r: typeof schema.rules.$inferSelect) => ({
+  id: r.id, segmentId: r.segmentId, stream: r.stream, name: r.name, repeat: r.repeat, days: JSON.parse(r.days) as number[], date: r.date,
+  start: `${String(Math.floor(r.startMinute / 60)).padStart(2, '0')}:${String(r.startMinute % 60).padStart(2, '0')}`,
+  lengthMin: r.lengthMin, priority: r.priority, expiresAt: time(r.expiresAt),
+});
+/** "07:30" → 450 */
+const minutes = (v: unknown) => {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(String(v ?? ''));
+  if (!m) throw new HttpError(400, 'start must be "HH:MM"');
+  return Number(m[1]) * 60 + Number(m[2]);
+};
+function loadRule(id: unknown) {
+  const r = db().select().from(schema.rules).where(eq(schema.rules.id, Number(id))).get();
+  if (!r) throw new HttpError(404, `rule ${id} not found`);
+  return r;
+}
+function ruleInput(a: Json, base?: ReturnType<typeof ruleOut>): RuleInput {
+  return {
+    segmentId: Number(a.segmentId ?? base?.segmentId), stream: (a.stream as string) ?? base?.stream, name: (a.name as string) ?? base?.name,
+    repeat: ((a.repeat as string) ?? base?.repeat ?? 'weekly') as 'weekly' | 'once',
+    days: (a.days as number[]) ?? base?.days, date: (a.date as string) ?? base?.date ?? null,
+    startMinute: minutes(a.start ?? base?.start), lengthMin: Number(a.lengthMin ?? base?.lengthMin),
+    priority: Number(a.priority ?? base?.priority ?? 1),
+    until: a.until !== undefined ? (a.until ? new Date(`${a.until}T23:59:59`).getTime() : null) : (base?.repeat === 'weekly' && base.expiresAt ? Date.parse(base.expiresAt) : null),
+  };
+}
+
+export const TOOLS: Tool[] = [
+  {
+    name: 'whoami', description: 'Who this API key belongs to and what they may do.',
+    inputSchema: { type: 'object', properties: {} },
+    run: (u) => ({ id: u.id, name: u.name, role: u.roleName, admin: u.admin, manageAll: u.manageAll, streams: streamNames() }),
+  },
+  {
+    name: 'list_streams', description: 'Streams (Icecast mountpoints). Each has its own calendar (rules.stream) and its own Default segment. The main one also carries live studio broadcasts.',
+    inputSchema: { type: 'object', properties: {} },
+    run: (u) => streamsFor(u).map((s) => ({ name: s.name, title: s.title, mount: `/stream/${s.name}.mp3`, defaultSegmentId: s.defaultSegmentId, main: s.isMain, youCanProgram: s.canProgram, youCanEditDefault: s.canEditDefault })),
+  },
+  {
+    name: 'get_status', description: 'What is on air right now on every stream (rule/segment), and the last item the curator handed to the player.',
+    inputSchema: { type: 'object', properties: {} },
+    run: () => {
+      const d = db();
+      const onAir = streamNames().map((stream) => {
+        const o = activeAt(Date.now(), stream);
+        const seg = o ? d.select({ name: schema.segments.name }).from(schema.segments).where(eq(schema.segments.id, o.segmentId)).get() : undefined;
+        return { stream, segment: o ? seg?.name ?? null : 'Default', rule: o?.ruleName ?? null, priority: o?.priority ?? 0, until: time(o?.end) };
+      });
+      return { now: new Date().toISOString(), onAir };
+    },
+  },
+  {
+    name: 'list_segments', description: 'All segments (music blocks) with their song and jingle ids. The Default segment plays whenever no rule is on air.',
+    inputSchema: { type: 'object', properties: {} },
+    run: () => listSegments().map(segmentOut),
+  },
+  {
+    name: 'get_segment', description: 'One segment with its songs, jingles (titles, durations) and rules.',
+    inputSchema: { type: 'object', properties: { id: num }, required: ['id'] },
+    run: (u, a) => {
+      const s = listSegments().find((x) => x.id === Number(a.id));
+      if (!s) throw new HttpError(404, `segment ${a.id} not found`);
+      const d = db();
+      const all = [...s.songIds, ...s.jingleIds];
+      const tracks = all.length ? d.select().from(schema.tracks).where(inArray(schema.tracks.id, all)).all() : [];
+      const t = (id: number) => { const x = tracks.find((y) => y.id === id); return x && { id: x.id, title: x.title, artist: x.artist, durationSec: x.durationSec }; };
+      return {
+        ...segmentOut(s), editable: canEditSegment(u, s),
+        songs: s.songIds.map(t).filter(Boolean), jingles: s.jingleIds.map(t).filter(Boolean),
+        rules: d.select().from(schema.rules).where(eq(schema.rules.segmentId, s.id)).all().map(ruleOut),
+      };
+    },
+  },
+  {
+    name: 'list_folders', description: 'Library folders (virtual, like a file browser) with how many tracks are inside (including subfolders).',
+    inputSchema: { type: 'object', properties: {} },
+    run: () => listFolders(),
+  },
+  {
+    name: 'list_tracks',
+    description: 'Tracks in the library. Filters: kind (song | jingle), folder (exact path, add recursive=true for subfolders too), genre, tag, search (title/artist).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        kind: { type: 'string', enum: ['song', 'jingle'] }, folder: { type: 'string' }, recursive: { type: 'boolean' },
+        genre: { type: 'string' }, tag: { type: 'string' }, search: { type: 'string' }, limit: num,
+      },
+    },
+    run: (_u, a) => {
+      const q = String(a.search ?? '').toLowerCase();
+      const folder = a.folder !== undefined ? cleanPath(a.folder) : undefined;
+      const genre = String(a.genre ?? '').toLowerCase();
+      const tag = a.tag ? cleanTags([a.tag])[0] : '';
+      return db().select().from(schema.tracks).all()
+        .filter((t) => (!a.kind || t.kind === a.kind)
+          && (folder === undefined || t.folder === folder || (a.recursive && folder !== '' && t.folder.startsWith(`${folder}/`)) || (a.recursive && folder === ''))
+          && (!genre || (t.genre ?? '').toLowerCase() === genre)
+          && (!tag || parseTags(t.tags).includes(tag))
+          && (!q || `${t.title} ${t.artist ?? ''}`.toLowerCase().includes(q)))
+        .slice(0, Math.min(Number(a.limit) || 200, 1000))
+        .map((t) => ({ id: t.id, kind: t.kind, title: t.title, artist: t.artist, genre: t.genre, folder: t.folder, tags: parseTags(t.tags), durationSec: t.durationSec, lastPlayedAt: time(t.lastPlayedAt) }));
+    },
+  },
+  {
+    name: 'update_track',
+    description: 'Edit a track you uploaded (or any, with "manage all"): title, artist, genre, kind (song | jingle), folder (path, created if missing), tags (replaces the list).',
+    inputSchema: {
+      type: 'object', required: ['id'],
+      properties: {
+        id: num, title: { type: 'string' }, artist: { type: 'string' }, genre: { type: 'string' }, kind: { type: 'string', enum: ['song', 'jingle'] },
+        folder: { type: 'string' }, tags: { type: 'array', items: { type: 'string' } },
+      },
+    },
+    run: (u, a) => {
+      const { previewUrl: _p, ...out } = patchTrack(u, loadTrack(a.id), a as TrackPatch);
+      return out;
+    },
+  },
+  {
+    name: 'create_segment', description: 'Create a new segment owned by you. Then add songs with update_segment and a schedule with create_rule.',
+    inputSchema: { type: 'object', properties: { name: { type: 'string' }, color: { type: 'string', description: '#rrggbb' }, jingleEvery: num, songIds: ids, jingleIds: ids }, required: ['name'] },
+    run: (u, a) => { const id = saveSegment(u, a as SegmentInput); return segmentOut(listSegments().find((s) => s.id === id)!); },
+  },
+  {
+    name: 'update_segment',
+    description: 'Change a segment you may edit. songIds/jingleIds replace the lists; addSongIds/removeSongIds/addJingleIds/removeJingleIds change them. startJingleId/endJingleId: null to clear.',
+    inputSchema: {
+      type: 'object', required: ['id'],
+      properties: {
+        id: num, name: { type: 'string' }, color: { type: 'string' }, jingleEvery: num,
+        startJingleId: { type: ['integer', 'null'] }, endJingleId: { type: ['integer', 'null'] },
+        songIds: ids, jingleIds: ids, addSongIds: ids, removeSongIds: ids, addJingleIds: ids, removeJingleIds: ids,
+      },
+    },
+    run: (u, a) => {
+      const s = loadSegment(Number(a.id));
+      assertCanEdit(u, s);
+      const cur = listSegments().find((x) => x.id === s.id)!;
+      const merge = (base: number[], set?: unknown, add?: unknown, rm?: unknown) => {
+        if (set === undefined && add === undefined && rm === undefined) return undefined;
+        const out = new Set((set as number[] | undefined) ?? base);
+        for (const id of (add as number[] | undefined) ?? []) out.add(id);
+        for (const id of (rm as number[] | undefined) ?? []) out.delete(id);
+        return [...out];
+      };
+      const input: SegmentInput = {
+        name: a.name as string | undefined, color: a.color as string | undefined, jingleEvery: a.jingleEvery as number | undefined,
+        startJingleId: a.startJingleId as number | null | undefined, endJingleId: a.endJingleId as number | null | undefined,
+        songIds: merge(cur.songIds, a.songIds, a.addSongIds, a.removeSongIds),
+        jingleIds: merge(cur.jingleIds, a.jingleIds, a.addJingleIds, a.removeJingleIds),
+      };
+      if (s.isDefault) delete input.name;
+      saveSegment(u, input, s.id);
+      return segmentOut(listSegments().find((x) => x.id === s.id)!);
+    },
+  },
+  {
+    name: 'delete_segment', description: 'Delete a segment you may edit, with its rules. The Default segment cannot be deleted.',
+    inputSchema: { type: 'object', properties: { id: num }, required: ['id'] },
+    run: (u, a) => {
+      const s = loadSegment(Number(a.id));
+      if (s.isDefault) throw new HttpError(400, 'Default cannot be deleted');
+      assertCanEdit(u, s);
+      db().delete(schema.segments).where(eq(schema.segments.id, s.id)).run();
+      return { deleted: s.id };
+    },
+  },
+  {
+    name: 'list_rules', description: 'Schedule rules (when segments play). Optional filter by segmentId or stream.',
+    inputSchema: { type: 'object', properties: { segmentId: num, stream: { type: 'string' } } },
+    run: (_u, a) => db().select().from(schema.rules).all()
+      .filter((r) => (!a.segmentId || r.segmentId === Number(a.segmentId)) && (!a.stream || r.stream === a.stream)).map(ruleOut),
+  },
+  {
+    name: 'create_rule',
+    description: `Schedule a segment. repeat "weekly" needs days (${DAYS_HINT}); "once" needs date (YYYY-MM-DD) and expires when it ends. start "HH:MM" local time (Europe/Bratislava), lengthMin minutes, priority ≥ 1 (higher wins on overlap; Default is 0). until: optional YYYY-MM-DD end for weekly rules.`,
+    inputSchema: {
+      type: 'object', required: ['segmentId', 'start', 'lengthMin'],
+      properties: {
+        segmentId: num, name: { type: 'string' }, stream: { type: 'string' }, repeat: { type: 'string', enum: ['weekly', 'once'] },
+        days: { type: 'array', items: { type: 'integer', minimum: 1, maximum: 7 } }, date: { type: 'string' },
+        start: { type: 'string' }, lengthMin: num, priority: num, until: { type: 'string' },
+      },
+    },
+    run: (u, a) => {
+      const v = ruleValues(ruleInput(a));
+      const s = loadSegment(v.segmentId);
+      if (s.isDefault) throw new HttpError(400, 'Default plays all the time, it has no rules');
+      assertCanEdit(u, s);
+      assertCanProgram(u, v.stream);
+      return ruleOut(db().insert(schema.rules).values({ ...v, createdBy: u.id, createdAt: Date.now() }).returning().get());
+    },
+  },
+  {
+    name: 'update_rule', description: 'Change a rule of a segment you may edit. Only the given fields change (same fields as create_rule).',
+    inputSchema: {
+      type: 'object', required: ['id'],
+      properties: {
+        id: num, name: { type: 'string' }, stream: { type: 'string' }, repeat: { type: 'string', enum: ['weekly', 'once'] },
+        days: { type: 'array', items: num }, date: { type: 'string' }, start: { type: 'string' }, lengthMin: num, priority: num, until: { type: ['string', 'null'] },
+      },
+    },
+    run: (u, a) => {
+      const r = loadRule(a.id);
+      assertCanEdit(u, loadSegment(r.segmentId));
+      const v = ruleValues(ruleInput({ ...a, segmentId: r.segmentId }, ruleOut(r)));
+      assertCanProgram(u, r.stream);
+      assertCanProgram(u, v.stream);
+      return ruleOut(db().update(schema.rules).set(v).where(eq(schema.rules.id, r.id)).returning().get());
+    },
+  },
+  {
+    name: 'delete_rule', description: 'Delete a rule of a segment you may edit.',
+    inputSchema: { type: 'object', properties: { id: num }, required: ['id'] },
+    run: (u, a) => {
+      const r = loadRule(a.id);
+      assertCanEdit(u, loadSegment(r.segmentId));
+      assertCanProgram(u, r.stream);
+      db().delete(schema.rules).where(eq(schema.rules.id, r.id)).run();
+      return { deleted: r.id };
+    },
+  },
+  {
+    name: 'get_calendar', description: 'What plays when: rule occurrences between from and to (ISO dates, default: next 7 days, max 42 days) and the pieces actually on air after priorities. Gaps are Default.',
+    inputSchema: { type: 'object', properties: { from: { type: 'string' }, to: { type: 'string' }, stream: { type: 'string' } } },
+    run: (_u, a) => {
+      const from = a.from ? Date.parse(String(a.from)) : Date.now();
+      const to = Math.min(a.to ? Date.parse(String(a.to)) : from + 7 * 86_400_000, from + 42 * 86_400_000);
+      if (Number.isNaN(from) || Number.isNaN(to)) throw new HttpError(400, 'from/to must be ISO dates');
+      const segs = new Map(listSegments().map((s) => [s.id, s.name]));
+      const list = occurrences(liveRules(streamOf(a.stream as string), from), from, to);
+      const cuts = [...new Set(list.flatMap((o) => [o.start, o.end]).concat(from, to))].filter((x) => x >= from && x <= to).sort((x, y) => x - y);
+      const onAir: { segment: string; rule: string; priority: number; start: string; end: string }[] = [];
+      let prevKey = '';
+      for (let i = 0; i < cuts.length - 1; i++) {
+        const w = winner(list.filter((o) => o.start <= cuts[i] && cuts[i] < o.end));
+        if (!w) { prevKey = ''; continue; }
+        if (w.key === prevKey) { onAir[onAir.length - 1].end = new Date(cuts[i + 1]).toISOString(); continue; }
+        onAir.push({ segment: segs.get(w.segmentId) ?? '?', rule: w.ruleName, priority: w.priority, start: new Date(cuts[i]).toISOString(), end: new Date(cuts[i + 1]).toISOString() });
+        prevKey = w.key;
+      }
+      return { stream: streamOf(a.stream as string), onAir };
+    },
+  },
+  {
+    name: 'get_listener_stats',
+    description: 'Listener statistics for the last N days (1–90): live listeners, humans over time, per day (unique, hours, average, peak, bots), per segment, detected bots. IPs are masked unless your role may see them.',
+    inputSchema: { type: 'object', properties: { days: num } },
+    run: (u, a) => {
+      const s = listenerStats({ days: Math.min(90, Math.max(1, Number(a.days) || 1)), fullIps: u.viewIps });
+      return {
+        live: s.live.map((l) => ({ ...l, since: time(l.since) })),
+        daily: s.daily.map((x) => ({ ...x, day: new Date(x.day).toISOString().slice(0, 10) })),
+        segments: s.segments, bots: s.bots.map((b) => ({ ...b, lastSeen: time(b.lastSeen) })),
+        series: s.series.map((p) => ({ at: time(p.at), humans: p.humans, total: p.total })),
+      };
+    },
+  },
+];
+
+export const INSTRUCTIONS = `TLIS Kurátor: plans what the TLIS radio stream plays.
+Segments are named sets of songs and jingles. Rules say when a segment plays (days, start time, length, weekly or once, priority).
+The Default segment plays whenever no rule is on air. On overlap the higher priority wins; the current song always finishes.
+Times are local (Europe/Bratislava). You act as the API key's owner and can only edit what they can edit.
+To upload audio, POST the raw file to /api/tracks?kind=song|jingle&name=<file name> with the same Bearer key.`;
+
+export async function callTool(u: User, name: string, args: Json) {
+  const t = TOOLS.find((x) => x.name === name);
+  if (!t) throw new HttpError(404, `unknown tool ${name}`);
+  return t.run(u, args ?? {});
+}
+
+// keep the unused-import checker quiet for helpers some tools may need later
+void and;

@@ -80,31 +80,72 @@ scheduler_token = environment.get(default="", "SCHEDULER_TOKEN")
 scheduler_stream = environment.get(default="tlis", "SCHEDULER_STREAM")
 scheduler_headers = [("Authorization", "Bearer #{scheduler_token}")]
 
-def scheduler_next()
-    try
-        resp = http.get(timeout=5.0, headers=scheduler_headers, "#{scheduler_url}/api/liquidsoap/next?stream=#{scheduler_stream}")
-        if resp.status_code == 200 then
-            let json.parse (item : {uri: string}) = resp
-            log.info(label="curator", "next: #{item.uri}")
-            request.create(item.uri)
-        else
+# one curator-fed source for a stream (calendar): asks for the next item, reports when it really went on air
+def curator_source(stream) =
+    def next() =
+        try
+            resp = http.get(timeout=5.0, headers=scheduler_headers, "#{scheduler_url}/api/liquidsoap/next?stream=#{stream}")
+            if resp.status_code == 200 then
+                let json.parse (item : {uri: string}) = resp
+                log.info(label="curator", "#{stream} next: #{item.uri}")
+                request.create(item.uri)
+            else
+                null
+            end
+        catch err do
+            log.important(label="curator", "#{stream} next failed: #{err.kind}: #{err.message}")
             null
         end
+    end
+    s = request.dynamic(id="curator_#{stream}", retry_delay=5.0, next)
+    s.on_track(synchronous=false, fun (m) -> begin
+        log_id = m["tlis_log_id"]
+        if log_id != "" then
+            ignore(http.post(timeout=5.0, headers=scheduler_headers, data="", "#{scheduler_url}/api/liquidsoap/played?log_id=#{log_id}"))
+        end
+    end)
+    s
+end
+
+curator = curator_source(scheduler_stream)
+
+# Extra streams (mountpoints) created in the curator: each one gets its own output /<name>.mp3 fed only by its own
+# calendar and Default (silence if that is empty). Synced every 30 s, so new streams start without a restart.
+extra_streams = ref([])
+
+def sync_extra_streams() =
+    try
+        resp = http.get(timeout=5.0, headers=scheduler_headers, "#{scheduler_url}/api/liquidsoap/streams")
+        if resp.status_code == 200 then
+            let json.parse (wanted : [{name: string}]) = resp
+            names = list.map(fun (x) -> x.name, wanted)
+            # start the new ones
+            list.iter(fun (name) -> begin
+                if not list.assoc.mem(name, extra_streams()) then
+                    log.important(label="curator", "starting stream /#{name}.mp3")
+                    o = output.icecast(
+                        %mp3(bitrate=output_bitrate_kbps),
+                        host=icecast_hostname, port=icecast_port, password=icecast_source_password,
+                        mount="#{name}.mp3", nrj(mksafe(curator_source(name)))
+                    )
+                    extra_streams := list.add((name, o), extra_streams())
+                end
+            end, names)
+            # stop the removed ones
+            list.iter(fun (p) -> begin
+                if not list.mem(fst(p), names) then
+                    log.important(label="curator", "stopping stream /#{fst(p)}.mp3")
+                    (snd(p)).shutdown()
+                end
+            end, extra_streams())
+            extra_streams := list.filter(fun (p) -> list.mem(fst(p), names), extra_streams())
+        end
     catch err do
-        log.important(label="curator", "next failed: #{err.kind}: #{err.message}")
-        null
+        log.important(label="curator", "stream sync failed: #{err.kind}: #{err.message}")
     end
 end
 
-curator = request.dynamic(id="curator", retry_delay=5.0, scheduler_next)
-
-# tell the curator when its item really went on air, so its timing estimates stay right
-curator.on_track(synchronous=false, fun (m) -> begin
-    log_id = m["tlis_log_id"]
-    if log_id != "" then
-        ignore(http.post(timeout=5.0, headers=scheduler_headers, data="", "#{scheduler_url}/api/liquidsoap/played?log_id=#{log_id}"))
-    end
-end)
+thread.run(delay=10.0, every=30.0, sync_extra_streams)
 
 # select tracks from playlists based on time of day
 fallback_music = switch([
@@ -178,43 +219,15 @@ output_stream_uncompressed = output_stream
 # compress and normalize
 output_stream = nrj(output_stream)
 
-# stream to icecast server
-output.icecast(
-    %mp3(bitrate=output_bitrate_kbps), 
-    host=icecast_hostname,
-    port=icecast_port,
-    password=icecast_source_password,
-    mount=icecast_mountpoint, 
-    output_stream
-)
-
-# stream to password-protected endpoint on the icecast server
+# stream to icecast server: the one public mountpoint /tlis.mp3
+# (the legacy mirrors /tlis-private.mp3, /tlis_unprocessed.mp3 and /studio.mp3 were dropped; extra mountpoints come
+# from the curator, see sync_extra_streams above)
 output.icecast(
     %mp3(bitrate=output_bitrate_kbps),
     host=icecast_hostname,
     port=icecast_port,
     password=icecast_source_password,
-    mount="/tlis-private.mp3",
-    output_stream
-)
-
-# send unprocessed output stream to icecast server
-output.icecast(
-    %mp3(bitrate=output_bitrate_kbps),
-    host=icecast_hostname,
-    port=icecast_port,
-    password=icecast_source_password,
-    mount="tlis_unprocessed.mp3",
-    output_stream_uncompressed
-)
-
-# stream also to the studio mountpoint in order to display metadata (portal radia.sk is bound to /studio.mp3, after they change it to tlis.mp3 this can be removed)
-output.icecast(
-    %mp3(bitrate=64),
-    host=icecast_hostname,
-    port=icecast_port,
-    password=icecast_source_password,
-    mount="studio.mp3",
+    mount=icecast_mountpoint,
     output_stream
 )
 

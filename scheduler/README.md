@@ -4,8 +4,12 @@ Web app on **curator.tlis.sk** where TLIS members plan what the stream plays. Li
 engine; the curator decides *what* and *when*.
 
 - **Login**: TLIS CMS (Directus) account, same as tlis.sk/dashboard and Radio Ralley.
-- **Access**: Directus admins always. An admin allows other roles on the *Nastavenia* screen
-  (*Prístup* = upload + own segments, *Upravuje všetko* = everyone's segments, rules, tracks and the Default).
+- **Permissions** (screen *Nastavenia*, per Directus role; Directus admins may do everything):
+  - *Prístup*: upload and manage your own tracks and segments.
+  - *Upravuje všetko*: everyone's segments, tracks and Defaults, and create/delete mountpoints.
+  - *Vidí IP*: full listener IPs (others see `1.2.3.x`).
+  - per mountpoint: which roles may program it (rules on it, its Default). No role ticked = open: everyone with
+    access adds rules there, only managers edit its Default.
 - **Storage**: one volume (`/data`): `scheduler.sqlite` + `library/` (uploaded audio). Liquidsoap mounts the same
   volume read-only at the same path.
 
@@ -25,8 +29,8 @@ engine; the curator decides *what* and *when*.
 - **Segment** = named set of songs + its own jingles, *jingle every N songs*, optional *start* and *end* jingle.
 - **Rule** = when a segment plays: `DAYS` + `TIME` + `LENGTH` + `REPEAT` (weekly / once) + `PRIORITY`.
   Several rules per segment. A once-rule expires when it ends.
-- **Default** segment: always exists, runs 24/7 at priority 0, has no rules and isn't drawn in the calendar.
-  Every gap between rules is Default.
+- **Default** segment: every mountpoint has its own, it runs 24/7 at priority 0, has no rules and isn't drawn in
+  the calendar. Every gap between rules on that mountpoint is its Default.
 - Overlaps: the highest priority wins (tie → the newer rule). E.g. *Chill* every Monday 7:00–9:00 at P1 and a
   one-off *Hard music* Monday 7:30 at P10: hard music takes over at 7:30, chill comes back after it.
 - Layers on air: studio live (liquidsoap harbor) > one-off files in `planovane_relacie/scheduled.json` >
@@ -39,15 +43,42 @@ engine; the curator decides *what* and *when*.
 - Liquidsoap asks one item ahead; the curator estimates when that item starts from the previous item's
   duration, and liquidsoap reports the real start (`on_track`).
 
-## Streams
+## Mountpoints (streams)
 
-`STREAMS=tlis` (comma list). Each stream has its own calendar (rules carry a `stream`) and its own Icecast mount
-`/<stream>.mp3`, public at `curator.tlis.sk/stream/<stream>.mp3`. A second channel = another liquidsoap output
-with `SCHEDULER_STREAM=<name>`; the UI shows a stream picker once there is more than one.
+Mountpoints live in the database (`streams`): each one is an Icecast mount `/<name>.mp3` (public at
+`curator.tlis.sk/stream/<name>.mp3`) with its own calendar (`rules.stream`) and its own Default. The main one
+(`tlis`) also carries the live studio; the legacy mirrors (`/studio.mp3`, `/tlis-private.mp3`, `/tlis_unprocessed.mp3`)
+are gone. Managers create/delete mountpoints on the *Mountpointy* screen; liquidsoap polls
+`/api/liquidsoap/streams` every 30 s and starts/stops an output per extra mountpoint, no restart needed.
+
+UI structure: *Mountpointy › <mountpoint> › Kalendár | Segmenty*, plus *Knižnica*, *Poslucháči*, *Agenti (MCP)*,
+*Nastavenia*. The location is in the URL hash (`#/m/tlis/calendar`).
+
+## Library
+
+A file browser: virtual folders (shared, nested, e.g. `Didi/Chill`), a **genre** per track (read from the file's
+tags on upload, editable) and free **tags**. Drop files anywhere to upload into the current folder, drag rows onto a
+folder to move them, select several for bulk move / genre / tag / delete, play a preview (starts a third into the
+song). In a segment you can add single tracks by search (title, artist, genre, folder, #tag), a whole folder or a
+whole genre, and drop new files straight in.
+
+## Agents (MCP)
+
+Every user can create one personal API key (*Agenti (MCP)* screen; stored only as a hash, shown once). An agent
+connected to `https://curator.tlis.sk/api/mcp` (MCP Streamable HTTP, `Authorization: Bearer tlk_…`) acts as that
+user with their current permissions: it sees what they see, curates their segments and rules, and reads statistics.
+The same key works on the REST API (e.g. `POST /api/tracks` to upload).
+
+```sh
+claude mcp add --transport http tlis-curator https://curator.tlis.sk/api/mcp --header "Authorization: Bearer tlk_…"
+```
+
+Tools: whoami, list_streams, get_status, list_segments, get_segment, list_folders, list_tracks, update_track,
+create/update/delete_segment, list/create/update/delete_rule, get_calendar, get_listener_stats.
 
 ## Listener statistics
 
-Polled from Icecast `/admin/listclients` (needs `ICECAST_ADMIN_PASSWORD`) for every stream mount + `/studio.mp3`.
+Polled from Icecast `/admin/listclients` (needs `ICECAST_ADMIN_PASSWORD`) for every mountpoint.
 
 - A **listener** is IP + user agent, so a client reconnecting every 20 minutes stays one listener with many
   sessions (that's what broke the old icecast-listeners repo, together with the missing IPs).
@@ -57,7 +88,7 @@ Polled from Icecast `/admin/listclients` (needs `ICECAST_ADMIN_PASSWORD`) for ev
   8 h in one go; 4+ reconnects of nearly identical length; more than 5 parallel connections. Admins and *Upravuje
   všetko* roles can override (je človek / je bot).
 - Screens: live list, humans vs. all connections graph, per day (unique, hours, average session, peak, bots),
-  per segment (average and peak humans while it played). Full IPs only for admins, others see `1.2.3.x`.
+  per segment (average and peak humans while it played). Full IPs only for roles with *Vidí IP*.
 
 ## Develop
 
@@ -78,8 +109,8 @@ After changing `src/db/schema.ts`: `npm run db:generate` (inside the container) 
 | `ICECAST_ADMIN_PASSWORD` | for listener statistics |
 | `CMS_URL` | default `https://cms.tlis.sk` |
 | `ICECAST_URL` | default `http://icecast:8000` |
-| `STREAMS` | default `tlis` |
-| `LISTENER_MOUNTS` | default every `/<stream>.mp3` + `/studio.mp3` |
+| `MAIN_STREAM` | name of the main mountpoint on first start, default `tlis` |
+| `LISTENER_MOUNTS` | default every `/<mountpoint>.mp3` |
 | `DATA_DIR` | default `/data` |
 
 ## Proposed features (not built)
