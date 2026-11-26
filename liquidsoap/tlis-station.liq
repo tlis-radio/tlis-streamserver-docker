@@ -204,6 +204,38 @@ main_stream = fallback(track_sensitive=false, transition_length=5.0, transitions
 exterior_stream = input.harbor(harbor_external_mountpoint_name, port=harbor_port, password=harbor_source_password, buffer=15.0)
 main_stream = fallback(track_sensitive=false, [exterior_stream, main_stream])
 
+# Tell the curator whether the studio inputs are connected. That is what "live" means for the website and the
+# calendar: the curator records each connected stretch as a live session.
+def report_live() =
+    try
+        ignore(http.post(timeout=3.0, headers=scheduler_headers, data="",
+            "#{scheduler_url}/api/liquidsoap/live?studio=#{studio.is_ready()}&extra=#{exterior_stream.is_ready()}"))
+    catch err do
+        log.important(label="curator", "live report failed: #{err.kind}: #{err.message}")
+    end
+end
+
+thread.run(delay=10.0, every=5.0, report_live)
+
+# A file scheduled to start exactly on time: the curator answers skip=true once its start time has come, and we cut
+# the playing song so the fallback moves on to it (the curator hands it out as the next item).
+def check_cue() =
+    try
+        resp = http.get(timeout=3.0, headers=scheduler_headers, "#{scheduler_url}/api/liquidsoap/cue?stream=#{scheduler_stream}")
+        if resp.status_code == 200 then
+            let json.parse (cue : {skip: bool}) = resp
+            if cue.skip then
+                log.important(label="curator", "cutting to the scheduled file")
+                fallback_rotation.skip()
+            end
+        end
+    catch err do
+        log.important(label="curator", "cue check failed: #{err.kind}: #{err.message}")
+    end
+end
+
+thread.run(delay=15.0, every=2.0, check_cue)
+
 # generate sinewave + noise as backup sound when no fallback playlists are available
 offline_sound = add(normalize=false, weights=[0.5, 0.05], [sine(440.0), noise()])
 

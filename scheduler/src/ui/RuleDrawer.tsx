@@ -26,7 +26,7 @@ export const formToBody = (f: RuleForm, fallbackName = '') => ({
 /** Segments this user may put on air: not a Default, and their own (or any, with "manage all"). */
 export function useSchedulable(segs: Segment[]) {
   const { me } = useNav();
-  return segs.filter((s) => !s.isDefault && (me.manageAll || s.ownerId === me.id));
+  return segs.filter((s) => s.kind === 'playlist' && !s.isDefault && (me.manageAll || s.ownerId === me.id));
 }
 
 export default function RuleDrawer({ rule, init, segments, lockSegment, stream, onClose, onSaved }: {
@@ -104,7 +104,7 @@ export default function RuleDrawer({ rule, init, segments, lockSegment, stream, 
           <Field label={`Dĺžka · končí ${end}`}><NumberField value={f.lengthMin} min={1} max={1440} step={15} suffix="min" onChange={(v) => up({ lengthMin: v })} /></Field>
         </div>
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Priorita"><NumberField value={f.priority} min={1} max={1000} onChange={(v) => up({ priority: v })} /></Field>
+          <Field label="Priorita"><NumberField value={f.priority} min={1} max={999} onChange={(v) => up({ priority: v })} /></Field>
           {f.repeat === 'weekly' && <Field label="Platí do (nepovinné)"><DateField value={f.until} clearable placeholder="bez konca" onChange={(v) => up({ until: v })} /></Field>}
         </div>
         <p className="text-xs text-gray-500 leading-relaxed">Pri prekrytí hrá vyššia priorita (Default má 0). Pieseň, ktorá práve hrá, sa vždy dohrá.</p>

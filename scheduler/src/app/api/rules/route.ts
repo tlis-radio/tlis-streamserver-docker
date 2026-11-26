@@ -15,6 +15,7 @@ export const POST = route(async (req) => {
   const u = await requireUser(req);
   const v = ruleValues(await req.json() as RuleInput);
   const s = loadSegment(v.segmentId);
+  if (s.kind !== 'playlist') throw new HttpError(400, 'Tento blok má jediné pravidlo, vytvára sa v kalendári.');
   if (s.isDefault) throw new HttpError(400, 'Default hrá stále, pravidlá nepotrebuje.');
   assertCanEdit(u, s);
   assertCanProgram(u, v.stream);

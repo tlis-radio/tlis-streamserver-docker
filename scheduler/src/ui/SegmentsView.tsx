@@ -34,7 +34,7 @@ export default function SegmentsView() {
   const load = useCallback(async () => {
     try {
       const [s, t, r] = await Promise.all([api<Segment[]>('/api/segments'), api<Track[]>('/api/tracks'), api<Rule[]>('/api/rules')]);
-      setSegs(s); setTracks(t); setRules(r);
+      setSegs(s.filter((x) => x.kind === 'playlist')); setTracks(t); setRules(r); // singles and Live markers live only in the calendar
     } catch (e) { toast((e as Error).message, 'err'); }
   }, []);
   useEffect(() => { load(); }, [load]);

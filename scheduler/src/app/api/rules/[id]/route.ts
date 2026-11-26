@@ -2,7 +2,8 @@ import { eq } from 'drizzle-orm';
 import { db, schema } from '@/db';
 import { route, requireUser, HttpError } from '@/lib/auth';
 import { loadSegment, assertCanEdit } from '@/lib/segments';
-import { ruleValues, type RuleInput } from '@/lib/rules';
+import { ruleValues, SINGLE_PRIORITY, type RuleInput } from '@/lib/rules';
+import { cleanupEpisodes } from '@/lib/blocks';
 import { assertCanProgram } from '@/lib/streams';
 
 export const dynamic = 'force-dynamic';
@@ -17,18 +18,29 @@ function load(id: string) {
 export const PUT = route(async (req, { params }: Ctx) => {
   const u = await requireUser(req);
   const r = load((await params).id);
-  assertCanEdit(u, loadSegment(r.segmentId));
-  const v = ruleValues({ ...(await req.json() as RuleInput), segmentId: r.segmentId });
+  const s = loadSegment(r.segmentId);
+  assertCanEdit(u, s);
+  const b = await req.json() as RuleInput & { title?: string; episodeId?: string | null };
+  // a single is as long as its file and always on top; only its start (and title, punctuality) can change
+  const v = { ...ruleValues({ ...b, segmentId: r.segmentId, ...(s.kind === 'single' && { lengthMin: r.lengthMin }) }), ...(s.kind === 'single' && { priority: SINGLE_PRIORITY }) };
   assertCanProgram(u, r.stream);
   assertCanProgram(u, v.stream);
+  if (s.kind !== 'playlist') {
+    const name = b.title?.trim().slice(0, 60);
+    db().update(schema.segments).set({ ...(name && { name }), ...(s.kind === 'live' && b.episodeId !== undefined && { episodeId: b.episodeId || null }) }).where(eq(schema.segments.id, s.id)).run();
+    if (name) v.name = name.slice(0, 40);
+  }
   return Response.json(db().update(schema.rules).set(v).where(eq(schema.rules.id, r.id)).returning().get());
 });
 
 export const DELETE = route(async (req, { params }: Ctx) => {
   const u = await requireUser(req);
   const r = load((await params).id);
-  assertCanEdit(u, loadSegment(r.segmentId));
+  const s = loadSegment(r.segmentId);
+  assertCanEdit(u, s);
   assertCanProgram(u, r.stream);
   db().delete(schema.rules).where(eq(schema.rules.id, r.id)).run();
+  // a single / Live block is its hidden segment + this one rule: remove both
+  if (s.kind !== 'playlist') { db().delete(schema.segments).where(eq(schema.segments.id, s.id)).run(); cleanupEpisodes(); }
   return new Response(null, { status: 204 });
 });

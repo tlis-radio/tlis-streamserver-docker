@@ -77,7 +77,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'list_segments', description: 'All segments (music blocks) with their song and jingle ids. The Default segment plays whenever no rule is on air.',
     inputSchema: { type: 'object', properties: {} },
-    run: () => listSegments().map(segmentOut),
+    run: () => listSegments().filter((s) => s.kind === 'playlist').map(segmentOut),
   },
   {
     name: 'get_segment', description: 'One segment with its songs, jingles (titles, durations) and rules.',

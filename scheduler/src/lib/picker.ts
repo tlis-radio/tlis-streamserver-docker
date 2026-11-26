@@ -9,14 +9,18 @@
 //   3. new occurrence → its start jingle ("A teraz Hard hudba"), once
 //   4. N songs since the last jingle → one of the segment's jingles
 //   5. otherwise a song
+// A single (one file dropped on the calendar) is simpler: it is handed out once, with no jingles, and once it has
+// been handed out its block counts as finished, so whatever lies under it plays again. If it is marked punctual,
+// liquidsoap is told to cut the playing song at its start time (cueSkip), instead of waiting for the song to end.
 // The song currently playing is always finished; a segment can overrun its end by up to one song.
 //
 // Shuffle: never-played tracks first; otherwise a random pick among the least recently played half. Picking strictly
 // the oldest would freeze the first shuffle into a fixed order, the bucket keeps it random.
-import { and, desc, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull } from 'drizzle-orm';
 import path from 'node:path';
 import { db, schema, LIBRARY_DIR } from '@/db';
-import { activeAt } from './schedule';
+import { currentLive } from './live';
+import { liveRules, occurrences, winner, type Occurrence } from './schedule';
 
 type Track = typeof schema.tracks.$inferSelect;
 type Slot = { key: string; ruleId: number | null; segmentId: number; stream: string };
@@ -66,6 +70,42 @@ function hand(track: Track, kind: Kind, o: Slot, segmentName: string, start: num
   };
 }
 
+/** What is on air at t, skipping singles that were already handed out. */
+function onAirAt(t: number, stream: string): Occurrence | null {
+  const d = db();
+  let list = occurrences(liveRules(stream, t), t, t + 1).filter((o) => o.start <= t && t < o.end);
+  for (;;) {
+    const w = winner(list);
+    if (!w) return null;
+    const seg = d.select({ kind: schema.segments.kind }).from(schema.segments).where(eq(schema.segments.id, w.segmentId)).get();
+    if (seg?.kind !== 'single' || !logged(w.key, 'song')) return w;
+    list = list.filter((o) => o !== w);
+  }
+}
+
+const cued = new Map<string, { at: number; n: number }>();
+
+/**
+ * True when liquidsoap should cut what is playing: a punctual single has reached its start time and is not on air
+ * yet. Asked every 2 s; at most three cuts per block, 6 s apart (one cut may land on a song fetched ahead of time).
+ */
+export function cueSkip(stream: string, now = Date.now()): boolean {
+  if (currentLive(now)) return false; // the studio is on air, the single waits
+  const d = db();
+  // not onAirAt: the single may already have been handed out ahead of time and still be waiting behind the song
+  const o = winner(occurrences(liveRules(stream, now), now, now + 1).filter((x) => x.start <= now && now < x.end));
+  if (!o) return false;
+  const rule = d.select().from(schema.rules).where(eq(schema.rules.id, o.ruleId)).get();
+  const seg = d.select().from(schema.segments).where(eq(schema.segments.id, o.segmentId)).get();
+  if (seg?.kind !== 'single' || !rule?.punctual) return false;
+  const started = d.select({ id: schema.playLog.id }).from(schema.playLog).where(and(eq(schema.playLog.occurrence, o.key), isNotNull(schema.playLog.startedAt))).get();
+  if (started) return false;
+  const c = cued.get(o.key) ?? { at: 0, n: 0 };
+  if (c.n >= 3 || now - c.at < 6000) return false;
+  cued.set(o.key, { at: now, n: c.n + 1 });
+  return true;
+}
+
 export function nextItem(stream: string, now = Date.now()): NextItem | null {
   const d = db();
   const last = d.select().from(schema.playLog).where(eq(schema.playLog.stream, stream)).orderBy(desc(schema.playLog.id)).limit(1).get();
@@ -75,7 +115,7 @@ export function nextItem(stream: string, now = Date.now()): NextItem | null {
 
   // what is on air at t: a rule, or else the Default segment. Each Default gap between rules is its own occurrence,
   // so Default's start/end jingles (if set) play around every segment.
-  const on = activeAt(t, stream);
+  const on = onAirAt(t, stream);
   const dflt = `default:${stream}@`;
   let cur: Slot;
   if (on) cur = { ...on, stream };
@@ -98,6 +138,12 @@ export function nextItem(stream: string, now = Date.now()): NextItem | null {
   // 2. the segment itself (Default with no songs → 204, liquidsoap uses its old folders)
   const seg = d.select().from(schema.segments).where(eq(schema.segments.id, cur.segmentId)).get();
   if (!seg) return null;
+
+  // a single: its one file, nothing around it
+  if (seg.kind === 'single') {
+    const file = seg.trackId ? d.select().from(schema.tracks).where(eq(schema.tracks.id, seg.trackId)).get() : undefined;
+    return file ? hand(file, 'song', cur, seg.name, t) : null;
+  }
 
   // 3. start jingle
   if (seg.startJingleId && !logged(cur.key, 'start_jingle')) {

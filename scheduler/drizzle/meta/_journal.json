@@ -22,6 +22,13 @@
       "when": 1795727896324,
       "tag": "0002_genres",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1795732459597,
+      "tag": "0003_blocks_live",
+      "breakpoints": true
     }
   ]
 }

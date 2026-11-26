@@ -10,7 +10,12 @@ export interface RuleInput {
   startMinute: number; lengthMin: number;
   repeat: 'weekly' | 'once'; priority?: number;
   until?: number | null; // weekly only, ms
+  punctual?: boolean; // single: start exactly on time
 }
+
+/** Playlists top out here; a single file always runs at SINGLE_PRIORITY, above all of them. */
+export const MAX_PRIORITY = 999;
+export const SINGLE_PRIORITY = 1000;
 
 export function ruleValues(b: RuleInput) {
   const repeat = b.repeat === 'once' ? 'once' : 'weekly';
@@ -22,13 +27,13 @@ export function ruleValues(b: RuleInput) {
   if (repeat === 'weekly' && !days.length) throw new HttpError(400, 'Vyber aspoň jeden deň.');
   if (repeat === 'once' && !/^\d{4}-\d{2}-\d{2}$/.test(b.date ?? '')) throw new HttpError(400, 'Vyber dátum.');
   // the Default runs at priority 0, so every rule is at least 1
-  const priority = Math.max(1, Math.min(1000, Math.round(Number(b.priority ?? 1))));
+  const priority = Math.max(1, Math.min(MAX_PRIORITY, Math.round(Number(b.priority ?? 1))));
   const date = repeat === 'once' ? b.date! : null;
   const v = {
     segmentId: Number(b.segmentId), stream: streamOf(b.stream), name: (b.name ?? '').trim().slice(0, 40) || 'Pravidlo',
     days: JSON.stringify(repeat === 'weekly' ? days : []), date, startMinute, lengthMin, repeat, priority,
   } as const;
-  return { ...v, expiresAt: expiryFor({ repeat, date, startMinute, lengthMin, expiresAt: repeat === 'weekly' ? b.until ?? null : null }) };
+  return { ...v, ...(b.punctual !== undefined && { punctual: !!b.punctual }), expiresAt: expiryFor({ repeat, date, startMinute, lengthMin, expiresAt: repeat === 'weekly' ? b.until ?? null : null }) };
 }
 
 export const allRules = () => db().select().from(schema.rules).all();

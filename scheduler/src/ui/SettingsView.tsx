@@ -1,7 +1,10 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { api } from './api';
-import { Checkbox } from './controls';
+import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
+import { faPlus, faTrash } from '@fortawesome/free-solid-svg-icons';
+import { api, DAYS, hhmm, parseHhmm, type BroadcastWindow } from './api';
+import { Checkbox, Select, TimeField } from './controls';
+import { toast } from './dialogs';
 import { FilterBar } from './dash';
 import { useNav } from './nav';
 
@@ -82,6 +85,47 @@ export default function SettingsView() {
         </table>
         {!roles && !err && <div className="empty">Načítavam roly…</div>}
       </div>
+      <Windows />
     </>
+  );
+}
+
+const DAY_NAMES = ['Pondelok', 'Utorok', 'Streda', 'Štvrtok', 'Piatok', 'Sobota', 'Nedeľa'];
+
+/** When the station is authorised to air shows. The calendar tints these hours and flags shows placed outside. */
+function Windows() {
+  const [list, setList] = useState<BroadcastWindow[] | null>(null);
+  const [dirty, setDirty] = useState(false);
+  useEffect(() => { api<BroadcastWindow[]>('/api/windows').then(setList).catch((e) => toast(e.message, 'err')); }, []);
+  const set = (i: number, p: Partial<BroadcastWindow>) => { setDirty(true); setList((l) => l!.map((w, j) => (j === i ? { ...w, ...p } : w))); };
+  const save = async () => {
+    const bad = list!.find((w) => w.endMinute <= w.startMinute);
+    if (bad) return toast(`${DAY_NAMES[bad.day - 1]}: koniec musí byť po začiatku.`, 'err');
+    try { setList(await api<BroadcastWindow[]>('/api/windows', { method: 'PUT', json: { windows: list } })); setDirty(false); toast('Vysielacie časy uložené.'); }
+    catch (e) { toast((e as Error).message, 'err'); }
+  };
+  return (
+    <div className="card mt-4 max-w-2xl">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h2 className="card-title">Povolené vysielacie časy</h2>
+          <div className="card-hint">Kedy môžeme vysielať relácie (naživo aj zo záznamu). V kalendári sú tieto časy podfarbené a relácia mimo nich je označená ako nepovolená. Nič sa neblokuje.</div>
+        </div>
+        <button className="btn-primary py-1.5 text-xs flex-shrink-0" disabled={!dirty} onClick={save}>Uložiť časy</button>
+      </div>
+      <div className="space-y-2">
+        {list?.map((w, i) => (
+          <div key={i} className="flex items-center gap-2">
+            <Select className="w-40" value={w.day} onChange={(v) => set(i, { day: v })} options={DAY_NAMES.map((d, j) => ({ value: j + 1, label: d, hint: DAYS[j] }))} />
+            <TimeField className="w-28" value={hhmm(w.startMinute)} onChange={(v) => set(i, { startMinute: parseHhmm(v) })} />
+            <span className="text-xs text-gray-500">do</span>
+            <TimeField className="w-28" value={hhmm(w.endMinute % 1440)} onChange={(v) => set(i, { endMinute: parseHhmm(v) || 1440 })} />
+            <button className="btn-ghost hover:text-red-400" title="Odobrať" onClick={() => { setDirty(true); setList(list.filter((_, j) => j !== i)); }}><FontAwesomeIcon icon={faTrash} /></button>
+          </div>
+        ))}
+        {list && !list.length && <div className="text-xs text-gray-500">Žiadne časy: kalendár nič neoznačuje.</div>}
+        {list && <button className="btn" onClick={() => { setDirty(true); setList([...list, { day: 1, startMinute: 1200, endMinute: 1320 }]); }}><FontAwesomeIcon icon={faPlus} /> Pridať čas</button>}
+      </div>
+    </div>
   );
 }

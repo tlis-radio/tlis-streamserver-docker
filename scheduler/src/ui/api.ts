@@ -11,12 +11,24 @@ export interface Folder { path: string; tracks: number; createdBy: string | null
 export interface Segment {
   id: number; name: string; color: string; ownerId: string | null; ownerName: string | null; isDefault: boolean; defaultOf: string | null;
   jingleEvery: number; startJingleId: number | null; endJingleId: number | null; songIds: number[]; jingleIds: number[];
+  /** playlist = a normal segment; single = one file dropped on the calendar; live = marker for a studio broadcast. Only playlists show in Segments. */
+  kind: BlockKind; trackId: number | null; episodeId: string | null;
 }
+export type BlockKind = 'playlist' | 'single' | 'live';
 export interface Rule {
   id: number; segmentId: number; stream: string; name: string; days: string; date: string | null; startMinute: number; lengthMin: number;
-  repeat: 'weekly' | 'once'; priority: number; expiresAt: number | null;
+  repeat: 'weekly' | 'once'; priority: number; expiresAt: number | null; punctual: boolean;
 }
-export interface Occurrence { key: string; ruleId: number; ruleName: string; segmentId: number; priority: number; start: number; end: number }
+export interface Occurrence { key: string; ruleId: number; ruleName: string; segmentId: number; priority: number; start: number; end: number; kind?: BlockKind }
+export interface LiveSession { id: number; input: 'studio' | 'extra'; start: number; end: number; running: boolean }
+export interface CmsEpisode { id: string; title: string; date: string | null; hasAudio: boolean; durationSec: number | null }
+/** Hours the station is authorised to air shows; day is the ISO weekday 1 = Mon .. 7 = Sun. */
+export interface BroadcastWindow { id?: number; day: number; startMinute: number; endMinute: number }
+
+/** True when [startMinute, startMinute + lengthMin) on that weekday is not fully inside one authorised window. */
+export function outsideWindows(windows: BroadcastWindow[], day: number, startMinute: number, lengthMin: number) {
+  return !windows.some((w) => w.day === day && startMinute >= w.startMinute && startMinute + lengthMin <= w.endMinute);
+}
 
 const KEY = 'tlis-curator-auth';
 type Tokens = { access_token: string; refresh_token: string };

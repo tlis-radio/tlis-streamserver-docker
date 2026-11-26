@@ -5,6 +5,9 @@
 //   tracks           audio files in the library volume: songs and jingles, with duration and last played time
 //   segments         a named block of music, e.g. "Chill Music": its songs, its jingles, start/end jingle, jingle ratio.
 //                    One of them is the Default (is_default): it runs 24/7 below every rule.
+//                    kind = playlist (the normal one) | single (one file from start to end, made by dropping a track or a CMS
+//                    episode on the calendar; hidden from the Segments screen) | live (calendar marker: which episode the
+//                    studio broadcast is; plays nothing)
 //   segment_tracks   which tracks belong to a segment (role = song | jingle); `position` is unused for now
 //                    (shuffle only) but kept so a "play in order" mode can be added without a migration of the data
 //   rules            when a segment plays: days + start time + length + repeat (weekly | once) + priority
@@ -40,7 +43,9 @@ export const rolePermissions = sqliteTable('role_permissions', {
 
 export const tracks = sqliteTable('tracks', {
   id: integer('id').primaryKey({ autoIncrement: true }),
-  kind: text('kind', { enum: ['song', 'jingle'] }).notNull().default('song'),
+  // 'episode' = a temporary copy of a CMS episode, fetched to be played once; never listed in the library
+  kind: text('kind', { enum: ['song', 'jingle', 'episode'] }).notNull().default('song'),
+  episodeId: text('episode_id'), // CMS episode this file is a copy of
   title: text('title').notNull(),
   artist: text('artist'),
   file: text('file').notNull().unique(), // path relative to the library folder
@@ -60,6 +65,9 @@ export const segments = sqliteTable('segments', {
   ownerId: text('owner_id').references(() => users.id, { onDelete: 'set null' }),
   // exactly one row: the 24/7 default that plays whenever no rule is on air (no rules, lowest priority, can't be deleted)
   isDefault: integer('is_default', { mode: 'boolean' }).notNull().default(false),
+  kind: text('kind', { enum: ['playlist', 'single', 'live'] }).notNull().default('playlist'),
+  trackId: integer('track_id').references(() => tracks.id, { onDelete: 'set null' }), // single: the file it plays
+  episodeId: text('episode_id'), // single / live: the CMS episode it is, for the website's "now playing"
   orderMode: text('order_mode', { enum: ['shuffle'] }).notNull().default('shuffle'), // future: 'in_order'
   jingleEvery: integer('jingle_every').notNull().default(3), // one jingle after every N songs; 0 = none
   startJingleId: integer('start_jingle_id').references(() => tracks.id, { onDelete: 'set null' }),
@@ -110,7 +118,8 @@ export const rules = sqliteTable('rules', {
   startMinute: integer('start_minute').notNull(), // minutes after local midnight, 420 = 07:00
   lengthMin: integer('length_min').notNull(),
   repeat: text('repeat', { enum: ['weekly', 'once'] }).notNull().default('weekly'),
-  priority: integer('priority').notNull().default(1), // higher wins when rules overlap
+  priority: integer('priority').notNull().default(1), // higher wins when rules overlap (playlists 1..999, a single is always 1000)
+  punctual: integer('punctual', { mode: 'boolean' }).notNull().default(true), // single: cut the playing song and start exactly on time
   expiresAt: integer('expires_at'), // ms; once rules: their end, weekly rules: optional "until"
   createdBy: text('created_by').references(() => users.id, { onDelete: 'set null' }),
   createdAt: integer('created_at').notNull(),
@@ -129,6 +138,25 @@ export const playLog = sqliteTable('play_log', {
   durationSec: integer('duration_sec').notNull(),
   startedAt: integer('started_at'), // ms, reported by liquidsoap when it went on air
 }, (t) => [index('play_log_occurrence').on(t.occurrence), index('play_log_stream').on(t.stream)]);
+
+// When the studio (or the outside-broadcast input) was really connected, as reported by liquidsoap every few seconds.
+// This is what "live" means everywhere: the calendar's Live blocks only say which episode it is.
+export const liveSessions = sqliteTable('live_sessions', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  input: text('input', { enum: ['studio', 'extra'] }).notNull(),
+  startedAt: integer('started_at').notNull(),
+  lastSeen: integer('last_seen').notNull(),
+  endedAt: integer('ended_at'),
+}, (t) => [index('live_sessions_started').on(t.startedAt)]);
+
+// Hours the station is authorised to air shows (live or pre-recorded), per weekday. Advice only: the calendar tints
+// them and flags a show placed outside. Edited by admins in Settings.
+export const broadcastWindows = sqliteTable('broadcast_windows', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  day: integer('day').notNull(), // ISO weekday 1 = Mon .. 7 = Sun
+  startMinute: integer('start_minute').notNull(),
+  endMinute: integer('end_minute').notNull(),
+});
 
 // ---------- listener statistics (polled from Icecast /admin/listclients) ----------
 //   listeners          one row per IP + user agent ("fingerprint"); reconnects of the same client land on the same row,

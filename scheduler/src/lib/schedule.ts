@@ -61,11 +61,23 @@ export function occurrences(rules: Rule[], from: number, to: number): Occurrence
   return out.sort((a, b) => a.start - b.start);
 }
 
-/** Rules of one stream that can still produce occurrences (once-rules that ended over a week ago are skipped). */
-export function liveRules(stream: string, now = Date.now()): Rule[] {
-  return db().select().from(schema.rules).where(eq(schema.rules.stream, stream)).all()
-    .filter((r) => !r.expiresAt || r.expiresAt > now - 7 * DAY);
+/** Segment id → kind (playlist | single | live). */
+export function segmentKinds() {
+  return new Map(db().select({ id: schema.segments.id, kind: schema.segments.kind }).from(schema.segments).all().map((s) => [s.id, s.kind]));
 }
+
+/**
+ * Rules of one stream that put audio on air and can still produce occurrences (once-rules that ended over a week ago
+ * are skipped). Live markers are not here: they play nothing.
+ */
+export function liveRules(stream: string, now = Date.now()): Rule[] {
+  const kinds = segmentKinds();
+  return db().select().from(schema.rules).where(eq(schema.rules.stream, stream)).all()
+    .filter((r) => kinds.get(r.segmentId) !== 'live' && (!r.expiresAt || r.expiresAt > now - 7 * DAY));
+}
+
+/** Every rule of a stream, past ones and Live markers included: what the calendar draws. */
+export const calendarRules = (stream: string): Rule[] => db().select().from(schema.rules).where(eq(schema.rules.stream, stream)).all();
 
 /** Highest priority wins; on a tie the rule created later wins (it is the more specific override). */
 export function winner(list: Occurrence[]): Occurrence | null {
