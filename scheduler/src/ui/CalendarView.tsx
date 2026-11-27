@@ -2,16 +2,16 @@
 // Week view of one mountpoint. The whole day always fits the window (the hour height is computed from it).
 //
 // What is drawn:
-//   playlist blocks   solid = on air, faded = covered by a higher priority; empty space = the Default
-//   single            one file played start to end (pre-recorded show); always above playlists
+//   playlist blocks   solid = on air; a block covered by a higher priority = striped lane on the right edge; empty = Default
+//   single            one file played start to end (pre-recorded show); always above playlists, at least 18 px tall
 //   Live marker       dashed red outline: which episode the studio broadcast is; plays nothing
 //   real broadcasts   red bar on the left edge of the day: when the studio was actually connected
-//   authorised hours  lighter background; a single or Live marker outside them is amber (not blocked)
+//   authorised hours  lighter background where empty, and a green bar in the left gutter (above the cards)
 //
 // Clicking a block opens it in a drawer. In "Upravovať" mode you draw a new block on empty space (playlist rule or
 // Live marker), drag a block to move it, pull a playlist's bottom edge to change its length, and drag a track or a
 // CMS episode from the panel on the right onto the calendar to schedule it. Everything snaps to 15 minutes.
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faChevronLeft, faChevronRight, faLayerGroup, faEye, faPen, faPlus, faFileAudio, faTowerBroadcast, faTriangleExclamation, faMusic, faPodcast, faGripVertical } from '@fortawesome/free-solid-svg-icons';
 import { api, clock, DAYS, dur, hhmm, outsideWindows, type BroadcastWindow, type LiveSession, type Occurrence, type Rule, type Segment, type Track } from './api';
@@ -123,6 +123,32 @@ export default function CalendarView() {
     const scale = (24 * hour) / (next - day); // DST days are 23/25 h long
     return { top: (a - day) * scale, height: Math.max(10, (b - a) * scale) };
   };
+
+  /**
+   * Blocks that are covered (wholly or partly) by a higher priority on day d. Each gets a narrow lane on the right
+   * edge of the column, drawn above what is on air, so a hidden rule never disappears from the calendar.
+   */
+  const LANE = 10;
+  const coveredOn = (d: number) => {
+    if (!data) return [];
+    const airByKey = new Map<string, number>();
+    for (const a of data.onAir) airByKey.set(a.key, (airByKey.get(a.key) ?? 0) + (a.end - a.start));
+    const list = data.occurrences
+      .filter((o) => kindOf(o) !== 'live' && (airByKey.get(o.key) ?? 0) < o.end - o.start - 60_000)
+      .map((o) => ({ o, p: place(o.start, o.end, d) }))
+      .filter((x): x is { o: Occurrence; p: { top: number; height: number } } => !!x.p)
+      .sort((a, b) => a.o.start - b.o.start || b.o.priority - a.o.priority);
+    const laneEnds: number[] = [];
+    return list.map((x) => {
+      let lane = laneEnds.findIndex((end) => end <= x.o.start);
+      if (lane < 0) lane = laneEnds.length;
+      laneEnds[lane] = x.o.end;
+      return { ...x, lane };
+    });
+  };
+  /** How many covered lanes run alongside [start, end) on day d: the on-air block leaves room for them. */
+  const lanesBeside = (cov: ReturnType<typeof coveredOn>, start: number, end: number) =>
+    cov.reduce((n, c) => (c.o.start < end && c.o.end > start ? Math.max(n, c.lane + 1) : n), 0);
 
   /** Which day column and minute of the day the pointer is over. */
   const at = (e: { clientX: number; clientY: number }) => {
@@ -259,7 +285,7 @@ export default function CalendarView() {
               <div ref={hoursEl} className="cal-hours">
                 {Array.from({ length: 24 }, (_, h) => <div key={h} className="text-[10px] text-gray-500 text-right pr-1.5 -translate-y-1.5 tabular-nums">{h && h % labelEvery === 0 ? `${h}:00` : ''}</div>)}
               </div>
-              {days.map((d, i) => (
+              {days.map((d, i) => { const cov = coveredOn(d); return (
                 <div key={d} ref={(el) => { cols.current[i] = el; }}
                   className={`cal-col border-l border-gray-700 ${d === todayStart ? 'bg-red-500/5' : ''} ${editing ? 'cursor-crosshair touch-none' : ''}`}
                   onPointerDown={(e) => { if (!editing || e.button !== 0 || e.target !== e.currentTarget) return; e.preventDefault(); const m = snap(at(e).min); setDrag({ type: 'new', idx: i, a: m, b: m }); }}
@@ -271,15 +297,21 @@ export default function CalendarView() {
                   }}
                   onDrop={(e) => { if (!editing || !dragSource) return; e.preventDefault(); const src = dragSource; dragSource = null; dropSource(i, Math.min(1440 - SNAP, snap(at(e).min)), src); }}>
                   {/* authorised hours */}
+                  {/* tint in empty space, plus a bar in the left gutter above the cards (the day is usually full of blocks) */}
                   {windows.filter((w) => w.day === i + 1).map((w, k) => (
-                    <div key={`w-${k}`} className="absolute inset-x-0 bg-white/[0.07] pointer-events-none" style={{ top: px(w.startMinute), height: px(w.endMinute - w.startMinute) }} />
+                    <Fragment key={`w-${k}`}>
+                      <div className="absolute inset-x-0 bg-white/[0.07] pointer-events-none" style={{ top: px(w.startMinute), height: px(w.endMinute - w.startMinute) }} />
+                      <div className="absolute left-0 w-1.5 bg-emerald-300/50 rounded-r z-[13]" title={`Povolené vysielanie ${hhmm(w.startMinute)}–${hhmm(w.endMinute)}`}
+                        style={{ top: px(w.startMinute), height: px(w.endMinute - w.startMinute) }} />
+                    </Fragment>
                   ))}
-                  {/* playlists covered by a higher priority */}
-                  {data?.occurrences.map((o) => {
-                    const p = kindOf(o) === 'live' ? null : place(o.start, o.end, d);
-                    if (!p) return null;
-                    return <div key={`s-${o.key}`} className={`absolute left-1.5 right-1 rounded-md opacity-25 ${canEdit(o) ? 'cursor-pointer hover:opacity-40' : ''}`}
-                      style={{ ...p, background: segById.get(o.segmentId)?.color ?? '#4b5563' }} title={`${segById.get(o.segmentId)?.name ?? '?'} · ${o.ruleName} (prekryté)`}
+                  {/* blocks covered by a higher priority: a striped lane each on the right edge, above what is on air */}
+                  {cov.map(({ o, p, lane }) => {
+                    const color = segById.get(o.segmentId)?.color ?? '#4b5563';
+                    return <div key={`s-${o.key}`}
+                      className={`absolute rounded-sm z-[12] ring-1 ring-black/40 ${canEdit(o) ? 'cursor-pointer hover:brightness-125' : ''}`}
+                      style={{ ...p, right: 2 + lane * (LANE + 2), width: LANE, background: `repeating-linear-gradient(135deg, ${color} 0 4px, ${color}99 4px 8px)` }}
+                      title={`${segById.get(o.segmentId)?.name ?? '?'} · ${o.ruleName} · ${clock(o.start)}–${clock(o.end)} · P${o.priority} (prekryté vyššou prioritou)`}
                       onClick={() => open(o)} />;
                   })}
                   {/* what is on air */}
@@ -294,11 +326,14 @@ export default function CalendarView() {
                     const can = !!r && canEdit(o);
                     const grab = editing && can;
                     const lastPiece = a.end === o.end && o.end <= addDays(d, 1);
+                    // a single (one song, a few minutes) stays readable and above the blocks around it
+                    const h = single ? Math.max(18, p.height) : p.height;
+                    const right = 4 + lanesBeside(cov, a.start, a.end) * (LANE + 2);
                     return (
                       <div key={`a-${a.key}-${a.start}`}
                         title={`${seg?.name} · ${single ? 'súbor, hrá od začiatku do konca' : `${o.ruleName} · priorita ${o.priority}`}${bad ? ' · MIMO POVOLENÉHO ČASU' : ''}`}
-                        className={`absolute left-1.5 right-1 rounded-md px-1.5 text-[11px] leading-tight text-white overflow-hidden shadow z-10 transition-opacity ${grab ? 'cursor-grab active:cursor-grabbing touch-none' : can ? 'cursor-pointer hover:brightness-110' : ''} ${movingId === o.ruleId ? 'opacity-30' : ''} ${bad ? 'ring-2 ring-amber-400' : ''}`}
-                        style={{ ...p, background: bad ? '#b45309' : seg?.color ?? '#4b5563' }}
+                        className={`absolute left-1.5 rounded-md px-1.5 text-[11px] leading-tight text-white overflow-hidden shadow transition-opacity ${single ? 'z-[11] ring-1 ring-white/60' : 'z-10'} ${grab ? 'cursor-grab active:cursor-grabbing touch-none' : can ? 'cursor-pointer hover:brightness-110' : ''} ${movingId === o.ruleId ? 'opacity-30' : ''} ${bad ? 'ring-2 ring-amber-400' : ''}`}
+                        style={{ top: p.top, height: h, right, background: bad ? '#b45309' : seg?.color ?? '#4b5563' }}
                         onClick={() => { if (!grab) open(o); }}
                         onPointerDown={(e) => {
                           if (!grab || e.button !== 0) return;
@@ -307,11 +342,11 @@ export default function CalendarView() {
                           const startIdx = Math.floor((o.start - week) / DAY);
                           setDrag({ type: 'move', rule: r!, o, grab: (pt.idx - startIdx) * 1440 + pt.min - r!.startMinute, idx: startIdx, start: r!.startMinute, moved: false });
                         }}>
-                        {p.height >= 14 && <div className="font-semibold truncate pt-0.5">
+                        {h >= 14 && <div className={`font-semibold truncate ${single && h < 24 ? "" : "pt-0.5"}`}>
                           {bad && <FontAwesomeIcon icon={faTriangleExclamation} className="mr-1 text-amber-200" />}
                           {single && <FontAwesomeIcon icon={faFileAudio} className="mr-1 opacity-80" />}{seg?.name ?? '?'}
                         </div>}
-                        {p.height > 30 && <div className="opacity-80 truncate">{clock(a.start)}–{clock(a.end)}{bad ? ' · nepovolený čas' : single ? '' : ` · P${o.priority}`}</div>}
+                        {h > 30 && <div className="opacity-80 truncate">{clock(a.start)}–{clock(a.end)}{bad ? ' · nepovolený čas' : single ? '' : ` · P${o.priority}`}</div>}
                         {grab && lastPiece && !single && (
                           <div className="absolute inset-x-0 bottom-0 h-2 cursor-ns-resize flex justify-center items-end pb-0.5"
                             onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); setDrag({ type: 'resize', rule: r!, o, idx0: Math.floor((o.start - week) / DAY), length: r!.lengthMin, moved: false }); }}>
@@ -353,7 +388,7 @@ export default function CalendarView() {
                   )}
                   {now >= d && now < addDays(d, 1) && <div className="absolute left-0 right-0 h-0.5 bg-red-500 z-20 pointer-events-none" style={{ top: ((now - d) / DAY) * 24 * hour }} />}
                 </div>
-              ))}
+              ); })}
             </div>
           </div>
         </div>
