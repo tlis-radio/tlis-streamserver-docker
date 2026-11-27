@@ -87,7 +87,7 @@ export default function CalendarView() {
   useLayoutEffect(() => {
     const fit = () => {
       const top = (hoursEl.current?.getBoundingClientRect().top ?? 180) + window.scrollY;
-      setHour(Math.max(18, Math.floor((window.innerHeight - top - 14) / 24)));
+      setHour(Math.max(18, Math.floor((window.innerHeight - top - 42) / 24)));
     };
     fit();
     window.addEventListener('resize', fit);
@@ -256,9 +256,9 @@ export default function CalendarView() {
         <button className="btn" onClick={() => nav.go({ view: 'segments', stream })}><FontAwesomeIcon icon={faLayerGroup} /> Segmenty</button>
       </FilterBar>
 
-      <div className="flex gap-3 items-start">
-        <div className="card p-0 overflow-hidden flex-1 min-w-0">
-          <div className="px-4 py-2 text-xs text-gray-400 border-b border-gray-700 flex items-center gap-3 min-h-[41px] whitespace-nowrap overflow-hidden">
+      <div className="flex items-stretch">
+        <div className="card p-0 overflow-hidden flex-1 min-w-0 flex flex-col">
+          <div className="order-last px-3 py-1 text-xs text-gray-400 border-t border-gray-700 flex items-center gap-3 min-h-[40px] whitespace-nowrap overflow-hidden">
             {editing ? <>
               <span className="text-gray-400">Kreslím:</span>
               <Segmented value={draw} onChange={setDraw} options={[{ value: 'playlist', label: 'Playlist', icon: faLayerGroup }, { value: 'live', label: 'Naživo', icon: faTowerBroadcast }]} />
@@ -392,7 +392,7 @@ export default function CalendarView() {
             </div>
           </div>
         </div>
-        {editing && <SourcePanel height={24 * hour + 70} onDragEnd={() => { dragSource = null; setDropAt(null); }} />}
+        {editing && <SourcePanel height={24 * hour + 73} onDragEnd={() => { dragSource = null; setDropAt(null); }} />}
       </div>
 
       {editor && ('block' in editor

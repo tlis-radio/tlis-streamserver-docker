@@ -38,7 +38,7 @@ export default function MountsView() {
       <FilterBar crumbs={[{ label: 'Mountpointy' }]}>
         {nav.me.manageAll && <button className="btn-primary py-1.5 text-xs" onClick={() => setAdding(!adding)}><FontAwesomeIcon icon={faPlus} /> Nový mountpoint</button>}
       </FilterBar>
-      {err && <div className="rounded-md bg-red-900/50 px-3 py-2 mb-3 text-sm text-red-200">{err}</div>}
+      {err && <div className="bg-red-900/50 px-3 py-2 text-sm text-red-200 border-b border-gray-700">{err}</div>}
       {adding && <NewStream onDone={async (name) => { setAdding(false); await nav.reloadStreams(); nav.go({ view: 'calendar', stream: name }); }} onError={setErr} />}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">

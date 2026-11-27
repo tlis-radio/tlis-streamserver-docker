@@ -35,7 +35,7 @@ export default function AgentsView({ me }: { me: Me }) {
   return (
     <>
       <FilterBar title="Agenti (MCP)" />
-      {err && <div className="rounded-md bg-red-900/50 px-3 py-2 mb-3 text-sm text-red-200">{err}</div>}
+      {err && <div className="bg-red-900/50 px-3 py-2 text-sm text-red-200 border-b border-gray-700">{err}</div>}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
         <div className="card">
           <h2 className="card-title">Tvoj API kľúč</h2>

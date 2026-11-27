@@ -94,8 +94,8 @@ export default function LibraryView({ me }: { me: Me }) {
         </label>
       </FilterBar>
 
-      <div className="grid grid-cols-1 lg:grid-cols-[220px_minmax(0,1fr)] gap-3 items-start">
-        <div className="card p-2 lg:sticky lg:top-[57px] lg:max-h-[calc(100vh-70px)] overflow-auto">
+      <div className="page-pad grid grid-cols-1 lg:grid-cols-[220px_minmax(0,1fr)] gap-3 items-start">
+        <div className="card card-tile p-2 lg:sticky lg:top-[57px] lg:max-h-[calc(100vh-70px)] overflow-auto">
           <Tree folders={folders} dir={searching ? null : dir} open={(p) => { clear(); setDir(p); }} onDropTracks={move} total={tracks.length} />
         </div>
 
@@ -121,7 +121,7 @@ export default function LibraryView({ me }: { me: Me }) {
             </div>
           )}
 
-          <div className="card card-flush !overflow-x-auto">
+          <div className="card card-tile card-flush !overflow-x-auto">
             {shown.length ? (
               <table className="table">
                 <thead>

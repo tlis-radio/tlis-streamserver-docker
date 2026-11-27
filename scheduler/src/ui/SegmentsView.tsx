@@ -61,7 +61,7 @@ export default function SegmentsView() {
         <button className="btn-primary py-1.5 text-xs" onClick={() => setOpen('new')}><FontAwesomeIcon icon={faPlus} /> Nový segment</button>
       </FilterBar>
 
-      <div className="space-y-4">
+      <div className="page-pad space-y-4">
         {groups.map((g) => (
           <section key={g.title}>
             <div className="flex items-baseline gap-3 mb-2 whitespace-nowrap">

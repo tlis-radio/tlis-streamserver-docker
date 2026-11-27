@@ -75,7 +75,7 @@ export function Card({ title, hint, actions, flush, className, children }: {
 }
 
 export const Empty = ({ children = 'Žiadne dáta' }: { children?: React.ReactNode }) => <div className="empty">{children}</div>;
-export const ErrorBox = ({ children }: { children?: React.ReactNode }) => (children ? <div className="rounded-md bg-red-900/50 px-3 py-2 mb-3 text-sm text-red-200">{children}</div> : null);
+export const ErrorBox = ({ children }: { children?: React.ReactNode }) => (children ? <div className="bg-red-900/50 px-3 py-2 text-sm text-red-200 border-b border-gray-700">{children}</div> : null);
 
 /** Loading line; with `progress` (0..100) a bar. */
 export function Loading({ text = 'Načítavam…', progress }: { text?: string; progress?: number }) {

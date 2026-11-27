@@ -97,7 +97,7 @@ export default function ReplayView() {
         <button className="pill" onClick={() => setDay(shift(day, 1))} disabled={day >= ymd(new Date())} title="Nasledujúci deň"><FontAwesomeIcon icon={faChevronRight} /></button>
         {day !== ymd(new Date()) && <button className="pill" onClick={() => setDay(ymd(new Date()))}>Dnes</button>}
       </FilterBar>
-      {err && <div className="rounded-md bg-red-900/50 px-3 py-2 mb-3 text-sm text-red-200">{err}</div>}
+      {err && <div className="bg-red-900/50 px-3 py-2 text-sm text-red-200 border-b border-gray-700">{err}</div>}
 
       <div className="card mb-3">
         <h2 className="card-title">Nahrávky</h2>

@@ -39,8 +39,8 @@ const LINK_LABEL: Record<string, string> = { ui: 'prehliadač', agent: 'agent', 
 /** One line: fine, or what is wrong right now. */
 export function HealthLine({ issues }: { issues: string[] }) {
   return issues.length === 0
-    ? <div className="rounded-md bg-gray-800 border-l-2 border-green-500 px-3 py-2 mb-3 text-sm text-green-300">Všetko beží. Žiadny problém za poslednú hodinu.</div>
-    : <div className="rounded-md bg-gray-800 border-l-2 border-red-500 px-3 py-2 mb-3 text-sm text-red-200 space-y-0.5">{issues.map((x, i) => <div key={i}>{x}</div>)}</div>;
+    ? <div className="bg-gray-800 border-l-2 border-green-500 border-b border-b-gray-700 px-3 py-2 text-sm text-green-300">Všetko beží. Žiadny problém za poslednú hodinu.</div>
+    : <div className="bg-gray-800 border-l-2 border-red-500 border-b border-b-gray-700 px-3 py-2 text-sm text-red-200 space-y-0.5">{issues.map((x, i) => <div key={i}>{x}</div>)}</div>;
 }
 
 export function ContainersCard({ list, now }: { list: Container[]; now: number }) {
