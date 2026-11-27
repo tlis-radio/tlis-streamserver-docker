@@ -73,8 +73,8 @@ export default function ReplayView() {
   const rows: Row[] = useMemo(() => [
     ...(data?.items ?? []).map((i) => ({ at: i.at, key: `i${i.id}`, item: i })),
     ...(data?.live ?? []).map((l) => ({ at: l.start, key: `l${l.id}`, live: l })),
-  ].sort((a, b) => a.at - b.at), [data]);
-  const current = now == null ? -1 : rows.reduce((cur, r, i) => (r.at <= now ? i : cur), -1);
+  ].sort((a, b) => b.at - a.at), [data]); // newest first
+  const current = now == null ? -1 : rows.findIndex((r) => r.at <= now); // the last thing that started before `now`
 
   const isMain = nav.streams.find((s) => s.name === stream)?.isMain ?? false;
   const songs = data?.items.filter((i) => i.kind === 'song').length ?? 0;

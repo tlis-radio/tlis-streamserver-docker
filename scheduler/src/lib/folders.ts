@@ -16,7 +16,8 @@ export function cleanTags(t: unknown): string[] {
 
 /** Genres keep their spelling; duplicates differing only in case are dropped. */
 export function cleanGenres(g: unknown): string[] {
-  const list = Array.isArray(g) ? g : String(g ?? '').split(',');
+  // file tags often pack several genres into one value: "electronic; indie", "pop, rock"
+  const list = (Array.isArray(g) ? g : [g ?? '']).flatMap((x) => String(x).split(/[;,]/));
   const seen = new Set<string>();
   const out: string[] = [];
   for (const x of list) {

@@ -2,7 +2,7 @@
 // Library as a file browser: folder tree, path breadcrumbs, subfolders + tracks of the current folder,
 // drag rows onto a folder to move them, drop files to upload into the current folder.
 // A track's details (name, kind, folder, genres, tags) are edited in a drawer; the same drawer sets genres/tags for a selection.
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import {
   faUpload, faTrash, faFolder, faFolderOpen, faFolderPlus, faPen, faXmark, faTags, faChevronRight, faChevronDown, faMusic, faBell, faGuitar, faHashtag, faLayerGroup,
@@ -157,8 +157,8 @@ export default function LibraryView({ me }: { me: Me }) {
                             </div>
                             <PreviewBar track={t} />
                           </td>
-                          <td><Chips list={t.genres} empty="žáner" editable={mine(t)} onEdit={() => setEdit([t.id])} onPick={setGenre} /></td>
-                          <td><Chips list={t.tags} prefix="#" empty="tag" editable={mine(t)} onEdit={() => setEdit([t.id])} onPick={setTag} /></td>
+                          <td className="max-w-[12rem]"><Chips list={t.genres} empty="žáner" editable={mine(t)} onEdit={() => setEdit([t.id])} onPick={setGenre} /></td>
+                          <td className="max-w-[12rem]"><Chips list={t.tags} prefix="#" empty="tag" editable={mine(t)} onEdit={() => setEdit([t.id])} onPick={setTag} /></td>
                           {searching && <td><button className="text-xs text-gray-400 hover:text-white whitespace-nowrap" onClick={() => { clear(); setDir(t.folder); }}><FontAwesomeIcon icon={faFolder} className="mr-1.5 text-yellow-500/80" />{t.folder || 'Knižnica'}</button></td>}
                           <td className="text-gray-400 text-xs tabular-nums">{dur(t.durationSec)}</td>
                           <td className="text-right whitespace-nowrap">{mine(t) && <>
@@ -203,14 +203,53 @@ export default function LibraryView({ me }: { me: Me }) {
   );
 }
 
-/** Genres or tags of a row. A chip filters the list by it; the pen (or the empty placeholder) opens the drawer. */
+/**
+ * Genres or tags of a row, always one line: as many chips as fit, then "+N" (hover lists the rest, click edits).
+ * A chip filters the list by it; the pen (or the empty placeholder) opens the drawer.
+ */
 function Chips({ list, prefix = '', empty, editable, onEdit, onPick }: { list: string[]; prefix?: string; empty: string; editable: boolean; onEdit: () => void; onPick: (v: string) => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  const probe = useRef<HTMLDivElement>(null);
+  const [fit, setFit] = useState(list.length);
+
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const measure = () => {
+      const widths = [...(probe.current?.children ?? [])].map((c) => (c as HTMLElement).offsetWidth);
+      const GAP = 4, MORE = 30, PEN = editable ? 18 : 0;
+      let used = PEN, n = 0;
+      for (let i = 0; i < widths.length; i++) {
+        const rest = i < widths.length - 1 ? MORE + GAP : 0; // room for "+N" unless this is the last chip
+        if (used + widths[i] + rest > el.clientWidth) break;
+        used += widths[i] + GAP; n++;
+      }
+      setFit(n);
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [list, prefix, editable]);
+
+  const hidden = list.slice(fit);
   return (
-    <div className="group/c flex flex-wrap items-center gap-1 min-h-[24px]">
-      {list.map((x) => <button key={x} className="badge hover:bg-gray-600 hover:text-white" title="Filtrovať" onClick={() => onPick(x)}>{prefix}{x}</button>)}
+    <div ref={box} className="group/c relative flex flex-nowrap items-center gap-1 min-h-[24px] min-w-0 overflow-hidden">
+      {/* invisible copy of every chip, only to measure widths */}
+      <div ref={probe} aria-hidden className="absolute invisible flex gap-1 whitespace-nowrap pointer-events-none">
+        {list.map((x) => <span key={x} className="badge whitespace-nowrap">{prefix}{x}</span>)}
+      </div>
+      {list.slice(0, fit).map((x) => (
+        <button key={x} className="badge whitespace-nowrap flex-shrink-0 hover:bg-gray-600 hover:text-white" title="Filtrovať" onClick={() => onPick(x)}>{prefix}{x}</button>
+      ))}
+      {hidden.length > 0 && (
+        <button className="badge whitespace-nowrap flex-shrink-0 hover:bg-gray-600 hover:text-white" title={hidden.map((x) => prefix + x).join(', ')} onClick={editable ? onEdit : undefined}>
+          +{hidden.length}
+        </button>
+      )}
       {editable && (list.length
-        ? <button className="text-[10px] text-gray-500 hover:text-white px-1 opacity-0 group-hover/c:opacity-100 focus:opacity-100" title="Upraviť" onClick={onEdit}><FontAwesomeIcon icon={faPen} /></button>
-        : <button className="text-[11px] text-gray-500 hover:text-white" onClick={onEdit}>+ {empty}</button>)}
+        ? <button className="text-[10px] text-gray-500 hover:text-white px-1 flex-shrink-0 opacity-0 group-hover/c:opacity-100 focus:opacity-100" title="Upraviť" onClick={onEdit}><FontAwesomeIcon icon={faPen} /></button>
+        : <button className="text-[11px] text-gray-500 hover:text-white whitespace-nowrap" onClick={onEdit}>+ {empty}</button>)}
     </div>
   );
 }
