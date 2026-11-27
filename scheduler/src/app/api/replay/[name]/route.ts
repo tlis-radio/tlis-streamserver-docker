@@ -1,4 +1,5 @@
 // One recording, streamed with Range support. Access via the signed URL from GET /api/replay.
+import { withDiag } from '@/lib/diag';
 import fs from 'node:fs';
 import { recordingOk, recordingPath } from '@/lib/replay';
 import { serveAudio } from '@/lib/serve';
@@ -6,7 +7,7 @@ import { serveAudio } from '@/lib/serve';
 export const dynamic = 'force-dynamic';
 type Ctx = { params: Promise<{ name: string }> };
 
-export async function GET(req: Request, { params }: Ctx) {
+async function get(req: Request, { params }: Ctx) {
   const name = decodeURIComponent((await params).name);
   const url = new URL(req.url);
   const abs = recordingPath(name);
@@ -16,3 +17,5 @@ export async function GET(req: Request, { params }: Ctx) {
   // ?download=1 → save as a file instead of playing (the name is already checked against the recording pattern)
   return serveAudio(req, abs, growing ? 'no-store' : 'private, max-age=3600', url.searchParams.has('download') ? name : undefined);
 }
+
+export const GET = withDiag(get);

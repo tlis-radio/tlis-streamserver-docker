@@ -5,6 +5,7 @@
 import { createHash } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { db, schema } from '@/db';
+import { diagFetch, noteError, noteUser, withDiag } from './diag';
 
 export const CMS_URL = process.env.CMS_URL ?? 'https://cms.tlis.sk';
 
@@ -30,7 +31,7 @@ const TTL = 60_000;
 async function fetchMe(token: string): Promise<DirectusMe | null> {
   const hit = cache.get(token);
   if (hit && Date.now() - hit.at < TTL) return hit.me;
-  const get = (fields: string) => fetch(`${CMS_URL}/users/me?fields=${fields}`, { headers: { Authorization: `Bearer ${token}` } });
+  const get = (fields: string) => diagFetch('cms', `${CMS_URL}/users/me?fields=${fields}`, { headers: { Authorization: `Bearer ${token}` } });
   // Directus 11 keeps admin_access on policies; fall back to the plain fields if the token can't read them.
   let r = await get('id,first_name,last_name,email,role.id,role.name,role.policies.policy.admin_access,policies.policy.admin_access');
   if (r.status === 403) r = await get('id,first_name,last_name,email,role.id,role.name');
@@ -59,6 +60,12 @@ function userFromApiKey(key: string): User | null {
 }
 
 export async function userFromRequest(req: Request): Promise<User | null> {
+  const u = await resolveUser(req);
+  if (u) noteUser(u.name, u.viaApiKey);
+  return u;
+}
+
+async function resolveUser(req: Request): Promise<User | null> {
   const token = req.headers.get('authorization')?.replace(/^Bearer\s+/i, '') ?? '';
   if (!token) return null;
   if (token.startsWith(API_KEY_PREFIX)) return userFromApiKey(token);
@@ -100,17 +107,18 @@ export function canEdit(u: User, ownerId: string | null): boolean {
   return u.manageAll || ownerId === u.id;
 }
 
-/** Wraps a route handler: turns HttpError into a JSON response. */
+/** Wraps a route handler: turns HttpError into a JSON response, counts the request for diagnostics. */
 export function route<A extends unknown[]>(fn: (req: Request, ...a: A) => Promise<Response>) {
-  return async (req: Request, ...a: A): Promise<Response> => {
+  return withDiag(async (req: Request, ...a: A): Promise<Response> => {
     try {
       return await fn(req, ...a);
     } catch (e) {
+      noteError((e as Error).message, e instanceof HttpError ? undefined : (e as Error).stack);
       if (e instanceof HttpError) return Response.json({ error: e.message }, { status: e.status });
       console.error(e);
       return Response.json({ error: 'Chyba servera.' }, { status: 500 });
     }
-  };
+  });
 }
 
 /** Liquidsoap calls the internal endpoints with a shared token (SCHEDULER_TOKEN). */

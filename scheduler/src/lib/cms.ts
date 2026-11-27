@@ -6,6 +6,7 @@ import path from 'node:path';
 import { eq } from 'drizzle-orm';
 import { db, schema, LIBRARY_DIR } from '@/db';
 import { CMS_URL, HttpError, type User } from './auth';
+import { diagFetch } from './diag';
 import { AUDIO_EXT, libraryPath, readTags, saveUpload } from './library';
 
 export interface CmsEpisode { id: string; title: string; date: string | null; hasAudio: boolean; durationSec: number | null }
@@ -15,7 +16,7 @@ const FIELDS = 'id,Title,Date,Audio.id,Audio.duration,Audio.filename_download,Au
 
 function cms(u: User, url: string) {
   if (!u.token) throw new HttpError(400, 'S API kľúčom sa do CMS nedá. Prihlás sa v prehliadači.');
-  return fetch(`${CMS_URL}${url}`, { headers: { Authorization: `Bearer ${u.token}` } });
+  return diagFetch('cms', `${CMS_URL}${url}`, { headers: { Authorization: `Bearer ${u.token}` } });
 }
 
 // Directus reports audio length in seconds on some versions and milliseconds on others

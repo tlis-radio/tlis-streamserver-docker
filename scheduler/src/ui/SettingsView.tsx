@@ -3,7 +3,8 @@ import { useEffect, useState } from 'react';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faPlus, faTrash } from '@fortawesome/free-solid-svg-icons';
 import { api, DAYS, hhmm, parseHhmm, type BroadcastWindow } from './api';
-import { Checkbox, Select, TimeField } from './controls';
+import { Checkbox, Segmented, Select, TimeField } from './controls';
+import DiagView from './DiagView';
 import { toast } from './dialogs';
 import { FilterBar } from './dash';
 import { useNav } from './nav';
@@ -11,8 +12,19 @@ import { useNav } from './nav';
 type RolePerm = { roleId: string; roleName: string; allowed: boolean; manageAll: boolean; viewIps: boolean };
 type StreamPerm = { name: string; title: string; roleIds: string[] };
 
-/** Per Directus role: access, edit everything, see IPs, and which mountpoints it may program. Admins always may. */
+type Tab = 'roles' | 'diag';
+
+/** Admin settings, two tabs: permissions (+ broadcast windows) and diagnostics. #/settings/diag opens the second. */
 export default function SettingsView() {
+  const [tab, setTab] = useState<Tab>(() => (typeof location !== 'undefined' && location.hash.endsWith('/diag') ? 'diag' : 'roles'));
+  const pick = (t: Tab) => { setTab(t); history.replaceState(null, '', t === 'diag' ? '#/settings/diag' : '#/settings'); };
+  const tabs = <Segmented<Tab> value={tab} onChange={pick} options={[{ value: 'roles', label: 'Oprávnenia' }, { value: 'diag', label: 'Diagnostika' }]} />;
+  if (tab === 'diag') return <><FilterBar title="Nastavenia">{tabs}</FilterBar><DiagView /></>;
+  return <Permissions tabs={tabs} />;
+}
+
+/** Per Directus role: access, edit everything, see IPs, and which mountpoints it may program. Admins always may. */
+function Permissions({ tabs }: { tabs: React.ReactNode }) {
   const nav = useNav();
   const [roles, setRoles] = useState<RolePerm[] | null>(null);
   const [streams, setStreams] = useState<StreamPerm[]>([]);
@@ -42,6 +54,7 @@ export default function SettingsView() {
   return (
     <>
       <FilterBar title="Nastavenia">
+        {tabs}
         {saved && <span className="text-xs text-gray-400">{saved}</span>}
         <button className="btn-primary py-1.5 text-xs" onClick={save} disabled={!roles}>Uložiť</button>
       </FilterBar>

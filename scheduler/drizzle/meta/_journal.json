@@ -29,6 +29,13 @@
       "when": 1795732459597,
       "tag": "0003_blocks_live",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1795819253743,
+      "tag": "0004_diagnostics",
+      "breakpoints": true
     }
   ]
 }

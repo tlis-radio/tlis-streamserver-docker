@@ -1,4 +1,5 @@
 // Admin screen: per Directus role, access / edit everything / see listener IPs, and which mountpoints it may program.
+import { diagFetch } from '@/lib/diag';
 import { db, schema } from '@/db';
 import { route, requireAdmin, CMS_URL, HttpError } from '@/lib/auth';
 import { listStreams, setStreamRoles, streamRoleMap } from '@/lib/streams';
@@ -10,7 +11,7 @@ type RolePerm = { roleId: string; roleName: string; allowed: boolean; manageAll:
 export const GET = route(async (req) => {
   const u = await requireAdmin(req);
   if (u.viaApiKey) throw new HttpError(403, 'Nastavenia len z prihláseného prehliadača.');
-  const r = await fetch(`${CMS_URL}/roles?fields=id,name&limit=-1`, { headers: { Authorization: `Bearer ${u.token}` } });
+  const r = await diagFetch('cms', `${CMS_URL}/roles?fields=id,name&limit=-1`, { headers: { Authorization: `Bearer ${u.token}` } });
   if (!r.ok) throw new HttpError(502, 'CMS nevrátil zoznam rolí.');
   const roles = (await r.json()).data as { id: string; name: string }[];
   const saved = new Map(db().select().from(schema.rolePermissions).all().map((p) => [p.roleId, p]));

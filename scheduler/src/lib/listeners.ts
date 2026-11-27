@@ -15,6 +15,7 @@ import { createHash } from 'node:crypto';
 import { and, desc, eq, gte, inArray, isNull, or } from 'drizzle-orm';
 import { db, schema } from '@/db';
 import { streamNames } from './streams';
+import { diagFetch, problem } from './diag';
 
 const ICECAST_URL = process.env.ICECAST_URL ?? 'http://icecast:8000';
 const ADMIN_USER = process.env.ICECAST_ADMIN_USERNAME ?? 'admin';
@@ -37,7 +38,7 @@ const unxml = (s: string) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').repla
 const tag = (block: string, name: string) => unxml(new RegExp(`<${name}>([\\s\\S]*?)</${name}>`, 'i').exec(block)?.[1]?.trim() ?? '');
 
 async function listClients(mount: string): Promise<Client[] | null> {
-  const r = await fetch(`${ICECAST_URL}/admin/listclients?mount=${encodeURIComponent(mount)}`, {
+  const r = await diagFetch('icecast', `${ICECAST_URL}/admin/listclients?mount=${encodeURIComponent(mount)}`, {
     headers: { Authorization: `Basic ${Buffer.from(`${ADMIN_USER}:${ADMIN_PASS}`).toString('base64')}` },
     signal: AbortSignal.timeout(5000),
   });
@@ -110,9 +111,19 @@ export async function pollOnce(now = Date.now()) {
 
   for (const mount of mounts()) {
     let clients: Client[] | null;
-    try { clients = await listClients(mount); } catch (e) { console.error('[listeners]', (e as Error).message); continue; }
+    try { clients = await listClients(mount); } catch (e) {
+      console.error('[listeners]', (e as Error).message);
+      problem('icecast', `Štatistiky poslucháčov: ${(e as Error).message}`);
+      continue;
+    }
     okMounts.push(mount);
-    if (!clients) { perMount.push({ mount, listenerIds: [] }); continue; }
+    if (!clients) {
+      // liquidsoap keeps every mountpoint fed (curator or offline tone), so no source means liquidsoap → Icecast is broken
+      // (not in the first 2 minutes: after a deploy liquidsoap connects a few seconds after we start polling)
+      if (process.uptime() > 120) problem('icecast', `${mount} nemá zdroj: liquidsoap do Icecastu nevysiela`);
+      perMount.push({ mount, listenerIds: [] });
+      continue;
+    }
     const ids: number[] = [];
     for (const c of clients) {
       const fp = fingerprint(c.ip, c.ua);

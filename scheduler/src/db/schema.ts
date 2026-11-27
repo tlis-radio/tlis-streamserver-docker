@@ -12,7 +12,7 @@
 //                    (shuffle only) but kept so a "play in order" mode can be added without a migration of the data
 //   rules            when a segment plays: days + start time + length + repeat (weekly | once) + priority
 //   play_log         every item the scheduler handed to liquidsoap, and when it actually started
-import { sqliteTable, text, integer, primaryKey, index } from 'drizzle-orm/sqlite-core';
+import { sqliteTable, text, integer, primaryKey, index, uniqueIndex } from 'drizzle-orm/sqlite-core';
 
 export const users = sqliteTable('users', {
   id: text('id').primaryKey(), // Directus user id
@@ -196,3 +196,42 @@ export const listenerSamples = sqliteTable('listener_samples', {
   humans: integer('humans').notNull(),
   segment: text('segment'), // scheduler segment on air (null = studio / not from the scheduler)
 }, (t) => [index('samples_at').on(t.at)]);
+
+// ---------- diagnostics (Nastavenia › Diagnostika, see lib/diag.ts) ----------
+//   diag_traffic     requests per hour: who called whom (liquidsoap → playout, UI → web, web → icecast / CMS …)
+//   diag_problems    only the failures, one row per repeating problem (count + first/last time)
+//   diag_heartbeats  one row per curator container: alive, memory, CPU, event-loop lag, when each caller was last seen
+
+export const diagTraffic = sqliteTable('diag_traffic', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  hour: integer('hour').notNull(), // ms, start of the hour
+  container: text('container').notNull(), // playout | web | all
+  link: text('link').notNull(), // liquidsoap | ui | website | agent | icecast | cms
+  endpoint: text('endpoint').notNull(), // normalised path, ids replaced by :id
+  user: text('user').notNull().default(''), // display name of the logged-in user / API key owner, '' = none
+  count: integer('count').notNull().default(0),
+  errors: integer('errors').notNull().default(0),
+  totalMs: integer('total_ms').notNull().default(0),
+  maxMs: integer('max_ms').notNull().default(0),
+}, (t) => [uniqueIndex('diag_traffic_key').on(t.hour, t.container, t.link, t.endpoint, t.user), index('diag_traffic_hour').on(t.hour)]);
+
+export const diagProblems = sqliteTable('diag_problems', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  container: text('container').notNull(),
+  link: text('link').notNull(),
+  message: text('message').notNull(),
+  detail: text('detail'),
+  count: integer('count').notNull().default(1),
+  firstAt: integer('first_at').notNull(),
+  lastAt: integer('last_at').notNull(),
+}, (t) => [index('diag_problems_last').on(t.lastAt)]);
+
+export const diagHeartbeats = sqliteTable('diag_heartbeats', {
+  container: text('container').primaryKey(),
+  startedAt: integer('started_at').notNull(),
+  lastSeen: integer('last_seen').notNull(),
+  rssMb: integer('rss_mb').notNull(),
+  cpuPct: integer('cpu_pct').notNull(),
+  lagMs: integer('lag_ms').notNull(), // event-loop delay p99 over the last interval: >100 ms = the process is choking
+  lastCall: text('last_call').notNull().default('{}'), // JSON { link: ms } of the last incoming/outgoing call per link
+});

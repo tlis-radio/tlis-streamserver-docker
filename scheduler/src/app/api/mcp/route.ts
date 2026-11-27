@@ -1,5 +1,6 @@
 // MCP server (Streamable HTTP transport, stateless JSON responses). Auth: Authorization: Bearer <personal API key>.
 // Claude Code: claude mcp add --transport http tlis-curator https://curator.tlis.sk/api/mcp --header "Authorization: Bearer tlk_…"
+import { withDiag } from '@/lib/diag';
 import { userFromRequest, HttpError, type User } from '@/lib/auth';
 import { TOOLS, INSTRUCTIONS, callTool } from '@/lib/mcp';
 
@@ -40,7 +41,7 @@ async function handle(u: User, m: Rpc): Promise<unknown | undefined> {
   }
 }
 
-export async function POST(req: Request) {
+async function post(req: Request) {
   const u = await userFromRequest(req);
   if (!u || !u.viaApiKey) {
     return Response.json({ error: 'Pošli osobný API kľúč: Authorization: Bearer tlk_…' }, { status: 401, headers: { 'WWW-Authenticate': 'Bearer' } });
@@ -58,3 +59,5 @@ export async function POST(req: Request) {
 export function GET() {
   return new Response(null, { status: 405, headers: { Allow: 'POST' } });
 }
+
+export const POST = withDiag(post);

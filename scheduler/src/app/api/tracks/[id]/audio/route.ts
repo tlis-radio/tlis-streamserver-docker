@@ -1,4 +1,5 @@
 // Streams a library file for the preview player, with HTTP Range support (seeking). Access via a signed URL.
+import { withDiag } from '@/lib/diag';
 import path from 'node:path';
 import { eq } from 'drizzle-orm';
 import { db, schema, LIBRARY_DIR } from '@/db';
@@ -8,7 +9,7 @@ import { serveAudio } from '@/lib/serve';
 export const dynamic = 'force-dynamic';
 type Ctx = { params: Promise<{ id: string }> };
 
-export async function GET(req: Request, { params }: Ctx) {
+async function get(req: Request, { params }: Ctx) {
   const id = Number((await params).id);
   const url = new URL(req.url);
   if (!previewOk(id, Number(url.searchParams.get('exp')), url.searchParams.get('sig') ?? '')) return new Response('forbidden', { status: 403 });
@@ -17,3 +18,5 @@ export async function GET(req: Request, { params }: Ctx) {
   if (!t || !abs.startsWith(LIBRARY_DIR + path.sep)) return new Response('not found', { status: 404 });
   return serveAudio(req, abs);
 }
+
+export const GET = withDiag(get);

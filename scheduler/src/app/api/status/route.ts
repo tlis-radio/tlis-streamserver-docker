@@ -1,4 +1,5 @@
 // Icecast layer: listeners + stream title from Icecast's status JSON, and what the scheduler put on air.
+import { diagFetch } from '@/lib/diag';
 import { desc, eq, isNotNull } from 'drizzle-orm';
 import { db, schema } from '@/db';
 import { route, requireUser } from '@/lib/auth';
@@ -15,7 +16,7 @@ export const GET = route(async (req) => {
   let mounts: { mount: string; listeners: number; title: string | null }[] = [];
   let icecastError: string | null = null;
   try {
-    const r = await fetch(`${ICECAST_URL}/status-json.xsl`, { signal: AbortSignal.timeout(3000) });
+    const r = await diagFetch('icecast', `${ICECAST_URL}/status-json.xsl`, { signal: AbortSignal.timeout(3000) });
     const src = (await r.json()).icestats?.source as Source | Source[] | undefined;
     mounts = (Array.isArray(src) ? src : src ? [src] : []).map((s) => ({
       mount: s.listenurl ? new URL(s.listenurl).pathname : '?', listeners: s.listeners ?? 0, title: s.title ?? null,
