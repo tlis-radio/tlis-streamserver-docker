@@ -58,7 +58,7 @@
   .table tr.clickable { @apply cursor-pointer; }
 
   .row-item { @apply flex items-center gap-3 p-2.5 bg-gray-700 rounded-lg hover:bg-gray-600 transition cursor-pointer w-full text-left; }
-  .row-item-on { @apply flex items-center gap-3 p-2.5 bg-gray-600 rounded-lg ring-1 ring-red-500 cursor-pointer w-full text-left; }
+  .row-item-on { @apply flex items-center gap-3 p-2.5 bg-gray-600 rounded-lg ring-1 ring-inset ring-red-500 cursor-pointer w-full text-left; }
   .row-static { @apply flex items-center gap-3 p-2.5 bg-gray-700 rounded-lg w-full text-left; }
 
   .nav-item { @apply w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-[13px] transition text-gray-400 hover:bg-gray-800 hover:text-white; }
