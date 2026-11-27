@@ -1,13 +1,12 @@
 'use client';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import type { IconDefinition } from '@fortawesome/fontawesome-svg-core';
-import {
-  faGauge, faTowerBroadcast, faCalendarDays, faLayerGroup, faMusic, faHeadphones, faGear, faRightFromBracket, faBars, faXmark, faRobot, faClockRotateLeft,
-} from '@fortawesome/free-solid-svg-icons';
+import { faCalendarDays, faLayerGroup, faRightFromBracket, faBars, faXmark } from '@fortawesome/free-solid-svg-icons';
 import { api, login, tokens, type Me, type StreamInfo } from '@/ui/api';
-import { NavContext, formatHash, parseHash, type Nav, type Route, type View } from '@/ui/nav';
-import Overview from '@/ui/Overview';
+import { NavContext, ROLES, VIEWS, formatHash, initialRole, menuOf, otherViews, parseHash, roleOf, saveRole, type Nav, type Role, type Route, type View } from '@/ui/nav';
+import { NavIcon, cx } from '@/ui/kit';
+import { setCmsUrl } from '@/ui/cms/client';
+import StudioView from '@/ui/StudioView';
 import MountsView from '@/ui/MountsView';
 import CalendarView from '@/ui/CalendarView';
 import SegmentsView from '@/ui/SegmentsView';
@@ -16,41 +15,43 @@ import SettingsView from '@/ui/SettingsView';
 import ListenersView from '@/ui/ListenersView';
 import AgentsView from '@/ui/AgentsView';
 import ReplayView from '@/ui/ReplayView';
+import DiagView from '@/ui/DiagView';
+import MyView from '@/ui/cms/MyView';
+import StatsView from '@/ui/cms/StatsView';
+import { ShowsView, ShowView } from '@/ui/cms/ShowsView';
+import EpisodeView from '@/ui/cms/EpisodeView';
+import AudienceView from '@/ui/cms/AudienceView';
+import SharesView from '@/ui/cms/SharesView';
+import WebStreamView from '@/ui/cms/WebStreamView';
 import { DialogHost } from '@/ui/dialogs';
-
-const AFTER: { view: View; label: string; icon: IconDefinition; admin?: boolean }[] = [
-  { view: 'library', label: 'Knižnica', icon: faMusic },
-  { view: 'replay', label: 'Záznamy', icon: faClockRotateLeft },
-  { view: 'listeners', label: 'Poslucháči', icon: faHeadphones },
-  { view: 'agents', label: 'Agenti (MCP)', icon: faRobot },
-  { view: 'settings', label: 'Nastavenia', icon: faGear, admin: true },
-];
 
 export default function Page() {
   const [me, setMe] = useState<Me | null | undefined>(undefined);
   const [streams, setStreams] = useState<StreamInfo[]>([]);
-  const [route, setRoute] = useState<Route>({ view: 'overview' });
+  const [role, setRole] = useState<Role>('moderator');
+  const [hash, setHash] = useState('');
   const [drawer, setDrawer] = useState(false);
 
   const loadMe = useCallback(() => {
     if (!tokens.get()) return setMe(null);
-    api<Me>('/api/me').then((m) => { setMe(m); setStreams(m.streams); }).catch(() => { tokens.clear(); setMe(null); });
+    api<Me>('/api/me').then((m) => { setCmsUrl(m.cmsUrl); setRole(initialRole(m)); setMe(m); setStreams(m.streams); }).catch(() => { tokens.clear(); setMe(null); });
   }, []);
   useEffect(loadMe, [loadMe]);
 
   // hash <-> route
   useEffect(() => {
-    const sync = () => setRoute(parseHash(window.location.hash));
+    const sync = () => setHash(window.location.hash);
     sync();
     window.addEventListener('hashchange', sync);
     return () => window.removeEventListener('hashchange', sync);
   }, []);
+  const route = useMemo(() => parseHash(hash, roleOf(role).views[0]), [hash, role]);
 
   const nav: Nav | null = useMemo(() => me ? {
-    me, route, streams,
+    me, route, streams, role,
     go: (r) => { window.location.hash = formatHash(r); setDrawer(false); window.scrollTo(0, 0); },
     reloadStreams: () => api<StreamInfo[]>('/api/streams').then(setStreams).catch(() => {}),
-  } : null, [me, route, streams]);
+  } : null, [me, route, streams, role]);
 
   const logout = () => { tokens.clear(); setMe(null); };
 
@@ -71,53 +72,82 @@ export default function Page() {
   // a per-mountpoint view needs a mountpoint; fall back to the main one
   const stream = route.stream && streams.some((s) => s.name === route.stream) ? route.stream : streams[0]?.name;
   const r: Route = route.view === 'calendar' || route.view === 'segments' ? { ...route, stream } : route;
-  const item = (active: boolean) => `w-full flex items-center gap-3 px-3 py-2 rounded-md text-sm transition ${active ? 'bg-gray-800 text-white' : 'text-gray-400 hover:bg-gray-800 hover:text-white'}`;
-  const sub = (active: boolean) => `w-full flex items-center gap-2.5 pl-3 pr-2 py-1.5 rounded-md text-[13px] transition ${active ? 'text-white bg-gray-800/70' : 'text-gray-400 hover:text-white hover:bg-gray-800/50'}`;
+  const here = menuOf(r.view);
+  const pickRole = (id: Role) => { setRole(id); saveRole(id); nav!.go({ view: roleOf(id).views[0] }); };
+  const sub = (active: boolean) => `w-full flex items-center gap-2 pl-2.5 pr-2 py-1 rounded-md text-xs transition ${active ? 'text-white bg-gray-800/70' : 'text-gray-400 hover:text-white hover:bg-gray-800/50'}`;
 
+  const entry = (v: View) => {
+    const meta = VIEWS[v];
+    if (!meta || (meta.admin && !me.admin)) return null;
+    return (
+      <div key={v}>
+        <button className={here === v ? 'nav-item-on' : 'nav-item'} onClick={() => nav!.go({ view: v })}>
+          <NavIcon icon={meta.icon} /><span className="truncate">{meta.label}</span>
+        </button>
+        {v === 'mounts' && (
+          <div className="ml-[18px] pl-2 border-l border-gray-800 space-y-0.5 my-0.5">
+            {streams.map((s) => {
+              const open = (r.view === 'calendar' || r.view === 'segments') && r.stream === s.name;
+              return (
+                <div key={s.name}>
+                  <button className={`${sub(false)} ${open ? '!text-white' : ''}`} onClick={() => nav!.go({ view: 'calendar', stream: s.name })}>
+                    <span className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${s.isMain ? 'bg-red-500' : 'bg-gray-500'}`} />
+                    <span className="truncate">/{s.name}.mp3</span>
+                  </button>
+                  {open && (
+                    <div className="ml-3.5 space-y-0.5 mb-1">
+                      <button className={sub(r.view === 'calendar')} onClick={() => nav!.go({ view: 'calendar', stream: s.name })}>
+                        <FontAwesomeIcon icon={faCalendarDays} className="w-3 text-[11px]" />Kalendár
+                      </button>
+                      <button className={sub(r.view === 'segments')} onClick={() => nav!.go({ view: 'segments', stream: s.name })}>
+                        <FontAwesomeIcon icon={faLayerGroup} className="w-3 text-[11px]" />Segmenty
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const cur = roleOf(role);
   const rail = (
     <div className="flex flex-col h-full bg-gray-950 border-r border-gray-800">
-      <div className="px-4 py-4 flex items-center justify-between md:justify-start">
+      <div className="px-3 h-[45px] flex items-center justify-between flex-shrink-0">
         <span className="text-white font-bold text-sm tracking-wide">TLIS Kurátor</span>
         <button onClick={() => setDrawer(false)} className="md:hidden text-gray-400 hover:text-white p-1"><FontAwesomeIcon icon={faXmark} /></button>
       </div>
-      <nav className="flex-1 px-2 space-y-1 overflow-y-auto">
-        <button className={item(r.view === 'overview')} onClick={() => nav!.go({ view: 'overview' })}>
-          <FontAwesomeIcon icon={faGauge} className="w-4" />Prehľad
-        </button>
-        <button className={item(r.view === 'mounts')} onClick={() => nav!.go({ view: 'mounts' })}>
-          <FontAwesomeIcon icon={faTowerBroadcast} className="w-4" />Mountpointy
-        </button>
-        <div className="ml-5 pl-2 border-l border-gray-800 space-y-0.5">
-          {streams.map((s) => {
-            const open = (r.view === 'calendar' || r.view === 'segments') && r.stream === s.name;
-            return (
-              <div key={s.name}>
-                <button className={`${sub(false)} ${open ? '!text-white' : ''}`} onClick={() => nav!.go({ view: 'calendar', stream: s.name })}>
-                  <span className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${s.isMain ? 'bg-red-500' : 'bg-gray-500'}`} />
-                  <span className="truncate">/{s.name}.mp3</span>
-                </button>
-                {open && (
-                  <div className="ml-4 space-y-0.5 mb-1">
-                    <button className={sub(r.view === 'calendar')} onClick={() => nav!.go({ view: 'calendar', stream: s.name })}>
-                      <FontAwesomeIcon icon={faCalendarDays} className="w-3 text-[11px]" />Kalendár
-                    </button>
-                    <button className={sub(r.view === 'segments')} onClick={() => nav!.go({ view: 'segments', stream: s.name })}>
-                      <FontAwesomeIcon icon={faLayerGroup} className="w-3 text-[11px]" />Segmenty
-                    </button>
-                  </div>
-                )}
-              </div>
-            );
-          })}
+
+      {/* what am I doing right now: picks the landing screen and what comes first below, hides nothing */}
+      <div className="px-2 pb-2 border-b border-gray-800">
+        <div className="grid grid-cols-5 gap-0.5 p-0.5 bg-gray-900 rounded-lg">
+          {ROLES.map((x) => (
+            <button key={x.id} title={`${x.label}: ${x.hint}`} onClick={() => pickRole(x.id)}
+              className={cx('h-8 rounded-md text-[13px] transition', x.id === role ? 'bg-tlis text-white shadow' : 'text-gray-500 hover:text-white hover:bg-gray-800')}>
+              <FontAwesomeIcon icon={x.icon} />
+            </button>
+          ))}
         </div>
-        {AFTER.filter((n) => !n.admin || me.admin).map((n) => (
-          <button key={n.view} className={item(r.view === n.view)} onClick={() => nav!.go({ view: n.view })}>
-            <FontAwesomeIcon icon={n.icon} className="w-4" />{n.label}
-          </button>
-        ))}
+        <div className="px-1 pt-1.5 leading-tight">
+          <div className="text-xs font-semibold text-white">{cur.label}</div>
+          <div className="text-[11px] text-gray-500">{cur.hint}</div>
+        </div>
+      </div>
+
+      <nav className="flex-1 px-2 pb-2 space-y-0.5 overflow-y-auto">
+        <div className="nav-head">{cur.label}</div>
+        {cur.views.map(entry)}
+        <div className="nav-head">Ostatné</div>
+        {otherViews(role).map(entry)}
       </nav>
-      <div className="px-4 py-3 border-t border-gray-800 flex items-center justify-between gap-2">
-        <span className="text-xs text-gray-400 truncate">{me.name}</span>
+      <div className="px-3 py-2 border-t border-gray-800 flex items-center justify-between gap-2">
+        <div className="min-w-0">
+          <div className="text-xs text-gray-300 truncate">{me.name}</div>
+          {me.roleName && <div className="text-[11px] text-gray-600 truncate">{me.roleName}</div>}
+        </div>
         <button onClick={logout} title="Odhlásiť sa" className="text-gray-400 hover:text-red-400 transition p-1 flex-shrink-0"><FontAwesomeIcon icon={faRightFromBracket} /></button>
       </div>
     </div>
@@ -126,29 +156,36 @@ export default function Page() {
   return (
     <NavContext.Provider value={nav ? { ...nav, route: r } : null}>
       <DialogHost />
-      <button onClick={() => setDrawer(true)} className="md:hidden fixed top-3 left-3 z-30 bg-gray-800 text-white p-2 rounded-md shadow-lg">
+      <button onClick={() => setDrawer(true)} className="md:hidden fixed top-2 left-2 z-30 bg-gray-800 text-white p-2 rounded-md shadow-lg">
         <FontAwesomeIcon icon={faBars} />
       </button>
-      <aside className="hidden md:flex md:flex-col md:w-56 lg:w-64 fixed inset-y-0 left-0 z-30">{rail}</aside>
+      <aside className="hidden md:flex md:flex-col md:w-52 lg:w-56 fixed inset-y-0 left-0 z-30">{rail}</aside>
       {drawer && (
         <div className="fixed inset-0 z-40 md:hidden">
           <div className="absolute inset-0 bg-black/50" onClick={() => setDrawer(false)} />
-          <aside className="absolute inset-y-0 left-0 w-64 z-50">{rail}</aside>
+          <aside className="absolute inset-y-0 left-0 w-60 z-50">{rail}</aside>
         </div>
       )}
-      <main className="md:pl-56 lg:pl-64 min-h-screen bg-gray-900">
-        <div className="px-4 md:px-6 pb-6 pt-14 md:pt-0">
-          <div className="max-w-7xl mx-auto">
-            {r.view === 'overview' && <Overview />}
-            {r.view === 'mounts' && <MountsView />}
-            {r.view === 'calendar' && stream && <CalendarView key={stream} />}
-            {r.view === 'segments' && stream && <SegmentsView key={stream} />}
-            {r.view === 'library' && <LibraryView me={me} />}
-            {r.view === 'replay' && <ReplayView />}
-            {r.view === 'listeners' && <ListenersView me={me} />}
-            {r.view === 'agents' && <AgentsView me={me} />}
-            {r.view === 'settings' && me.admin && <SettingsView />}
-          </div>
+      <main className="md:pl-52 lg:pl-56 min-h-screen bg-gray-900">
+        <div className="page">
+          {r.view === 'my' && <MyView />}
+          {r.view === 'stats' && <StatsView />}
+          {r.view === 'shows' && <ShowsView />}
+          {r.view === 'show' && <ShowView key={r.slug} slug={r.slug!} />}
+          {r.view === 'episode' && <EpisodeView key={r.id} slug={r.slug!} episodeId={Number(r.id)} />}
+          {r.view === 'audience' && <AudienceView />}
+          {r.view === 'shares' && <SharesView />}
+          {r.view === 'webstream' && <WebStreamView />}
+          {r.view === 'studio' && <StudioView />}
+          {r.view === 'mounts' && <MountsView />}
+          {r.view === 'calendar' && stream && <CalendarView key={stream} />}
+          {r.view === 'segments' && stream && <SegmentsView key={stream} />}
+          {r.view === 'library' && <LibraryView me={me} />}
+          {r.view === 'replay' && <ReplayView />}
+          {r.view === 'listeners' && <ListenersView me={me} />}
+          {r.view === 'diag' && <DiagView />}
+          {r.view === 'agents' && <AgentsView me={me} />}
+          {r.view === 'settings' && me.admin && <SettingsView />}
         </div>
       </main>
     </NavContext.Provider>

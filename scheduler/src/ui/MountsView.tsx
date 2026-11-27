@@ -4,7 +4,7 @@ import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faCalendarDays, faLayerGroup, faPlus, faTrash, faCopy, faCheck } from '@fortawesome/free-solid-svg-icons';
 import { api, clock, type Occurrence, type Segment, type StreamInfo } from './api';
 import { confirmDialog } from './dialogs';
-import { FilterBar } from './dash';
+import { FilterBar } from './kit';
 import { useNav } from './nav';
 
 interface Status {
@@ -38,10 +38,10 @@ export default function MountsView() {
       <FilterBar crumbs={[{ label: 'Mountpointy' }]}>
         {nav.me.manageAll && <button className="btn-primary py-1.5 text-xs" onClick={() => setAdding(!adding)}><FontAwesomeIcon icon={faPlus} /> Nový mountpoint</button>}
       </FilterBar>
-      {err && <div className="rounded-md bg-red-900/50 p-3 mb-4 text-sm text-red-200">{err}</div>}
+      {err && <div className="rounded-md bg-red-900/50 px-3 py-2 mb-3 text-sm text-red-200">{err}</div>}
       {adding && <NewStream onDone={async (name) => { setAdding(false); await nav.reloadStreams(); nav.go({ view: 'calendar', stream: name }); }} onError={setErr} />}
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
         {nav.streams.map((s) => {
           const mount = status?.mounts.find((m) => m.mount === `/${s.name}.mp3`);
           const on = status?.onAir.find((o) => o.stream === s.name)?.rule;
@@ -106,7 +106,7 @@ function NewStream({ onDone, onError }: { onDone: (name: string) => void; onErro
   const [name, setName] = useState('');
   const [title, setTitle] = useState('');
   return (
-    <form className="card mb-4 flex flex-wrap items-end gap-3" onSubmit={async (e) => {
+    <form className="card mb-3 flex flex-wrap items-end gap-3" onSubmit={async (e) => {
       e.preventDefault();
       try { const s = await api<StreamInfo>('/api/streams', { method: 'POST', json: { name, title } }); onDone(s.name); } catch (x) { onError((x as Error).message); }
     }}>

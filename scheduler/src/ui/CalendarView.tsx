@@ -15,7 +15,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faChevronLeft, faChevronRight, faLayerGroup, faEye, faPen, faPlus, faFileAudio, faTowerBroadcast, faTriangleExclamation, faMusic, faPodcast, faGripVertical } from '@fortawesome/free-solid-svg-icons';
 import { api, clock, DAYS, dur, hhmm, outsideWindows, type BroadcastWindow, type LiveSession, type Occurrence, type Rule, type Segment, type Track } from './api';
-import { FilterBar } from './dash';
+import { FilterBar } from './kit';
 import { streamCrumbs, useNav } from './nav';
 import { KindIcon, SearchBox, Segmented, ymd } from './controls';
 import { toast } from './dialogs';
@@ -87,7 +87,7 @@ export default function CalendarView() {
   useLayoutEffect(() => {
     const fit = () => {
       const top = (hoursEl.current?.getBoundingClientRect().top ?? 180) + window.scrollY;
-      setHour(Math.max(18, Math.floor((window.innerHeight - top - 28) / 24)));
+      setHour(Math.max(18, Math.floor((window.innerHeight - top - 14) / 24)));
     };
     fit();
     window.addEventListener('resize', fit);
@@ -256,7 +256,7 @@ export default function CalendarView() {
         <button className="btn" onClick={() => nav.go({ view: 'segments', stream })}><FontAwesomeIcon icon={faLayerGroup} /> Segmenty</button>
       </FilterBar>
 
-      <div className="flex gap-4 items-start">
+      <div className="flex gap-3 items-start">
         <div className="card p-0 overflow-hidden flex-1 min-w-0">
           <div className="px-4 py-2 text-xs text-gray-400 border-b border-gray-700 flex items-center gap-3 min-h-[41px] whitespace-nowrap overflow-hidden">
             {editing ? <>
@@ -264,7 +264,7 @@ export default function CalendarView() {
               <Segmented value={draw} onChange={setDraw} options={[{ value: 'playlist', label: 'Playlist', icon: faLayerGroup }, { value: 'live', label: 'Naživo', icon: faTowerBroadcast }]} />
               <span className="text-red-300 truncate">ťahaj po prázdnom mieste = nový blok · ťahaj blok = presun · spodný okraj = dĺžka · z panela vpravo = naplánovať súbor</span>
             </> : (
-              <div className="flex items-center gap-4 truncate">
+              <div className="flex items-center gap-3 truncate">
                 <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded-sm bg-gray-500" />playlist</span>
                 <span className="flex items-center gap-1.5"><FontAwesomeIcon icon={faFileAudio} className="text-cyan-300" />súbor / relácia zo záznamu</span>
                 <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded-sm border border-dashed border-red-400" />naplánované naživo</span>
@@ -392,7 +392,7 @@ export default function CalendarView() {
             </div>
           </div>
         </div>
-        {editing && <SourcePanel height={24 * hour + 72} onDragEnd={() => { dragSource = null; setDropAt(null); }} />}
+        {editing && <SourcePanel height={24 * hour + 70} onDragEnd={() => { dragSource = null; setDropAt(null); }} />}
       </div>
 
       {editor && ('block' in editor

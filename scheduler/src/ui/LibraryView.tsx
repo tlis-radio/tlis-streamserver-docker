@@ -8,7 +8,7 @@ import {
   faUpload, faTrash, faFolder, faFolderOpen, faFolderPlus, faPen, faXmark, faTags, faChevronRight, faChevronDown, faMusic, faBell, faGuitar, faHashtag, faLayerGroup,
 } from '@fortawesome/free-solid-svg-icons';
 import { api, dur, type Folder, type Me, type Track } from './api';
-import { FilterBar, type Crumb } from './dash';
+import { FilterBar, type Crumb } from './kit';
 import { DropTarget, DropZone, UploadProgress, usePreventWindowDrop, useUploader } from './upload';
 import { PlayButton, PreviewBar } from './preview';
 import { Checkbox, ChipPicker, Drawer, Field, KindIcon, SearchBox, Segmented, Select, type ChipState } from './controls';
@@ -94,12 +94,12 @@ export default function LibraryView({ me }: { me: Me }) {
         </label>
       </FilterBar>
 
-      <div className="grid grid-cols-1 lg:grid-cols-[240px_1fr] gap-4 items-start">
-        <div className="card p-2 lg:sticky lg:top-16 lg:max-h-[calc(100vh-5rem)] overflow-auto">
+      <div className="grid grid-cols-1 lg:grid-cols-[220px_minmax(0,1fr)] gap-3 items-start">
+        <div className="card p-2 lg:sticky lg:top-[57px] lg:max-h-[calc(100vh-70px)] overflow-auto">
           <Tree folders={folders} dir={searching ? null : dir} open={(p) => { clear(); setDir(p); }} onDropTracks={move} total={tracks.length} />
         </div>
 
-        <div className="space-y-4 min-w-0 pb-16">
+        <div className="space-y-3 min-w-0 pb-16">
           <div className="flex flex-wrap items-center gap-2">
             <Segmented value={kind} onChange={setKind} className="bg-gray-800"
               options={[{ value: 'all', label: 'Všetko', icon: faLayerGroup }, { value: 'song', label: 'Skladby', icon: faMusic }, { value: 'jingle', label: 'Jingle', icon: faBell }]} />
@@ -121,13 +121,13 @@ export default function LibraryView({ me }: { me: Me }) {
             </div>
           )}
 
-          <div className="card">
+          <div className="card card-flush !overflow-x-auto">
             {shown.length ? (
               <table className="table">
                 <thead>
                   <tr>
                     <th className="w-7"><Checkbox checked={allSel} partial={sel.size > 0} onChange={() => setSel(allSel ? new Set() : new Set(shown.map((t) => t.id)))} /></th>
-                    <th className="w-9" /><th>Názov / interpret</th><th className="w-48">Žánre</th><th className="w-48">Tagy</th>
+                    <th className="w-9" /><th className="col-main">Názov / interpret</th><th className="w-48">Žánre</th><th className="w-48">Tagy</th>
                     {searching && <th>Priečinok</th>}<th className="w-14">Dĺžka</th><th className="w-16" />
                   </tr>
                 </thead>
@@ -180,7 +180,7 @@ export default function LibraryView({ me }: { me: Me }) {
 
       {/* selection actions float over the page, so selecting a row never moves the table */}
       {sel.size > 0 && (
-        <div className="fixed bottom-5 left-1/2 md:left-[calc(50%+7rem)] lg:left-[calc(50%+8rem)] -translate-x-1/2 z-30 pop-in max-w-[calc(100vw-1.5rem)]">
+        <div className="fixed bottom-5 left-1/2 md:left-[calc(50%+6.5rem)] lg:left-[calc(50%+7rem)] -translate-x-1/2 z-30 pop-in max-w-[calc(100vw-1.5rem)]">
           <div className="flex items-center gap-1.5 pl-4 pr-2 py-2 bg-gray-700 border border-gray-600 rounded-xl shadow-2xl whitespace-nowrap overflow-x-auto">
             <span className="text-xs text-white font-semibold mr-2">{sel.size} vybraných</span>
             <Select small label="Presunúť do…" icon={faFolder} className="bg-gray-600 border-gray-600" onChange={(v: string) => bulk({ folder: v === '/' ? '' : v }, 'Presunuté.')}

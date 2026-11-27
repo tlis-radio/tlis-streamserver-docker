@@ -7,7 +7,7 @@ import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faBell, faChevronLeft, faChevronRight, faDownload, faMicrophone, faMusic, faPause, faPlay } from '@fortawesome/free-solid-svg-icons';
 import { api, dur } from './api';
 import { DateField, Select, ymd } from './controls';
-import { FilterBar } from './dash';
+import { FilterBar } from './kit';
 import { useNav } from './nav';
 
 interface Recording { name: string; start: number; end: number; bytes: number; growing: boolean; url: string }
@@ -97,9 +97,9 @@ export default function ReplayView() {
         <button className="pill" onClick={() => setDay(shift(day, 1))} disabled={day >= ymd(new Date())} title="Nasledujúci deň"><FontAwesomeIcon icon={faChevronRight} /></button>
         {day !== ymd(new Date()) && <button className="pill" onClick={() => setDay(ymd(new Date()))}>Dnes</button>}
       </FilterBar>
-      {err && <div className="rounded-md bg-red-900/50 p-3 mb-4 text-sm text-red-200">{err}</div>}
+      {err && <div className="rounded-md bg-red-900/50 px-3 py-2 mb-3 text-sm text-red-200">{err}</div>}
 
-      <div className="card mb-4">
+      <div className="card mb-3">
         <h2 className="card-title">Nahrávky</h2>
         <div className="card-hint">
           {isMain
@@ -124,7 +124,7 @@ export default function ReplayView() {
         ) : <div className="empty">{isMain ? 'Pre tento deň nie sú nahrávky.' : 'Žiadne nahrávky.'}</div>}
 
         {rec && (
-          <div className="flex items-center gap-3 mt-4 p-3 bg-gray-900/60 rounded-lg">
+          <div className="flex items-center gap-3 mt-3 p-3 bg-gray-900/60 rounded-lg">
             <button onClick={toggle} title={playing ? 'Pauza' : 'Prehrať'}
               className="w-9 h-9 flex-shrink-0 rounded-full flex items-center justify-center bg-red-600 hover:bg-red-700 text-white text-xs">
               <FontAwesomeIcon icon={playing ? faPause : faPlay} className={playing ? '' : 'ml-0.5'} />
@@ -155,7 +155,7 @@ export default function ReplayView() {
         <div className="card-hint">{songs} skladieb. Klikni na riadok a nahrávka sa pustí od toho momentu.</div>
         {rows.length ? (
           <table className="table">
-            <thead><tr><th className="w-20">Čas</th><th>Skladba</th><th className="hidden md:table-cell">Segment</th><th className="w-16 text-right">Dĺžka</th></tr></thead>
+            <thead><tr><th className="w-20">Čas</th><th className="col-main">Skladba</th><th className="hidden md:table-cell">Segment</th><th className="w-16 text-right">Dĺžka</th></tr></thead>
             <tbody>
               {rows.map((r, i) => {
                 const target = recAt(r.at);

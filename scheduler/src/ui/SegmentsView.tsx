@@ -7,7 +7,7 @@ import {
   faPlus, faTrash, faPen, faXmark, faCalendarDays, faMusic, faBell, faTowerBroadcast, faFolder, faChevronRight, faCheck, faUpload, faGuitar, faHashtag, faLock,
 } from '@fortawesome/free-solid-svg-icons';
 import { api, dur, ruleText, type Rule, type Segment, type Track } from './api';
-import { FilterBar } from './dash';
+import { FilterBar } from './kit';
 import { streamCrumbs, useNav } from './nav';
 import { DropZone, UploadProgress, usePreventWindowDrop, useUploader } from './upload';
 import { PlayButton, PreviewBar } from './preview';
@@ -61,7 +61,7 @@ export default function SegmentsView() {
         <button className="btn-primary py-1.5 text-xs" onClick={() => setOpen('new')}><FontAwesomeIcon icon={faPlus} /> Nový segment</button>
       </FilterBar>
 
-      <div className="space-y-6">
+      <div className="space-y-4">
         {groups.map((g) => (
           <section key={g.title}>
             <div className="flex items-baseline gap-3 mb-2 whitespace-nowrap">
@@ -168,7 +168,7 @@ function SegmentDrawer({ seg, segs, tracks, rules, stream, reload, onCreated, on
         {seg && !isDefault && <button className="btn-ghost hover:text-red-400" onClick={remove}><FontAwesomeIcon icon={faTrash} /> Zmazať segment</button>}
       </> : <span className="text-xs text-gray-400"><FontAwesomeIcon icon={faLock} className="mr-2" />Tento segment môže meniť len jeho vlastník alebo správca.</span>}>
 
-      <div className="flex items-center gap-3 flex-wrap mb-4">
+      <div className="flex items-center gap-3 flex-wrap mb-3">
         <ColorField value={draft.color} disabled={!editable} onChange={(v) => set('color', v)} />
         <input className="field text-base font-semibold flex-1 min-w-[200px]" placeholder="Názov segmentu" autoFocus={!seg} maxLength={60}
           value={draft.name} disabled={!editable || isDefault} onChange={(e) => set('name', e.target.value)} />
@@ -185,7 +185,7 @@ function SegmentDrawer({ seg, segs, tracks, rules, stream, reload, onCreated, on
       )}
 
       {tab === 'jingle' && <>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4 p-3 bg-gray-900/40 rounded-lg">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-3 p-3 bg-gray-900/40 rounded-lg">
           <Field label="Jingle po každých … skladbách (0 = nikdy)"><NumberField value={draft.jingleEvery} min={0} max={50} disabled={!editable} onChange={(v) => set('jingleEvery', v)} /></Field>
           <Field label="Úvodný jingle"><Select value={draft.startJingleId ?? 0} options={jingleOptions} disabled={!editable} onChange={(v) => set('startJingleId', v || null)} /></Field>
           <Field label="Záverečný jingle"><Select value={draft.endJingleId ?? 0} options={jingleOptions} disabled={!editable} onChange={(v) => set('endJingleId', v || null)} /></Field>

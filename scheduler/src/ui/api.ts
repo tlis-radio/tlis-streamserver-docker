@@ -2,7 +2,7 @@
 // Browser side: keeps the CMS tokens in localStorage, refreshes once on 401.
 
 export interface StreamInfo { name: string; title: string; isMain: boolean; defaultSegmentId: number; roleIds: string[]; canProgram: boolean; canEditDefault: boolean }
-export interface Me { id: string; name: string; email: string | null; roleName: string | null; admin: boolean; allowed: boolean; manageAll: boolean; viewIps: boolean; streams: StreamInfo[] }
+export interface Me { id: string; name: string; email: string | null; roleName: string | null; admin: boolean; allowed: boolean; manageAll: boolean; viewIps: boolean; streams: StreamInfo[]; cmsUrl?: string }
 export interface Track {
   id: number; kind: 'song' | 'jingle'; title: string; artist: string | null; genres: string[]; folder: string; tags: string[];
   file: string; durationSec: number; lastPlayedAt: number | null; uploadedBy: string | null; createdAt: number; previewUrl?: string;

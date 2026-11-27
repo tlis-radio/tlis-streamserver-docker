@@ -4,7 +4,7 @@ import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faCopy, faCheck, faKey, faTrash } from '@fortawesome/free-solid-svg-icons';
 import { api, type Me } from './api';
 import { confirmDialog } from './dialogs';
-import { FilterBar } from './dash';
+import { FilterBar } from './kit';
 
 type KeyInfo = { prefix: string; createdAt: number; lastUsedAt: number | null } | null;
 
@@ -35,8 +35,8 @@ export default function AgentsView({ me }: { me: Me }) {
   return (
     <>
       <FilterBar title="Agenti (MCP)" />
-      {err && <div className="rounded-md bg-red-900/50 p-3 mb-4 text-sm text-red-200">{err}</div>}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      {err && <div className="rounded-md bg-red-900/50 px-3 py-2 mb-3 text-sm text-red-200">{err}</div>}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
         <div className="card">
           <h2 className="card-title">Tvoj API kľúč</h2>
           <div className="card-hint">
@@ -75,9 +75,9 @@ export default function AgentsView({ me }: { me: Me }) {
           <div className="card-hint">MCP server (HTTP) na adrese <span className="font-mono text-gray-300">{url}</span>.</div>
           <div className="text-xs font-semibold text-white mb-1.5">Claude Code</div>
           <Copy text={claudeCode} mono />
-          <div className="text-xs font-semibold text-white mt-4 mb-1.5">Iný klient (JSON)</div>
+          <div className="text-xs font-semibold text-white mt-3 mb-1.5">Iný klient (JSON)</div>
           <Copy text={json} mono block />
-          <div className="text-xs text-gray-400 mt-4">
+          <div className="text-xs text-gray-400 mt-3">
             Nástroje: whoami, list_streams, get_status, list_segments, get_segment, list_tracks, update_track, create/update/delete_segment,
             list/create/update/delete_rule, get_calendar, get_listener_stats. Súbory agent nahrá cez POST /api/tracks s tým istým kľúčom.
           </div>

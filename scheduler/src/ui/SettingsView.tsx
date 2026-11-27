@@ -3,28 +3,21 @@ import { useEffect, useState } from 'react';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faPlus, faTrash } from '@fortawesome/free-solid-svg-icons';
 import { api, DAYS, hhmm, parseHhmm, type BroadcastWindow } from './api';
-import { Checkbox, Segmented, Select, TimeField } from './controls';
-import DiagView from './DiagView';
+import { Checkbox, Select, TimeField } from './controls';
 import { toast } from './dialogs';
-import { FilterBar } from './dash';
+import { FilterBar } from './kit';
 import { useNav } from './nav';
 
 type RolePerm = { roleId: string; roleName: string; allowed: boolean; manageAll: boolean; viewIps: boolean };
 type StreamPerm = { name: string; title: string; roleIds: string[] };
 
-type Tab = 'roles' | 'diag';
-
-/** Admin settings, two tabs: permissions (+ broadcast windows) and diagnostics. #/settings/diag opens the second. */
+/** Admin settings: permissions and broadcast windows. */
 export default function SettingsView() {
-  const [tab, setTab] = useState<Tab>(() => (typeof location !== 'undefined' && location.hash.endsWith('/diag') ? 'diag' : 'roles'));
-  const pick = (t: Tab) => { setTab(t); history.replaceState(null, '', t === 'diag' ? '#/settings/diag' : '#/settings'); };
-  const tabs = <Segmented<Tab> value={tab} onChange={pick} options={[{ value: 'roles', label: 'Oprávnenia' }, { value: 'diag', label: 'Diagnostika' }]} />;
-  if (tab === 'diag') return <><FilterBar title="Nastavenia">{tabs}</FilterBar><DiagView /></>;
-  return <Permissions tabs={tabs} />;
+  return <Permissions />;
 }
 
 /** Per Directus role: access, edit everything, see IPs, and which mountpoints it may program. Admins always may. */
-function Permissions({ tabs }: { tabs: React.ReactNode }) {
+function Permissions() {
   const nav = useNav();
   const [roles, setRoles] = useState<RolePerm[] | null>(null);
   const [streams, setStreams] = useState<StreamPerm[]>([]);
@@ -54,12 +47,11 @@ function Permissions({ tabs }: { tabs: React.ReactNode }) {
   return (
     <>
       <FilterBar title="Nastavenia">
-        {tabs}
         {saved && <span className="text-xs text-gray-400">{saved}</span>}
         <button className="btn-primary py-1.5 text-xs" onClick={save} disabled={!roles}>Uložiť</button>
       </FilterBar>
-      {err && <div className="rounded-md bg-red-900/50 p-3 mb-4 text-sm text-red-200">{err}</div>}
-      <div className="card overflow-x-auto">
+      {err && <div className="rounded-md bg-red-900/50 px-3 py-2 mb-3 text-sm text-red-200">{err}</div>}
+      <div className="card overflow-x-auto mb-3">
         <h2 className="card-title">Oprávnenia podľa roly v CMS</h2>
         <div className="card-hint">
           <b className="text-gray-300">Prístup</b> = nahrávať, spravovať vlastné segmenty. <b className="text-gray-300">Upravuje všetko</b> = aj cudzie segmenty, skladby,
@@ -70,7 +62,7 @@ function Permissions({ tabs }: { tabs: React.ReactNode }) {
         <table className="table">
           <thead>
             <tr>
-              <th>Rola</th><th className="text-center w-20">Prístup</th><th className="text-center w-28">Upravuje všetko</th><th className="text-center w-20">Vidí IP</th>
+              <th className="col-main">Rola</th><th className="text-center w-20">Prístup</th><th className="text-center w-28">Upravuje všetko</th><th className="text-center w-20">Vidí IP</th>
               {streams.map((s) => <th key={s.name} className="text-center whitespace-nowrap border-l border-gray-700">/{s.name}.mp3</th>)}
             </tr>
           </thead>
@@ -118,7 +110,7 @@ function Windows() {
     catch (e) { toast((e as Error).message, 'err'); }
   };
   return (
-    <div className="card mt-4 max-w-2xl">
+    <div className="card max-w-2xl">
       <div className="flex items-start justify-between gap-3">
         <div>
           <h2 className="card-title">Povolené vysielacie časy</h2>

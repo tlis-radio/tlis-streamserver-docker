@@ -2,12 +2,25 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Building blocks copied from cms-web's dashboard classes, so every screen looks like tlis.sk/dashboard. */
+/* One set of building blocks for every screen (ui/kit.tsx wraps them as components). The look is the old
+   tlis.sk/dashboard one (gray-800 cards, gray-700 rows, red accent) with the curator additions (breadcrumb bar,
+   own form controls), packed tighter. */
 @layer components {
-  .card { @apply bg-gray-800 rounded-lg p-4; }
+  /* page: full width, small gutters; the bar sticks to the top and bleeds to the edges */
+  .page { @apply px-3 md:px-4 pb-4 pt-14 md:pt-0; }
+  .page-bar { @apply sticky top-0 z-20 -mx-3 md:-mx-4 px-3 md:px-4 py-1.5 mb-3 bg-gray-900/95 backdrop-blur border-b border-gray-800 flex items-center justify-between gap-3 flex-wrap min-h-[45px]; }
+
+  .card { @apply bg-gray-800 rounded-lg p-3 min-w-0; }
   .card-title { @apply text-sm font-semibold text-white mb-1; }
   .card-hint { @apply text-gray-400 text-xs mb-3; }
+  .card-head { @apply flex items-start justify-between gap-3 mb-2.5; }
+  .card-head .card-title { @apply mb-0; }
+  .card-head .card-hint { @apply mb-0 mt-0.5; }
+  /* flush card: the table or list inside runs edge to edge */
+  .card-flush { @apply p-0 overflow-hidden; }
+  .card-flush > .card-head { @apply px-3 pt-3; }
   .empty { @apply text-center text-gray-400 py-6 text-xs; }
+  .tile { @apply bg-gray-700 rounded-lg p-2.5 min-w-0; }
 
   .input { @apply appearance-none rounded-md block px-3 py-2 border border-gray-600 bg-gray-700 placeholder-gray-400 text-white text-sm focus:outline-none focus:ring-1 focus:ring-red-500 focus:border-red-500 disabled:opacity-60; }
   /* look of every custom control (controls.tsx): select button, number/time/date fields, search box */
@@ -19,17 +32,28 @@
   .btn { @apply inline-flex items-center justify-center gap-2 px-3 py-1.5 text-xs rounded-lg bg-gray-700 text-gray-200 hover:bg-gray-600 transition disabled:opacity-50 disabled:cursor-default cursor-pointer; }
   .btn-primary { @apply inline-flex items-center justify-center gap-2 py-2 px-4 text-sm font-medium rounded-md text-white bg-red-600 hover:bg-red-700 transition disabled:opacity-50 cursor-pointer; }
   .btn-ghost { @apply inline-flex items-center gap-1.5 px-2 py-1 text-xs rounded-md text-gray-400 hover:text-white hover:bg-gray-700 transition cursor-pointer; }
-  .pill { @apply px-3 py-1.5 text-xs rounded-lg transition bg-gray-800 text-gray-300 hover:bg-gray-700 cursor-pointer; }
-  .pill-on { @apply px-3 py-1.5 text-xs rounded-lg transition bg-red-500 text-white cursor-pointer; }
-  .badge { @apply inline-flex items-center px-2 py-0.5 rounded text-[11px] bg-gray-700 text-gray-300; }
+  .pill { @apply px-3 py-1.5 text-xs rounded-lg transition bg-gray-800 text-gray-300 hover:bg-gray-700 cursor-pointer whitespace-nowrap; }
+  .pill-on { @apply px-3 py-1.5 text-xs rounded-lg transition bg-red-500 text-white cursor-pointer whitespace-nowrap; }
+  .badge { @apply inline-flex items-center px-1.5 py-0.5 rounded text-[11px] leading-4 bg-gray-700 text-gray-300 whitespace-nowrap; }
 
-  .table { @apply w-full text-sm; }
-  .table th { @apply text-left text-xs font-medium text-gray-400 px-2 py-2 border-b border-gray-700; }
-  .table td { @apply px-2 py-2 border-b border-gray-700/50 text-gray-200; }
-  .table tr:hover td { @apply bg-gray-700/30; }
+  /* tables: the text column takes the slack (.col-main), numbers hug the right edge (.num) */
+  .table { @apply w-full text-sm border-collapse; }
+  .table th { @apply text-left text-xs font-medium text-gray-400 px-3 py-2 border-b border-gray-700 whitespace-nowrap; }
+  .table td { @apply px-3 py-2 border-b border-gray-700/50 text-gray-200; }
+  .table tbody tr:last-child td { @apply border-b-0; }
+  .table tbody tr:hover td { @apply bg-gray-700/30; }
+  .table .num { @apply text-right tabular-nums whitespace-nowrap; }
+  .table .col-main { width: 100%; }
+  .table th.sortable { @apply cursor-pointer select-none hover:text-white; }
+  .table tr.clickable { @apply cursor-pointer; }
 
   .row-item { @apply flex items-center gap-3 p-2.5 bg-gray-700 rounded-lg hover:bg-gray-600 transition cursor-pointer w-full text-left; }
   .row-item-on { @apply flex items-center gap-3 p-2.5 bg-gray-600 rounded-lg ring-1 ring-red-500 cursor-pointer w-full text-left; }
+  .row-static { @apply flex items-center gap-3 p-2.5 bg-gray-700 rounded-lg w-full text-left; }
+
+  .nav-item { @apply w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-[13px] transition text-gray-400 hover:bg-gray-800 hover:text-white; }
+  .nav-item-on { @apply w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-[13px] transition bg-gray-800 text-white; }
+  .nav-head { @apply px-2.5 pt-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-gray-600; }
 
   .picker { @apply max-h-64 overflow-auto bg-gray-900 rounded-md p-1; }
   .picker label { @apply flex items-center gap-2 px-2 py-1.5 rounded cursor-pointer text-sm text-gray-200 hover:bg-gray-800; }

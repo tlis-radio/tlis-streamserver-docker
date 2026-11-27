@@ -1,4 +1,4 @@
-import { route, userFromRequest, HttpError } from '@/lib/auth';
+import { route, userFromRequest, HttpError, CMS_URL } from '@/lib/auth';
 import { streamsFor } from '@/lib/streams';
 
 export const dynamic = 'force-dynamic';
@@ -8,5 +8,5 @@ export const GET = route(async (req) => {
   const u = await userFromRequest(req);
   if (!u) throw new HttpError(401, 'Neprihlásený.');
   const { token: _t, ...rest } = u;
-  return Response.json({ ...rest, streams: streamsFor(u) });
+  return Response.json({ ...rest, streams: streamsFor(u), cmsUrl: CMS_URL });
 });
