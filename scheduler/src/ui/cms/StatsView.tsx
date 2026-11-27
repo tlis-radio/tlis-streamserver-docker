@@ -149,7 +149,7 @@ export default function StatsView() {
           <div className="grid grid-cols-1 xl:grid-cols-2 gap-3 mb-3 items-start">
             <Card title="Aktivita poslucháčov" hint="Spustenia epizód v čase: z archívu a naživo.">
               {activity.length > 1 ? (
-                <ResponsiveContainer width="100%" height={248}>
+                <ResponsiveContainer width="100%" height={232}>
                   <LineChart data={activity}>
                     <CartesianGrid {...chart.grid} />
                     <XAxis dataKey="time" {...chart.axis} />
