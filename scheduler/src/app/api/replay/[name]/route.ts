@@ -13,5 +13,6 @@ export async function GET(req: Request, { params }: Ctx) {
   if (!abs || !recordingOk(name, Number(url.searchParams.get('exp')), url.searchParams.get('sig') ?? '')) return new Response('forbidden', { status: 403 });
   // the current hour is still being written: never cache it
   const growing = fs.existsSync(abs) && Date.now() - fs.statSync(abs).mtimeMs < 60_000;
-  return serveAudio(req, abs, growing ? 'no-store' : 'private, max-age=3600');
+  // ?download=1 → save as a file instead of playing (the name is already checked against the recording pattern)
+  return serveAudio(req, abs, growing ? 'no-store' : 'private, max-age=3600', url.searchParams.has('download') ? name : undefined);
 }

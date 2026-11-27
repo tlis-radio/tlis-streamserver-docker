@@ -4,7 +4,7 @@
 // kept for good). Clicking a history row plays the recording from that moment.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import { faBell, faChevronLeft, faChevronRight, faMicrophone, faMusic, faPause, faPlay } from '@fortawesome/free-solid-svg-icons';
+import { faBell, faChevronLeft, faChevronRight, faDownload, faMicrophone, faMusic, faPause, faPlay } from '@fortawesome/free-solid-svg-icons';
 import { api, dur } from './api';
 import { DateField, Select, ymd } from './controls';
 import { FilterBar } from './dash';
@@ -19,7 +19,8 @@ type Row = { at: number; key: string; item?: Item; live?: Live };
 
 const hms = (t: number) => new Date(t).toLocaleTimeString('sk-SK', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 const hm = (t: number) => new Date(t).toLocaleTimeString('sk-SK', { hour: '2-digit', minute: '2-digit' });
-const shift = (day: string, n: number) => { const [y, m, d] = day.split('-').map(Number); return ymd(new Date(y, m - 1, d + n)); };
+const dm = (t: number) => new Date(t).toLocaleDateString('sk-SK', { day: 'numeric', month: 'numeric' });
+const shift =(day: string, n: number) => { const [y, m, d] = day.split('-').map(Number); return ymd(new Date(y, m - 1, d + n)); };
 
 export default function ReplayView() {
   const nav = useNav();
@@ -39,6 +40,12 @@ export default function ReplayView() {
   useEffect(() => { load(); const id = setInterval(load, 60_000); return () => clearInterval(id); }, [load]);
 
   const recordings = useMemo(() => data?.recordings ?? [], [data]);
+  // the day's list can start with the tail of the previous day's last hour: group by the local date each one started
+  const byDate = useMemo(() => {
+    const m = new Map<string, Recording[]>();
+    for (const r of recordings) { const k = ymd(new Date(r.start)); (m.get(k) ?? m.set(k, []).get(k)!).push(r); }
+    return [...m.entries()];
+  }, [recordings]);
   const recAt = useCallback((t: number) => recordings.find((r) => r.start <= t && t < r.end) ?? null, [recordings]);
 
   const playFrom = useCallback((r: Recording, offsetSec: number) => {
@@ -100,11 +107,18 @@ export default function ReplayView() {
             : 'Nahráva sa len hlavný mountpoint. História nižšie je dostupná.'}
         </div>
         {recordings.length ? (
-          <div className="flex flex-wrap gap-1.5">
-            {recordings.map((r) => (
-              <button key={r.name} className={rec?.name === r.name ? 'pill-on' : 'pill'} onClick={() => playFrom(r, 0)} title={`${hms(r.start)} – ${hms(r.end)}`}>
-                {hm(r.start)}{r.growing && <span className="ml-1 text-red-300">●</span>}
-              </button>
+          <div className="space-y-2">
+            {byDate.map(([date, list]) => (
+              <div key={date} className="flex items-start gap-3">
+                <div className="w-14 flex-shrink-0 pt-1.5 text-xs text-gray-400 tabular-nums">{dm(list[0].start)}</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {list.map((r) => (
+                    <button key={r.name} className={rec?.name === r.name ? 'pill-on' : 'pill'} onClick={() => playFrom(r, 0)} title={`${hms(r.start)} – ${hms(r.end)}`}>
+                      {hm(r.start)}{r.growing && <span className="ml-1 text-red-300">●</span>}
+                    </button>
+                  ))}
+                </div>
+              </div>
             ))}
           </div>
         ) : <div className="empty">{isMain ? 'Pre tento deň nie sú nahrávky.' : 'Žiadne nahrávky.'}</div>}
@@ -127,6 +141,11 @@ export default function ReplayView() {
                 <div className="h-1.5 bg-red-500 rounded" style={{ width: `${recLen ? Math.min(100, (pos / recLen) * 100) : 0}%` }} />
               </div>
             </div>
+            <a href={`${rec.url}${rec.url.includes('?') ? '&' : '?'}download=1`} download={rec.name}
+              title={rec.growing ? 'Stiahnuť (nahrávka ešte beží, stiahne sa doterajšia časť)' : 'Stiahnuť nahrávku'}
+              className="w-9 h-9 flex-shrink-0 rounded-full flex items-center justify-center bg-gray-700 hover:bg-gray-600 text-white text-xs">
+              <FontAwesomeIcon icon={faDownload} />
+            </a>
           </div>
         )}
       </div>

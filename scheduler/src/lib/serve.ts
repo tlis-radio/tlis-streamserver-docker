@@ -7,12 +7,14 @@ const TYPES: Record<string, string> = {
   '.mp3': 'audio/mpeg', '.flac': 'audio/flac', '.ogg': 'audio/ogg', '.opus': 'audio/ogg', '.wav': 'audio/wav', '.m4a': 'audio/mp4', '.aac': 'audio/aac',
 };
 
-/** `abs` must already be checked to lie inside the allowed folder. `cache` = Cache-Control (a file still being written must not be cached). */
-export function serveAudio(req: Request, abs: string, cache = 'private, max-age=3600'): Response {
+/** `abs` must already be checked to lie inside the allowed folder. `cache` = Cache-Control (a file still being written must not be cached).
+ *  `download` = a filename: the browser saves the file instead of playing it. */
+export function serveAudio(req: Request, abs: string, cache = 'private, max-age=3600', download?: string): Response {
   if (!fs.existsSync(abs)) return new Response('not found', { status: 404 });
   const size = fs.statSync(abs).size;
   const type = TYPES[path.extname(abs).toLowerCase()] ?? 'application/octet-stream';
   const headers: Record<string, string> = { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Cache-Control': cache };
+  if (download) headers['Content-Disposition'] = `attachment; filename="${download.replace(/["\\\r\n]/g, '')}"`;
   const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.get('range') ?? '');
   if (m && (m[1] || m[2])) {
     let start = m[1] ? Number(m[1]) : size - Number(m[2]);
