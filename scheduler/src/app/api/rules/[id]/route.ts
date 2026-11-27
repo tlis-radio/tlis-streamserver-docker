@@ -26,8 +26,11 @@ export const PUT = route(async (req, { params }: Ctx) => {
   assertCanProgram(u, r.stream);
   assertCanProgram(u, v.stream);
   if (s.kind !== 'playlist') {
+    // a drag in the calendar sends only the time: nothing to change on the block's segment then
+    // (an empty .set() makes drizzle throw, which was the 500 on dragging a single / Live block)
     const name = b.title?.trim().slice(0, 60);
-    db().update(schema.segments).set({ ...(name && { name }), ...(s.kind === 'live' && b.episodeId !== undefined && { episodeId: b.episodeId || null }) }).where(eq(schema.segments.id, s.id)).run();
+    const seg = { ...(name && { name }), ...(s.kind === 'live' && b.episodeId !== undefined && { episodeId: b.episodeId || null }) };
+    if (Object.keys(seg).length) db().update(schema.segments).set(seg).where(eq(schema.segments.id, s.id)).run();
     if (name) v.name = name.slice(0, 40);
   }
   return Response.json(db().update(schema.rules).set(v).where(eq(schema.rules.id, r.id)).returning().get());
