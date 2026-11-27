@@ -2,7 +2,7 @@ name: Build streamserver images
 
 # Builds icecast, liquidsoap and scheduler (curator) images to ghcr.io/tlis-radio/streamserver-<name>.
 # Tags: main → latest, any other branch → its name (feat/dj-scheduler → feat-dj-scheduler), plus the commit sha.
-# Optional redeploy: set repo secrets DEPLOY_URL (Coolify .../api/v1/deploy), DEPLOY_ID (resource uuid), DEPLOY_SECRET.
+# Optional redeploy: set secrets in the "development" environment: DEPLOY_URL (Coolify .../api/v1/deploy), DEPLOY_ID (resource uuid), DEPLOY_SECRET.
 
 on:
   push:
@@ -41,6 +41,7 @@ jobs:
   deploy:
     needs: build
     runs-on: ubuntu-latest
+    environment: development # the DEPLOY_* secrets live in this environment
     steps:
     - name: Redeploy on Coolify
       env:
