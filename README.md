@@ -6,7 +6,13 @@ The TLIS streamserver as Docker services:
 2. **Liquidsoap**: plays. It takes the studio feed (harbor `:8100`, `/studio.mp3` and `/extra.mp3`), otherwise asks the
    curator what to play next, and records the main stream to hourly files.
 3. **Scheduler, "TLIS Kurátor"**: decides what plays (calendar, segments, library), listener statistics, recordings and
-   play history. See [scheduler/README.md](scheduler/README.md).
+   play history. See [scheduler/README.md](scheduler/README.md). It runs as **two containers from one image**
+   (`SCHEDULER_ROLE`, enforced in `scheduler/src/middleware.ts`):
+   - `scheduler-playout` (`playout`): only `/api/liquidsoap/*`, internal, no domain. Liquidsoap talks only to this.
+   - `scheduler` (`web`): the UI, its API, public "now playing", the listener poller and replay cleanup.
+
+   Slow web requests, uploads or statistics can't delay what goes on air. They share only the SQLite on
+   `scheduler-data` (WAL, 3 s busy timeout).
 
 On air, highest first: outside broadcast (`/extra.mp3`) > studio (`/studio.mp3`) > curator > offline tone
 (sine + noise, only when the curator is down or a mountpoint's Default is empty).

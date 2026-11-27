@@ -26,18 +26,35 @@ services:
       - ./auth.env
       - ./.env
     environment:
-      SCHEDULER_URL: http://scheduler:3000
+      SCHEDULER_URL: http://scheduler-playout:3000
       SCHEDULER_STREAM: tlis
     volumes:
       - replay:/replay
       - scheduler-data:/data:ro # curator's library, same paths as in the scheduler
     depends_on:
       - icecast
-      - scheduler
+      - scheduler-playout
     labels:
       com.pctracker.project: tlis-streamserver
 
-  # curator: calendar web app + the brain that tells liquidsoap what to play, listener stats, recordings
+  # curator, playout half: only answers liquidsoap (/api/liquidsoap/*). Same image as `scheduler`, own process,
+  # so web traffic, uploads and statistics never delay what goes on air. Shares only the SQLite on scheduler-data.
+  scheduler-playout:
+    build: ./scheduler
+    image: tlis-streamserver-scheduler:dev
+    container_name: tlis-streamserver-scheduler-playout
+    restart: unless-stopped
+    env_file:
+      - ./auth.env
+      - ./.env
+    environment:
+      SCHEDULER_ROLE: playout
+    volumes:
+      - scheduler-data:/data
+    labels:
+      com.pctracker.project: tlis-streamserver
+
+  # curator, web half: calendar web app, library, listener stats, recordings, public "now playing", background jobs
   # (see scheduler/README.md)
   scheduler:
     build: ./scheduler
@@ -50,6 +67,7 @@ services:
       - ./auth.env
       - ./.env
     environment:
+      SCHEDULER_ROLE: web
       CMS_URL: https://cms.tlis.sk
       ICECAST_URL: http://icecast:8000
     volumes:

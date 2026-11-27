@@ -1,7 +1,7 @@
 # Coolify deployment (Docker Compose resource). Images are built by .github/workflows/build-images.yml.
 #
 # Domains (set in Coolify per service):
-#   scheduler → https://curator.tlis.sk            the web app
+#   scheduler → https://curator.tlis.sk            the web app (scheduler-playout gets no domain: internal only)
 #   icecast   → https://curator.tlis.sk/stream     streams: /stream/<name>.mp3 (Coolify strips the /stream prefix)
 # Traefik picks the longer path first, so /stream/* goes to Icecast and everything else to the app.
 #
@@ -37,7 +37,7 @@ services:
     environment:
       ICECAST_SOURCE_PASSWORD: ${ICECAST_SOURCE_PASSWORD}
       HARBOR_SOURCE_PASSWORD: ${HARBOR_SOURCE_PASSWORD}
-      SCHEDULER_URL: http://scheduler:3000
+      SCHEDULER_URL: http://scheduler-playout:3000
       SCHEDULER_TOKEN: ${SCHEDULER_TOKEN}
       SCHEDULER_STREAM: tlis
     volumes:
@@ -45,16 +45,33 @@ services:
       - scheduler-data:/data:ro
     depends_on:
       - icecast
-      - scheduler
+      - scheduler-playout
     labels:
       com.pctracker.project: tlis-streamserver
 
+  # curator, playout half: only /api/liquidsoap/*, no domain. Same image as `scheduler`, own process, so web traffic
+  # and statistics never delay what goes on air. Shares only the SQLite on scheduler-data.
+  scheduler-playout:
+    image: ghcr.io/tlis-radio/streamserver-scheduler:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    expose:
+      - "3000"
+    environment:
+      SCHEDULER_ROLE: playout
+      SCHEDULER_TOKEN: ${SCHEDULER_TOKEN}
+    volumes:
+      - scheduler-data:/data
+    labels:
+      com.pctracker.project: tlis-streamserver
+
+  # curator, web half: the app at curator.tlis.sk, its API, public "now playing", listener poller, replay cleanup
   scheduler:
     image: ghcr.io/tlis-radio/streamserver-scheduler:${IMAGE_TAG:-latest}
     restart: unless-stopped
     expose:
       - "3000"
     environment:
+      SCHEDULER_ROLE: web
       CMS_URL: ${CMS_URL:-https://cms.tlis.sk}
       ICECAST_URL: http://icecast:8000
       ICECAST_ADMIN_USERNAME: ${ICECAST_ADMIN_USERNAME:-admin}
