@@ -83,9 +83,6 @@ Liquidsoap records the main stream to `/replay` (a volume shared with the curato
 curator handed out that really went on air (`play_log.started_at`) plus the live studio sessions. Clicking a row plays
 the recording from that moment. Audio is kept `REPLAY_KEEP_DAYS` (hourly cleanup); the history is kept for good.
 
-Admins can pull files into the library server-side: `POST /api/tracks/import {url, name, folder, kind}` (idempotent
-per folder + file name, refuses when less than 2 GB would stay free).
-
 ## Listener statistics
 
 Polled from Icecast `/admin/listclients` (needs `ICECAST_ADMIN_PASSWORD`) for every mountpoint.

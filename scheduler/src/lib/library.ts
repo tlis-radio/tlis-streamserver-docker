@@ -8,23 +8,12 @@ import { LIBRARY_DIR } from '@/db';
 
 export const AUDIO_EXT = ['.mp3', '.flac', '.ogg', '.opus', '.wav', '.m4a', '.aac'];
 
-/** "<clean name><ext>": the part of a library path after the timestamp. */
-export function cleanFileName(originalName: string): string {
+/** Safe, unique relative path inside the library: "<kind>s/<timestamp>-<clean name>". */
+export function libraryPath(kind: 'song' | 'jingle' | 'episode', originalName: string): string {
   const ext = path.extname(originalName).toLowerCase();
   const base = path.basename(originalName, path.extname(originalName))
     .normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-zA-Z0-9._ -]+/g, '').trim().slice(0, 100) || 'audio';
-  return `${base}${ext}`;
-}
-
-/** Safe, unique relative path inside the library: "<kind>s/<timestamp>-<clean name>". */
-export function libraryPath(kind: 'song' | 'jingle' | 'episode', originalName: string): string {
-  return `${kind}s/${Date.now()}-${cleanFileName(originalName)}`;
-}
-
-/** Free bytes on the library volume. */
-export function freeBytes(): number {
-  const s = fs.statfsSync(LIBRARY_DIR);
-  return s.bavail * s.bsize;
+  return `${kind}s/${Date.now()}-${base}${ext}`;
 }
 
 export async function saveUpload(body: ReadableStream<Uint8Array>, rel: string) {
