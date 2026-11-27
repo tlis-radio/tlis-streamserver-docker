@@ -1,19 +1,27 @@
 # Local / self-built setup (images built from this repo). Coolify uses compose.coolify.yaml (prebuilt ghcr images).
+name: tlis-streamserver
+
 services:
   icecast:
-    build: ./icecast # build image from directory
+    build: ./icecast
+    image: tlis-streamserver-icecast:dev
+    container_name: tlis-streamserver-icecast
     restart: unless-stopped
-    ports: 
+    ports:
       - "8000:8000"
     env_file:
       - ./auth.env
       - ./.env
+    labels:
+      com.pctracker.project: tlis-streamserver
 
   liquidsoap:
     build: ./liquidsoap
+    image: tlis-streamserver-liquidsoap:dev
+    container_name: tlis-streamserver-liquidsoap
     restart: unless-stopped
     ports:
-      - "8100:8100"
+      - "8100:8100" # studio harbor (/studio.mp3, /extra.mp3)
     env_file:
       - ./auth.env
       - ./.env
@@ -21,11 +29,16 @@ services:
       SCHEDULER_URL: http://scheduler:3000
       SCHEDULER_STREAM: tlis
     volumes:
-      - fallback-music:/music
       - replay:/replay
       - scheduler-data:/data:ro # curator's library, same paths as in the scheduler
+    depends_on:
+      - icecast
+      - scheduler
+    labels:
+      com.pctracker.project: tlis-streamserver
 
-  # curator: calendar web app + the brain that tells liquidsoap what to play (see scheduler/README.md)
+  # curator: calendar web app + the brain that tells liquidsoap what to play, listener stats, recordings
+  # (see scheduler/README.md)
   scheduler:
     build: ./scheduler
     image: tlis-streamserver-scheduler:dev
@@ -41,41 +54,22 @@ services:
       ICECAST_URL: http://icecast:8000
     volumes:
       - scheduler-data:/data
+      - replay:/replay
     labels:
       com.pctracker.project: tlis-streamserver
 
-  music-filebrowser:
-    image: filebrowser/filebrowser:s6
-    restart: unless-stopped
-    ports:
-      - "8200:80"
-    volumes:
-      - fallback-music:/srv:rw
-      - filebrowser-db:/database:rw
-      - filebrowser-config:/config:rw
-
-  replay-server:
-    build: ./replay_server
-    restart: unless-stopped
-    ports: 
-      - "8300:80"
-    volumes:
-      - replay:/replay:ro
-
-  replay-cleanup:
-    build: ./replay_cleanup
-    restart: unless-stopped
-    volumes:
-      - replay:/replay:rw
-    command: crond -f -l 2
-
 volumes:
-  fallback-music:
-    # name: "fallback-music"
   replay:
-  filebrowser-db:
-  filebrowser-config:
+    name: tlis-streamserver-replay
+    labels:
+      com.pctracker.project: tlis-streamserver
   scheduler-data:
     name: tlis-streamserver-scheduler-data
+    labels:
+      com.pctracker.project: tlis-streamserver
+
+networks:
+  default:
+    name: tlis-streamserver-net
     labels:
       com.pctracker.project: tlis-streamserver

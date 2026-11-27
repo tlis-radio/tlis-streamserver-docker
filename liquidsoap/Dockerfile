@@ -4,14 +4,10 @@ USER root
 
 RUN groupadd --gid 1010 walkman && useradd --uid 1010 --gid 1010 walkman
 
-RUN mkdir /music && chown 1010:1010 /music && chmod 2777 /music 
-RUN mkdir /replay && chown 1010:1010 /replay && chmod -R a+rw /replay*
+# hourly recordings; world-writable so the curator (another user) can delete old ones
+RUN mkdir /replay && chown 1010:1010 /replay && chmod 777 /replay
 
-COPY scheduled_template.json start.sh tlis-station.liq /
-RUN chown 1010:1010 /scheduled_template.json /start.sh /tlis-station.liq
-RUN chmod 440 /scheduled_template.json /tlis-station.liq
-RUN chmod 770 /start.sh
+COPY start.sh tlis-station.liq /
+RUN chown 1010:1010 /start.sh /tlis-station.liq && chmod 440 /tlis-station.liq && chmod 770 /start.sh
 
-# CMD ["/bin/sh", "/start.sh"]
-# CMD ["/start.sh"]
 ENTRYPOINT [ "/start.sh" ]

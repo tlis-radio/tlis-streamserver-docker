@@ -1,14 +1,14 @@
 'use client';
 // Where the user is: a view, plus the mountpoint for the per-mountpoint views. Kept in the URL hash
-// (#/mounts, #/m/tlis/calendar, #/m/tlis/segments, #/library …) so links and refresh work.
+// (#/mounts, #/m/tlis/calendar, #/m/tlis/segments, #/library, #/replay …) so links and refresh work.
 import { createContext, useContext } from 'react';
 import type { Crumb } from './dash';
 import type { Me, StreamInfo } from './api';
 
-export type View = 'overview' | 'mounts' | 'calendar' | 'segments' | 'library' | 'listeners' | 'agents' | 'settings';
+export type View = 'overview' | 'mounts' | 'calendar' | 'segments' | 'library' | 'replay' | 'listeners' | 'agents' | 'settings';
 export type Route = { view: View; stream?: string };
 
-const TOP: View[] = ['overview', 'mounts', 'library', 'listeners', 'agents', 'settings'];
+const TOP: View[] = ['overview', 'mounts', 'library', 'replay', 'listeners', 'agents', 'settings'];
 
 export function parseHash(hash: string): Route {
   const p = hash.replace(/^#\/?/, '').split('/').filter(Boolean);
@@ -32,7 +32,7 @@ export function useNav(): Nav {
 
 export const VIEW_LABEL: Record<View, string> = {
   overview: 'Prehľad', mounts: 'Mountpointy', calendar: 'Kalendár', segments: 'Segmenty',
-  library: 'Knižnica', listeners: 'Poslucháči', agents: 'Agenti (MCP)', settings: 'Nastavenia',
+  library: 'Knižnica', replay: 'Záznamy', listeners: 'Poslucháči', agents: 'Agenti (MCP)', settings: 'Nastavenia',
 };
 
 export const mountLabel = (s?: StreamInfo) => (s ? `${s.title} · /${s.name}.mp3` : '?');

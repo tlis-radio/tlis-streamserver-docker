@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import type { IconDefinition } from '@fortawesome/fontawesome-svg-core';
 import {
-  faGauge, faTowerBroadcast, faCalendarDays, faLayerGroup, faMusic, faHeadphones, faGear, faRightFromBracket, faBars, faXmark, faRobot,
+  faGauge, faTowerBroadcast, faCalendarDays, faLayerGroup, faMusic, faHeadphones, faGear, faRightFromBracket, faBars, faXmark, faRobot, faClockRotateLeft,
 } from '@fortawesome/free-solid-svg-icons';
 import { api, login, tokens, type Me, type StreamInfo } from '@/ui/api';
 import { NavContext, formatHash, parseHash, type Nav, type Route, type View } from '@/ui/nav';
@@ -15,10 +15,12 @@ import LibraryView from '@/ui/LibraryView';
 import SettingsView from '@/ui/SettingsView';
 import ListenersView from '@/ui/ListenersView';
 import AgentsView from '@/ui/AgentsView';
+import ReplayView from '@/ui/ReplayView';
 import { DialogHost } from '@/ui/dialogs';
 
 const AFTER: { view: View; label: string; icon: IconDefinition; admin?: boolean }[] = [
   { view: 'library', label: 'Knižnica', icon: faMusic },
+  { view: 'replay', label: 'Záznamy', icon: faClockRotateLeft },
   { view: 'listeners', label: 'Poslucháči', icon: faHeadphones },
   { view: 'agents', label: 'Agenti (MCP)', icon: faRobot },
   { view: 'settings', label: 'Nastavenia', icon: faGear, admin: true },
@@ -142,6 +144,7 @@ export default function Page() {
             {r.view === 'calendar' && stream && <CalendarView key={stream} />}
             {r.view === 'segments' && stream && <SegmentsView key={stream} />}
             {r.view === 'library' && <LibraryView me={me} />}
+            {r.view === 'replay' && <ReplayView />}
             {r.view === 'listeners' && <ListenersView me={me} />}
             {r.view === 'agents' && <AgentsView me={me} />}
             {r.view === 'settings' && me.admin && <SettingsView />}

@@ -1,0 +1,17 @@
+// One recording, streamed with Range support. Access via the signed URL from GET /api/replay.
+import fs from 'node:fs';
+import { recordingOk, recordingPath } from '@/lib/replay';
+import { serveAudio } from '@/lib/serve';
+
+export const dynamic = 'force-dynamic';
+type Ctx = { params: Promise<{ name: string }> };
+
+export async function GET(req: Request, { params }: Ctx) {
+  const name = decodeURIComponent((await params).name);
+  const url = new URL(req.url);
+  const abs = recordingPath(name);
+  if (!abs || !recordingOk(name, Number(url.searchParams.get('exp')), url.searchParams.get('sig') ?? '')) return new Response('forbidden', { status: 403 });
+  // the current hour is still being written: never cache it
+  const growing = fs.existsSync(abs) && Date.now() - fs.statSync(abs).mtimeMs < 60_000;
+  return serveAudio(req, abs, growing ? 'no-store' : 'private, max-age=3600');
+}

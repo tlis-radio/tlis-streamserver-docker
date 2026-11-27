@@ -1,8 +1,6 @@
 #!/usr/bin/liquidsoap
-
-# music and jingles root folder
-audio_root = "/music"
-schedule_file = "scheduled.json"
+# TLIS station: liquidsoap only plays; the curator (scheduler web app) decides what.
+# On air, highest first: outside broadcast (/extra.mp3) > studio (/studio.mp3) > curator > offline sound.
 
 # icecast server parameters for final audio output
 icecast_hostname = "icecast"
@@ -17,7 +15,7 @@ harbor_external_mountpoint_name = "extra.mp3"
 harbor_port = 8100
 harbor_source_password = environment.get("HARBOR_SOURCE_PASSWORD")
 
-# parameters for dumping stream to files
+# recordings of the main stream, one file per hour; the curator lists, plays and deletes them (Záznamy)
 replay_bitrate_kbps = 256
 replay_root = "/replay"
 
@@ -25,56 +23,9 @@ replay_root = "/replay"
 
 time.zone.set("Europe/Bratislava")
 
-# playlist definitions
-jingles = playlist(mode = "random",reload = 300, reload_mode = "seconds", "#{audio_root}/jingles/")
-
-play0006 = playlist(mode = "randomize", reload = 1800, reload_mode = "seconds", "#{audio_root}/00h-06h")
-play0612 = playlist(mode = "randomize", reload = 1800, reload_mode = "seconds", "#{audio_root}/06h-12h")
-play1218 = playlist(mode = "randomize", reload = 1800, reload_mode = "seconds", "#{audio_root}/12h-18h")
-play1824 = playlist(mode = "randomize", reload = 1800, reload_mode = "seconds", "#{audio_root}/18h-24h")
-
-schedule_queue = request.queue(id="schedule_queue")
-
-def queue_scheduled_audio()
-    try
-        current_date_time = time.string("%Y-%m-%dT%H:%M")
-        print("Current hour is #{current_date_time}")
-
-        file_content = file.contents("#{audio_root}/planovane_relacie/#{schedule_file}")
-
-        if file_content == "" or file_content == "[]" then
-            print("Nič neni naplanovane.")
-        else
-            let json.parse (shows : [{"date_times" as date_times: [string], "audio" as audio: string}]) = file_content
-
-            list.iter(
-                fun(show) ->
-                    list.iter(
-                        fun(date_time)->
-                            if date_time == current_date_time then
-                                request_path = "#{audio_root}/planovane_relacie/#{show.audio}"
-                                req = request.create(request_path)
-                                schedule_queue.push(req)
-                                print("Queued scheduled audio: #{request_path}")
-                            end
-                    ,
-                    show.date_times
-                    )
-                , 
-                shows
-            )
-        end
-
-    catch err do
-        print("Scheduler error: #{err.kind}: #{err.message}")
-    end
-end
-
-thread.run(every=60., queue_scheduled_audio)
-
-# curator (scheduler web app): it decides what plays from the calendar (segments, rules, priorities, Default).
+# curator: it decides what plays from the calendar (segments, rules, priorities, Default).
 # We ask it for the next item; it answers with an annotated request URI, or 204 when it has nothing
-# (then the time-of-day folders below play, as before).
+# (then the offline sound plays).
 scheduler_url = environment.get(default="http://scheduler:3000", "SCHEDULER_URL")
 scheduler_token = environment.get(default="", "SCHEDULER_TOKEN")
 scheduler_stream = environment.get(default="tlis", "SCHEDULER_STREAM")
@@ -147,39 +98,7 @@ end
 
 thread.run(delay=10.0, every=30.0, sync_extra_streams)
 
-# select tracks from playlists based on time of day
-fallback_music = switch([
-    ({ 0h-6h }, play0006),
-    ({ 6h-12h }, play0612),
-    ({ 12h-18h }, play1218),
-    ({ 18h-0h }, play1824)
-])
-
-# add jingles
-fallback_rotation = rotate(weights=[1,3],[jingles, fallback_music])
-
-# add scheduled audio to fallback rotation:
-#   1. one-off files from planovane_relacie/scheduled.json
-#   2. the curator (calendar segments, Default)
-#   3. the old time-of-day folders, if the curator is down or has nothing
-# track_sensitive: a switch always waits for the current song to end
-fallback_rotation = fallback(
-    track_sensitive=true,
-    [
-        schedule_queue,
-        curator,
-        fallback_rotation
-    ]
-)
-
-# force the fallback rotation to start at the beginning of a song when disconnecting the studio stream
-def on_studio_disconnect() =
-    # fallback_music.skip()
-    fallback_rotation.skip()
-end
-
 # get live stream from studio
-# studio = input.harbor(harbor_mountpoint_name, port=harbor_port, password=harbor_source_password, on_disconnect=on_studio_disconnect)
 # CAUTION - due to the reduced buffer length (default is 12 seconds), DO NOT use the crossfade() function on this source!
 studio = input.harbor(harbor_mountpoint_name, port=harbor_port, password=harbor_source_password, buffer=6.0)
 
@@ -187,18 +106,13 @@ def to_studio(_, b)
     b
 end
 
-# insert short silence after studio stream before switching back to fallback_rotation
-def to_fallback(_, b)
-    fallback_rotation.skip()
-    # sequence([blank(duration=1.0), fade.in(duration=3.0, type="sin", b.source)])
-    (sequence([
-        # (fade.out(duration=1.0, type="sin", a):source), 
-        (blank(duration=3.0):source),
-        b
-    ]):source)
+# after the studio: 3 s of silence, then the curator from the beginning of a song
+def to_curator(_, b)
+    curator.skip()
+    (sequence([(blank(duration=3.0):source), b]):source)
 end
 
-main_stream = fallback(track_sensitive=false, transition_length=5.0, transitions=[to_studio, to_fallback], [studio, fallback_rotation])
+main_stream = fallback(track_sensitive=false, transition_length=5.0, transitions=[to_studio, to_curator], [studio, curator])
 
 # additional harbor input for out-of-studio streaming (on events etc.)
 exterior_stream = input.harbor(harbor_external_mountpoint_name, port=harbor_port, password=harbor_source_password, buffer=15.0)
@@ -218,7 +132,7 @@ end
 thread.run(delay=10.0, every=5.0, report_live)
 
 # A file scheduled to start exactly on time: the curator answers skip=true once its start time has come, and we cut
-# the playing song so the fallback moves on to it (the curator hands it out as the next item).
+# the playing song so the curator source moves on to it (the curator hands it out as the next item).
 def check_cue() =
     try
         resp = http.get(timeout=3.0, headers=scheduler_headers, "#{scheduler_url}/api/liquidsoap/cue?stream=#{scheduler_stream}")
@@ -226,7 +140,7 @@ def check_cue() =
             let json.parse (cue : {skip: bool}) = resp
             if cue.skip then
                 log.important(label="curator", "cutting to the scheduled file")
-                fallback_rotation.skip()
+                curator.skip()
             end
         end
     catch err do
@@ -236,24 +150,14 @@ end
 
 thread.run(delay=15.0, every=2.0, check_cue)
 
-# generate sinewave + noise as backup sound when no fallback playlists are available
+# sinewave + noise when nothing else plays (curator down, or its Default is empty)
 offline_sound = add(normalize=false, weights=[0.5, 0.05], [sine(440.0), noise()])
-
-# use studio when available, use fallback when studio goes offline
 output_stream = fallback(track_sensitive=false, [main_stream, offline_sound])
-
-# stream silence if all audio sources fail
-# output_stream = mksafe(output_stream)
-
-# keep a copy of the output stream without final compression and normalization
-output_stream_uncompressed = output_stream
 
 # compress and normalize
 output_stream = nrj(output_stream)
 
-# stream to icecast server: the one public mountpoint /tlis.mp3
-# (the legacy mirrors /tlis-private.mp3, /tlis_unprocessed.mp3 and /studio.mp3 were dropped; extra mountpoints come
-# from the curator, see sync_extra_streams above)
+# the one public mountpoint /tlis.mp3 (extra mountpoints come from the curator, see sync_extra_streams above)
 output.icecast(
     %mp3(bitrate=output_bitrate_kbps),
     host=icecast_hostname,
@@ -263,26 +167,9 @@ output.icecast(
     output_stream
 )
 
-# save stream to file (generate replay files)
+# hourly recordings (file name = local start time); the curator serves them and deletes old ones
 output.file(%mp3(bitrate=replay_bitrate_kbps),
     {time.string("#{replay_root}/tlis-replay-%Y-%m-%dT%H-%M-%S.mp3")},
     output_stream,
     reopen_when={0m}
 )
-
-output.file(%mp3(bitrate=replay_bitrate_kbps),
-    {time.string("#{replay_root}/tlis-replay-raw-%Y-%m-%dT%H-%M-%S.mp3")},
-    output_stream_uncompressed,
-    reopen_when={0m}
-)
-
-
-# periodically clean old recordings
-#thread.when(every=3600.0, { true },
-#    fun () -> list.iter(fun(msg) -> log(msg, label="archive_cleaner"),
-        # list.append(
-            # process.read.lines("find #{replay_root}/* -type f -mtime +#{replay_keep_days} -delete"),
-#            process.read.lines("find #{replay_root}/* -type f -mtime +#{replay_keep_days} -delete")
-        # )
-#    )
-#)

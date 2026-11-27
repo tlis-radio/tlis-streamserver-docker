@@ -16,7 +16,8 @@ COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/.next ./.next
 COPY --from=build /app/drizzle ./drizzle
 COPY --from=build /app/public ./public
-RUN mkdir -p /data/library && chown -R node:node /data
+# /replay: hourly recordings written by liquidsoap (another user), deleted here when old
+RUN mkdir -p /data/library /replay && chown -R node:node /data && chmod 777 /replay
 USER node
 VOLUME /data
 EXPOSE 3000

@@ -5,7 +5,7 @@
 //   1. the previous segment just stopped being on air (ended, or a higher priority one took over)
 //      → its end jingle ("Počúval si Chill hudbu"), once
 //   2. no rule on air → the Default segment (24/7, below every rule); Default empty → 204 and liquidsoap
-//      uses its old time-of-day folders as the last resort
+//      plays its offline sound
 //   3. new occurrence → its start jingle ("A teraz Hard hudba"), once
 //   4. N songs since the last jingle → one of the segment's jingles
 //   5. otherwise a song
@@ -135,7 +135,7 @@ export function nextItem(stream: string, now = Date.now()): NextItem | null {
     }
   }
 
-  // 2. the segment itself (Default with no songs → 204, liquidsoap uses its old folders)
+  // 2. the segment itself (Default with no songs → 204, liquidsoap plays its offline sound)
   const seg = d.select().from(schema.segments).where(eq(schema.segments.id, cur.segmentId)).get();
   if (!seg) return null;
 

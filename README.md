@@ -1,65 +1,35 @@
 # Tlis StreamServer: Docker Edition
 
-This repository contains the TLIS streamserver in the form of Docker microservices. It is composed of the following containers:
+The TLIS streamserver as Docker services:
 
-1. Icecast (audio stream server)
-2. Liquidsoap (fallback stream generator)
-3. Filebrowser (for managing fallback audio files)
-4. Scheduler, "TLIS Kurátor" (web calendar that tells liquidsoap what to play, plus listener statistics). See [scheduler/README.md](scheduler/README.md)
+1. **Icecast**: the broadcast server. Liquidsoap pushes into it, listeners connect to it (`/<mountpoint>.mp3`).
+2. **Liquidsoap**: plays. It takes the studio feed (harbor `:8100`, `/studio.mp3` and `/extra.mp3`), otherwise asks the
+   curator what to play next, and records the main stream to hourly files.
+3. **Scheduler, "TLIS Kurátor"**: decides what plays (calendar, segments, library), listener statistics, recordings and
+   play history. See [scheduler/README.md](scheduler/README.md).
 
-Deployment on Coolify uses `compose.coolify.yaml` with the images built by `.github/workflows/build-images.yml`.
+On air, highest first: outside broadcast (`/extra.mp3`) > studio (`/studio.mp3`) > curator > offline tone
+(sine + noise, only when the curator is down or a mountpoint's Default is empty).
 
-## Setup guide
+Deployment on Coolify uses `compose.coolify.yaml` with the images built by `.github/workflows/build-images.yml`
+(push to `main` → `latest`, any other branch → its name).
 
-Start the server using `docker compose up`.
+## Local setup
 
-The Icecast web interface is exposed on host port 8000. On port 8080, you will find a simple web-based fileserver which you can use to upload music and jingles for the fallback stream.
+`docker compose up --build` (needs `auth.env` and `.env` with the passwords and `SCHEDULER_TOKEN`).
 
-First, it is **necessary** to open the fileserver web interface, login as `admin` with the `password` generated and printed to the CLI by the filebrowser conteiner, and change the default admin password. It is also recommended to create a non-admin user, which should then be used to manage the audio files.
+| Port | |
+|---|---|
+| 8000 | Icecast |
+| 8100 | Liquidsoap harbor (studio streams in here) |
+| 8400 | Curator web app |
 
-**NOTE: Do not change the folder structure!** Only upload/modify/delete music files in the existing directories. There is a single directory for jingles and 4 directories for different time segments of the day and 1 directory for specific audio files that are scheduled.
+## Volumes
 
-**NOTE:** Until you upload some music files, the fallback stream will be up but you will only hear a test tone and white noise.
+- `scheduler-data` (`/data`): the curator's SQLite and audio library; liquidsoap mounts it read-only at the same path.
+- `replay` (`/replay`): hourly recordings written by liquidsoap; the curator serves them (*Záznamy*) and deletes them
+  after `REPLAY_KEEP_DAYS` (default 3).
 
-**Note:** All scheduled `date_times` must use the ISO-like format:
-
-`yyyy-mm-ddThh:mm`
-
-You can schedule the **same audio file multiple times** by including multiple date/time values in the `date_times` array of a single entry. There is no need to create separate objects for the same audio.
-
- *example:*
- ```json
- [
-   {
-     "date_times": [
-       "2026-07-08T10:30",
-       "2026-07-08T22:30"
-     ],
-     "audio": "A.mp3"
-   },
-   {
-     "date_times": [
-       "2026-07-09T19:00"
-     ],
-     "audio": "B.mp3"
-   }
- ]
- ```
-
-## Exposed ports
-
-- 8000: icecast web interface, also used for publishing audio (streaming from studio)
-- 8080: filebrowser
-
-## Notes
-
-- `fallback-music` volume is shared between liquidsoap and filebrowser
-
-# TODO
+## TODO
 
 - [ ] explore better ways to manage icecast passwords in this project
-- [ ] idea for a v2: for switching between studio and fallback, use the liquidsoap script. This should result in smoother changeovers, also there would always be exactly 1 public-facing active icecast mountpoint. This would also simplify listener count logging.
-    - current icecast mountpoint order: tlis > studio > fallback
-    - proposed mountpoint order: tlis > mix > live > studio
-        - liquidsoap takes live and studio as inputs, generates fallback and outputs to mix. If liquidsoap (mix) fails, icecast will automatically switch to live or studio, if they're up.
- 

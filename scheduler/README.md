@@ -33,8 +33,8 @@ engine; the curator decides *what* and *when*.
   the calendar. Every gap between rules on that mountpoint is its Default.
 - Overlaps: the highest priority wins (tie → the newer rule). E.g. *Chill* every Monday 7:00–9:00 at P1 and a
   one-off *Hard music* Monday 7:30 at P10: hard music takes over at 7:30, chill comes back after it.
-- Layers on air: studio live (liquidsoap harbor) > one-off files in `planovane_relacie/scheduled.json` >
-  curator > the old time-of-day folders (only if the curator is down or Default is empty).
+- Layers on air: outside broadcast (`/extra.mp3`) > studio live (`/studio.mp3`, liquidsoap harbor) > curator >
+  an offline tone (only if the curator is down or a Default is empty).
 - The current song always finishes; a segment can overrun by up to one song.
 - When a segment stops being on air, its **end jingle** plays once after its last song; a new segment starts with
   its **start jingle**.
@@ -76,6 +76,16 @@ claude mcp add --transport http tlis-curator https://curator.tlis.sk/api/mcp --h
 Tools: whoami, list_streams, get_status, list_segments, get_segment, list_folders, list_tracks, update_track,
 create/update/delete_segment, list/create/update/delete_rule, get_calendar, get_listener_stats.
 
+## Záznamy (recordings and history)
+
+Liquidsoap records the main stream to `/replay` (a volume shared with the curator), one 256 kbps mp3 per hour. The
+*Záznamy* screen picks a day and shows its recordings with a player, and the history of what played: every item the
+curator handed out that really went on air (`play_log.started_at`) plus the live studio sessions. Clicking a row plays
+the recording from that moment. Audio is kept `REPLAY_KEEP_DAYS` (hourly cleanup); the history is kept for good.
+
+Admins can pull files into the library server-side: `POST /api/tracks/import {url, name, folder, kind}` (idempotent
+per folder + file name, refuses when less than 2 GB would stay free).
+
 ## Listener statistics
 
 Polled from Icecast `/admin/listclients` (needs `ICECAST_ADMIN_PASSWORD`) for every mountpoint.
@@ -112,6 +122,8 @@ After changing `src/db/schema.ts`: `npm run db:generate` (inside the container) 
 | `MAIN_STREAM` | name of the main mountpoint on first start, default `tlis` |
 | `LISTENER_MOUNTS` | default every `/<mountpoint>.mp3` |
 | `DATA_DIR` | default `/data` |
+| `REPLAY_DIR` | recordings written by liquidsoap, default `/replay` |
+| `REPLAY_KEEP_DAYS` | recordings older than this are deleted (hourly), default `3` |
 
 ## Proposed features (not built)
 
@@ -119,4 +131,3 @@ After changing `src/db/schema.ts`: `npm run db:generate` (inside the container) 
   and `segment_tracks.position`; only the picker and a drag-to-sort list are missing.
 - **Max priority per role**, so members can't override everything with P1000.
 - **IP retention**: anonymise listener IPs after N days (GDPR).
-- Import of the existing time-of-day folders into the Default segment.
