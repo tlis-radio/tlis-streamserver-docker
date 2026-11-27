@@ -19,7 +19,7 @@ export const SINGLE_PRIORITY = 1000;
 
 export function ruleValues(b: RuleInput) {
   const repeat = b.repeat === 'once' ? 'once' : 'weekly';
-  const days = [...new Set((b.days ?? []).map(Number).filter((d) => d >= 1 && d <= 7))].sort();
+  const days = [...new Set((Array.isArray(b.days) ? b.days : []).map(Number).filter((d) => d >= 1 && d <= 7))].sort();
   const startMinute = Math.round(Number(b.startMinute));
   const lengthMin = Math.round(Number(b.lengthMin));
   if (!(startMinute >= 0 && startMinute < 1440)) throw new HttpError(400, 'Zlý čas začiatku.');
