@@ -13,7 +13,7 @@ import UserModal from './UserModal';
 const PIE = [chart.color.gray, chart.color.tlis];
 const share = (part: number, whole: number) => (whole ? Math.round((part / whole) * 100) : 0);
 
-function Split({ title, hint, a, b }: { title: string; hint: string; a: { label: string; value: number; note?: React.ReactNode }; b: { label: string; value: number } }) {
+function Split({ title, hint, a, b }: { title: string; hint?: string; a: { label: string; value: number; note?: React.ReactNode }; b: { label: string; value: number } }) {
   const total = a.value + b.value;
   return (
     <Card title={title} hint={hint}>
@@ -121,19 +121,19 @@ export default function AudienceView() {
       {!o ? <Loading text={message} progress={progress} /> : (
         <>
           <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-4 gap-3 mb-3 items-start">
-            <Split title="Jednorazoví vs. vracajúci sa" hint="Vracia sa = počúval viac ako jednu epizódu."
+            <Split title="Jednorazoví vs. vracajúci sa"
               a={{
                 label: 'Jednorazoví', value: o.bounceVsReturning.bounce,
                 note: o.bounceVsReturning.bounce > 0 ? <span title="Bez cookies dostanú pri každej návšteve nové ID: môžu sa vracať a nevidíme to.">{o.bounceAnonymity.anonymous} ({share(o.bounceAnonymity.anonymous, o.bounceVsReturning.bounce)} %) bez cookies</span> : undefined,
               }}
               b={{ label: 'Vracajúci sa', value: o.bounceVsReturning.returning }} />
-            <Split title="Vypočuli vs. iba spustili" hint={LISTEN_RULE}
+            <Split title="Vypočuli vs. iba spustili"
               a={{ label: 'Iba spustili', value: o.listenVsStart.startedOnly }} b={{ label: 'Vypočuli', value: o.listenVsStart.listened }} />
             <Histogram title="Počet epizód na poslucháča" data={o.episodesPerUserHistogram} color={chart.color.blue} />
-            <Histogram title="Rozloženie dopočutia" hint="Odhad: presnú dĺžku nahrávky nemáme vždy." data={o.completionDistribution} color={chart.color.purple} />
+            <Histogram title="Rozloženie dopočutia" data={o.completionDistribution} color={chart.color.purple} />
           </div>
 
-          <Card flush title={`Poslucháči (${o.users.length})`} hint="Zoraď kliknutím na hlavičku. Klik na riadok ukáže, čo poslucháč počúval.">
+          <Card flush title={`Poslucháči (${o.users.length})`}>
             <DataTable rows={o.users} columns={cols} rowKey={(u) => u.sessionId} pageSize={50} defaultSort={{ key: 'last', desc: true }} onRow={(u) => openUser(u.sessionId)} />
           </Card>
         </>

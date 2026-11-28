@@ -10,7 +10,7 @@ import { useDashboardPeriod } from './period';
 import type { Episode } from './types';
 
 type Member = { id: number; Name: string; Role: string; Picture?: string; Cast: { id: number; Name: string; Slug: string } | null };
-type EpRow = { episode: Episode; show: ShowStat; listens: number };
+type EpRow = { episode: Episode; show: ShowStat; starts: number; listens: number };
 
 export default function MyView() {
   const nav = useNav();
@@ -29,7 +29,18 @@ export default function MyView() {
   }, [data, castId, period]);
 
   const listenCounts = useMemo(() => (data ? service.getQualifiedListenCounts(data, period) : new Map<string, number>()), [data, period]);
-  const episodes: EpRow[] = useMemo(() => mine.flatMap((s) => s.episodes.map((episode) => ({ episode, show: s, listens: listenCounts.get(String(episode.id)) ?? 0 }))), [mine, listenCounts]);
+  // spustenie = someone pressed play; vypočutie = they stayed (metrics.ts)
+  const starts = useMemo(() => {
+    const m = new Map<string, number>();
+    if (!data) return m;
+    const from = service.getCutoffDate(period);
+    for (const s of [...data.listeningSessions, ...data.listeningSessionsStream]) {
+      if (from && new Date(s.date_created) < from) continue;
+      m.set(String(s.episode_id), (m.get(String(s.episode_id)) ?? 0) + 1);
+    }
+    return m;
+  }, [data, period]);
+  const episodes: EpRow[] = useMemo(() => mine.flatMap((s) => s.episodes.map((episode) => ({ episode, show: s, starts: starts.get(String(episode.id)) ?? 0, listens: listenCounts.get(String(episode.id)) ?? 0 }))), [mine, listenCounts, starts]);
 
   // plays of my episodes over time, archive and live apart
   const activity = useMemo(() => {
@@ -58,6 +69,7 @@ export default function MyView() {
 
   const showCols: Column<ShowStat>[] = [
     { key: 'show', head: 'Relácia', main: true, sort: (a, b) => a.show.Title.localeCompare(b.show.Title), cell: (s) => <TitleCell lead={<Cover src={thumb(s.show.Cover)} />} title={s.show.Title} sub={`${s.episodes.length} epizód · posledná ${day(s.lastDate)}`} /> },
+    { key: 'starts', head: 'Spustenia', num: true, sort: (a, b) => a.archiveSessions + a.liveSessions - b.archiveSessions - b.liveSessions, cell: (s) => s.archiveSessions + s.liveSessions },
     { key: 'listens', head: 'Vypočutia', num: true, sort: (a, b) => a.listens - b.listens, title: LISTEN_RULE, cell: (s) => <span className="font-semibold text-blue-400">{s.listens}</span> },
     { key: 'listeners', head: 'Poslucháči', num: true, sort: (a, b) => a.listeners - b.listeners, cell: (s) => s.listeners },
     { key: 'ret', head: 'Udržanie', num: true, hide: 'md', sort: (a, b) => (a.retention ?? -1) - (b.retention ?? -1), title: 'Priemerne koľko z epizódy si poslucháč z archívu vypočuje', cell: (s) => pct(s.retention) },
@@ -66,6 +78,7 @@ export default function MyView() {
   const epCols: Column<EpRow>[] = [
     { key: 'ep', head: 'Epizóda', main: true, cell: (e) => <TitleCell lead={<Cover src={thumb(e.episode.Cover)} size="xs" />} title={e.episode.Title} sub={`${e.show.show.Title} · ${day(e.episode.Date)}`} /> },
     { key: 'date', head: 'Dátum', num: true, hide: 'md', sort: (a, b) => (a.episode.Date ?? '').localeCompare(b.episode.Date ?? ''), cell: (e) => <span className="text-gray-400">{day(e.episode.Date)}</span> },
+    { key: 'starts', head: 'Spustenia', num: true, sort: (a, b) => a.starts - b.starts, cell: (e) => e.starts },
     { key: 'listens', head: 'Vypočutia', num: true, sort: (a, b) => a.listens - b.listens, title: LISTEN_RULE, cell: (e) => <span className="font-semibold text-blue-400">{e.listens}</span> },
   ];
 
@@ -94,23 +107,23 @@ export default function MyView() {
       ) : (
         <>
           <Stats>
-            <Stat label="Moje relácie" value={mine.length} />
+            <Stat label="Spustenia" value={sum((s) => s.archiveSessions + s.liveSessions)} sub={`${mine.length} relácií`} />
             <Stat label="Epizódy v období" value={episodes.filter((e) => e.episode.Date && (!cutoff || new Date(e.episode.Date) >= cutoff)).length} sub={`${episodes.length} spolu`} />
             <Stat label="Vypočutia" tone="blue" value={sum((s) => s.listens)} sub="archív + naživo" />
             <Stat label="Čas počúvania" tone="orange" value={watchTime(sum((s) => s.watchSeconds))} />
           </Stats>
 
           <div className="grid grid-cols-1 xl:grid-cols-2 gap-3 mb-3 items-start">
-            <Card flush title="Relácie" hint={LISTEN_RULE}>
+            <Card flush title="Relácie">
               <DataTable rows={mine} columns={showCols} rowKey={(s) => s.show.id} onRow={(s) => nav.go({ view: 'show', slug: s.show.Slug })} />
             </Card>
-            <Card flush title="Epizódy" hint="Klik otvorí analytiku epizódy.">
+            <Card flush title="Epizódy">
               <DataTable rows={episodes} columns={epCols} rowKey={(e) => e.episode.id} pageSize={8} defaultSort={{ key: 'date', desc: true }}
                 onRow={(e) => nav.go({ view: 'episode', slug: e.show.show.Slug, id: String(e.episode.id) })} />
             </Card>
           </div>
 
-          <Card title="Spustenia mojich epizód v čase" hint="Koľkokrát si niekto pustil niektorú z mojich epizód: z archívu a naživo.">
+          <Card title="Spustenia v čase">
             {activity.length > 1 ? (
               <ResponsiveContainer width="100%" height={240}>
                 <LineChart data={activity}>
@@ -118,8 +131,8 @@ export default function MyView() {
                   <XAxis dataKey="time" {...chart.axis} />
                   <YAxis {...chart.axis} allowDecimals={false} width={32} />
                   <Tooltip {...chart.tooltip} />
-                  <Line type="monotone" dataKey="archive" stroke={chart.color.amber} name="Archív" strokeWidth={2} dot={false} />
-                  <Line type="monotone" dataKey="live" stroke={chart.color.red} name="Naživo" strokeWidth={2} dot={false} />
+                  <Line type="monotone" dataKey="archive" stroke={chart.color.amber} name="Spustenia · archív" strokeWidth={2} dot={false} />
+                  <Line type="monotone" dataKey="live" stroke={chart.color.red} name="Spustenia · naživo" strokeWidth={2} dot={false} />
                 </LineChart>
               </ResponsiveContainer>
             ) : <Empty>Pre zvolené obdobie nie sú dáta.</Empty>}

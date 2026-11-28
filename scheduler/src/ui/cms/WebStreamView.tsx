@@ -58,7 +58,7 @@ export default function WebStreamView() {
             <Stat label="Posledné vysielanie" tone="red" value={last ? last.episode?.Title ?? day(last.start) : '—'} sub={last ? day(last.start) : undefined} />
           </Stats>
 
-          <Card className="mb-3" title="Poslucháči v čase" hint="Najviac súbežných poslucháčov prehrávača na webe v danom úseku.">
+          <Card className="mb-3" title="Poslucháči v čase">
             {series.length ? (
               <ResponsiveContainer width="100%" height={300}>
                 <LineChart data={series}>
@@ -94,7 +94,7 @@ export default function WebStreamView() {
                 </>
               ) : <Empty>Zatiaľ nie sú dáta o vysielaní.</Empty>}
             </Card>
-            <Card title="Najlepšie epizódy naživo" hint="Podľa počtu unikátnych poslucháčov počas vysielania.">
+            <Card title="Najlepšie epizódy naživo">
               {insights?.topEpisodes.length ? <Rows>{insights.topEpisodes.map((x, i) => (
                 <Row key={x.episode.id} rank={i + 1} onClick={x.showSlug ? () => open(x.showSlug, x.episode.id) : undefined} lead={<Cover src={thumb(x.episode.Cover)} />}
                   title={x.episode.Title} sub={`${day(x.episode.Date)} · špička ${x.peakListeners}`} value={x.uniqueListeners} tone="purple" />

@@ -125,6 +125,7 @@ export default function StatsView() {
   const cols: Column<ShowStat>[] = [
     { key: 'show', head: 'Relácia', main: true, sort: (a, b) => a.show.Title.localeCompare(b.show.Title), cell: (s) => <TitleCell lead={<Cover src={thumb(s.show.Cover)} size="xs" />} title={s.show.Title} sub={(s.show.Cast ?? []).map((c) => c.Cast_id?.Name).filter(Boolean).join(', ')} /> },
     { key: 'episodes', head: 'Epizódy', num: true, hide: 'md', sort: (a, b) => a.episodes.length - b.episodes.length, cell: (s) => s.episodes.length },
+    { key: 'starts', head: 'Spustenia', num: true, sort: (a, b) => a.archiveSessions + a.liveSessions - b.archiveSessions - b.liveSessions, cell: (s) => s.archiveSessions + s.liveSessions },
     { key: 'listens', head: 'Vypočutia', num: true, sort: (a, b) => a.listens - b.listens, title: LISTEN_RULE, cell: (s) => <span className="font-semibold text-blue-400">{s.listens}</span> },
     { key: 'per', head: 'Na epizódu', num: true, hide: 'lg', sort: (a, b) => a.listens / (a.episodes.length || 1) - b.listens / (b.episodes.length || 1), title: 'Vypočutia na jednu epizódu', cell: (s) => (s.episodes.length ? (s.listens / s.episodes.length).toFixed(1) : '—') },
     { key: 'listeners', head: 'Poslucháči', num: true, sort: (a, b) => a.listeners - b.listeners, cell: (s) => s.listeners },
@@ -141,13 +142,13 @@ export default function StatsView() {
         <>
           <Stats>
             <Stat label="Nové epizódy" value={head?.episodes ?? '…'} delta={head?.dEpisodes} onClick={() => nav.go({ view: 'shows' })} />
-            <Stat label="Vypočutia" tone="blue" value={head?.listens ?? '…'} sub="archív + naživo" />
+            <Stat label="Vypočutia" tone="blue" value={head?.listens ?? '…'} sub={`${stats.reduce((a, s) => a + s.archiveSessions + s.liveSessions, 0)} spustení`} />
             <Stat label="Poslucháči" tone="purple" value={head?.listeners ?? '…'} delta={head?.dListeners} onClick={() => nav.go({ view: 'audience' })} />
             <Stat label="Zdieľania" tone="orange" value={shares ? head?.shares ?? 0 : '…'} delta={head?.dShares} onClick={() => nav.go({ view: 'shares' })} />
           </Stats>
 
           <div className="grid grid-cols-1 xl:grid-cols-2 gap-3 mb-3 items-start">
-            <Card title="Aktivita poslucháčov" hint="Spustenia epizód v čase: z archívu a naživo.">
+            <Card title="Spustenia v čase">
               {activity.length > 1 ? (
                 <ResponsiveContainer width="100%" height={232}>
                   <LineChart data={activity}>
@@ -155,14 +156,14 @@ export default function StatsView() {
                     <XAxis dataKey="time" {...chart.axis} />
                     <YAxis {...chart.axis} allowDecimals={false} width={32} />
                     <Tooltip {...chart.tooltip} />
-                    <Line type="monotone" dataKey="archive" stroke={chart.color.amber} name="Archív" strokeWidth={2} dot={false} />
-                    <Line type="monotone" dataKey="live" stroke={chart.color.red} name="Naživo" strokeWidth={2} dot={false} />
+                    <Line type="monotone" dataKey="archive" stroke={chart.color.amber} name="Spustenia · archív" strokeWidth={2} dot={false} />
+                    <Line type="monotone" dataKey="live" stroke={chart.color.red} name="Spustenia · naživo" strokeWidth={2} dot={false} />
                   </LineChart>
                 </ResponsiveContainer>
               ) : <Empty>Pre zvolené obdobie nie sú dáta.</Empty>}
             </Card>
 
-            <Card title="Top relácie podľa udržania" hint="Koľko z epizódy si poslucháč priemerne vypočuje. Klik ukáže krivku."
+            <Card title="Top relácie podľa udržania"
               actions={<Segmented value={source} onChange={setSource} options={[{ value: 'archive', label: 'Archív' }, { value: 'live', label: 'Naživo' }]} />}>
               {top.length ? (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -186,23 +187,23 @@ export default function StatsView() {
             </Card>
           </div>
 
-          <Card flush className="mb-3" title="Všetky relácie" hint="Zoraď kliknutím na hlavičku stĺpca. Klik na riadok otvorí reláciu.">
+          <Card flush className="mb-3" title="Všetky relácie">
             <DataTable rows={stats.filter((s) => s.episodes.length > 0)} columns={cols} rowKey={(s) => s.show.id} pageSize={15} defaultSort={{ key: 'listens', desc: true }}
               onRow={(s) => nav.go({ view: 'show', slug: s.show.Slug })} />
           </Card>
 
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 items-start">
-            <Card title="Trendy epizódy" hint="Najviac vypočutí vo zvolenom období.">
+            <Card title="Trendy epizódy">
               {trending.length ? <Rows>{trending.map(({ e, n }, i) => (
                 <Row key={e.id} rank={i + 1} onClick={() => openEpisode(e)} lead={<Cover src={thumb(e.Cover)} size="xs" />} title={e.Title} sub={`${day(e.Date)} · ${showOf.get(String(e.id))?.Title ?? ''}`} value={n} tone="blue" />
               ))}</Rows> : <Empty />}
             </Card>
-            <Card title="Posledné epizódy" hint="Naposledy odvysielané a ich vypočutia.">
+            <Card title="Posledné epizódy">
               {recent.length ? <Rows>{recent.map((e) => (
                 <Row key={e.id} onClick={() => openEpisode(e)} lead={<Cover src={thumb(e.Cover)} size="xs" />} title={e.Title} sub={`${day(e.Date)} · ${showOf.get(String(e.id))?.Title ?? ''}`} value={listenCounts.get(String(e.id)) ?? 0} tone="blue" />
               ))}</Rows> : <Empty />}
             </Card>
-            <Card title="Tvorcovia" hint="Podľa času, ktorý ľudia strávili počúvaním ich relácií.">
+            <Card title="Tvorcovia">
               {creators.length ? <Rows>{creators.map((c, i) => (
                 <Row key={c.id} rank={i + 1} lead={<Cover src={asset(c.picture)} size="xs" round />} title={c.name} sub={`${c.episodes} epizód · ${c.listens} vypočutí`} value={watchTime(c.sec)} tone="orange" />
               ))}</Rows> : <Empty />}

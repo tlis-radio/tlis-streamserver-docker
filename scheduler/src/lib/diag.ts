@@ -24,7 +24,10 @@ type Prob = { link: Link; message: string; detail: string | null; count: number;
 type Ctx = { path: string; method: string; user: string; agent: boolean; error?: string; detail?: string };
 
 // on globalThis so `next dev` reloads don't start a second timer or lose counts
-type State = { traffic: Map<string, Agg>; problems: Map<string, Prob>; lastCall: Partial<Record<Link, number>>; timer?: NodeJS.Timeout };
+/** One request as it happened, for the live log on Stav systému. `out` = a call this container made (to Icecast or the CMS). */
+export type LogEntry = { seq: number; at: number; container: string; link: Link; out: boolean; request: string; status: number; ms: number; user: string };
+const LOG_KEEP = 400;
+type State = { traffic: Map<string, Agg>; problems: Map<string, Prob>; lastCall: Partial<Record<Link, number>>; timer?: NodeJS.Timeout; log?: LogEntry[]; seq?: number };
 const g = globalThis as unknown as { __tlisDiag?: State };
 const st: State = (g.__tlisDiag ??= { traffic: new Map(), problems: new Map(), lastCall: {} });
 const als = new AsyncLocalStorage<Ctx>();
@@ -44,6 +47,16 @@ function count(link: Link, endpoint: string, user: string, ms: number, failed: b
   st.traffic.set(key, a);
   st.lastCall[link] = now;
 }
+
+/** Remembers the last LOG_KEEP requests in memory only: nothing is written anywhere, a restart forgets them. */
+function logRequest(link: Link, out: boolean, request: string, status: number, ms: number, user: string) {
+  const log = (st.log ??= []);
+  st.seq = (st.seq ?? 0) + 1;
+  log.push({ seq: st.seq, at: Date.now(), container: CONTAINER, link, out, request, status, ms, user });
+  if (log.length > LOG_KEEP) log.splice(0, log.length - LOG_KEEP);
+}
+/** This container's recent requests, oldest first. */
+export const recentLog = (since = 0) => (st.log ?? []).filter((e) => e.at > since);
 
 /** Records a failure. Cheap: kept in memory until the next flush. */
 export function problem(link: Link, message: string, detail?: string | null, now = Date.now()) {
@@ -85,7 +98,9 @@ export function withDiag<A extends unknown[]>(fn: (req: Request, ...a: A) => Pro
           const link = linkOf(ctx);
           const endpoint = `${req.method} ${endpointOf(url.pathname)}`;
           const failed = status >= 500 || (link === 'liquidsoap' && status >= 400);
-          count(link, endpoint, ctx.user, Math.round(performance.now() - t0), failed);
+          const ms = Math.round(performance.now() - t0);
+          count(link, endpoint, ctx.user, ms, failed);
+          logRequest(link, false, `${req.method} ${url.pathname}${link === 'liquidsoap' ? url.search : ''}`, status, ms, ctx.user);
           if (failed) problem(link, `${endpoint} → HTTP ${status}${ctx.error ? `: ${ctx.error}` : ''}`, ctx.detail);
         } catch { /* diagnostics must never break a request */ }
       }
@@ -100,13 +115,17 @@ export async function diagFetch(link: 'icecast' | 'cms', url: string, init?: Req
   const t0 = performance.now();
   try {
     const r = await fetch(url, init);
-    count(link, endpoint, user, Math.round(performance.now() - t0), r.status >= 500);
+    const ms = Math.round(performance.now() - t0);
+    count(link, endpoint, user, ms, r.status >= 500);
+    logRequest(link, true, `${init?.method ?? 'GET'} ${new URL(url).pathname}`, r.status, ms, user);
     if (r.status >= 500) problem(link, `${endpoint} → HTTP ${r.status}`);
     return r;
   } catch (e) {
     const err = e as Error & { cause?: { code?: string; message?: string } };
     const why = err.cause?.code ?? err.cause?.message ?? err.message;
-    count(link, endpoint, user, Math.round(performance.now() - t0), true);
+    const ms = Math.round(performance.now() - t0);
+    count(link, endpoint, user, ms, true);
+    logRequest(link, true, `${init?.method ?? 'GET'} ${new URL(url).pathname} (${why})`, 0, ms, user);
     problem(link, `${endpoint}: ${why}`, err.stack);
     throw e;
   }
@@ -181,12 +200,12 @@ export function startDiag() {
 // ---------- read side (Diagnostika screen) ----------
 
 const LINKS: { link: Link; from: string; to: string; quietAfter?: number }[] = [
-  { link: 'liquidsoap', from: 'Liquidsoap', to: 'Playout', quietAfter: 60_000 }, // it asks /cue every 2 s
-  { link: 'icecast', from: 'Web', to: 'Icecast', quietAfter: 3 * 60_000 }, // listener poller every 30 s
-  { link: 'ui', from: 'Kurátor (prehliadač)', to: 'Web' },
-  { link: 'website', from: 'Web tlis.sk', to: 'Web' },
-  { link: 'agent', from: 'Agenti (MCP, API kľúč)', to: 'Web' },
-  { link: 'cms', from: 'Web', to: 'CMS (Directus)' },
+  { link: 'liquidsoap', from: 'Liquidsoap', to: 'Kurátor playout', quietAfter: 60_000 }, // it asks /cue every 2 s
+  { link: 'icecast', from: 'Kurátor', to: 'Icecast', quietAfter: 3 * 60_000 }, // listener poller every 30 s
+  { link: 'ui', from: 'Prehliadač', to: 'Kurátor' },
+  { link: 'website', from: 'Web tlis.sk', to: 'Kurátor' },
+  { link: 'agent', from: 'Agenti (MCP, API kľúč)', to: 'Kurátor' },
+  { link: 'cms', from: 'Kurátor', to: 'CMS (Directus)' },
 ];
 
 export function diagReport(now = Date.now()) {
@@ -247,9 +266,11 @@ export function diagReport(now = Date.now()) {
 
   const problems = d.select().from(schema.diagProblems).orderBy(desc(schema.diagProblems.lastAt)).limit(50).all();
 
-  // what is wrong right now, in plain words
+  // what is wrong right now, in plain words ("web" is tlis.sk here, so the curator's containers get their own names)
   const issues: string[] = [];
-  for (const c of containers) {
+  const NAME: Record<string, string> = { playout: 'Kurátor playout', web: 'Kurátor app', all: 'Kurátor' };
+  for (const b of containers) {
+    const c = { ...b, name: NAME[b.name] ?? b.name };
     if (!c.ok) issues.push(c.lastSeen ? `Kontajner ${c.name} sa neozval od ${new Date(c.lastSeen).toLocaleString('sk-SK')}.` : `Kontajner ${c.name} sa ešte nikdy neozval.`);
     else if (c.lagMs != null && c.lagMs > 200) issues.push(`Kontajner ${c.name} je preťažený (oneskorenie ${c.lagMs} ms).`);
   }

@@ -59,7 +59,7 @@ export default function SharesView() {
           </Stats>
 
           <div className="grid grid-cols-1 xl:grid-cols-5 gap-3 mb-3 items-start">
-            <Card className="xl:col-span-3" title="Zdieľania v čase" hint="Počet zdieľaní epizód za zvolené obdobie.">
+            <Card className="xl:col-span-3" title="Zdieľania v čase">
               {series.length ? (
                 <ResponsiveContainer width="100%" height={300}>
                   <LineChart data={series}>
@@ -72,7 +72,7 @@ export default function SharesView() {
                 </ResponsiveContainer>
               ) : <Empty>Pre zvolené obdobie nie sú dáta.</Empty>}
             </Card>
-            <Card className="xl:col-span-2" title="Najzdieľanejšie epizódy" hint="Vo zvolenom období.">
+            <Card className="xl:col-span-2" title="Najzdieľanejšie epizódy">
               {top.length ? <Rows>{top.map((x, i) => (
                 <Row key={x.id} rank={i + 1} lead={<Cover src={thumb(x.cover)} size="xs" />} title={x.name} value={x.count} tone="purple" meter={(x.count / top[0].count) * 100} />
               ))}</Rows> : <Empty />}

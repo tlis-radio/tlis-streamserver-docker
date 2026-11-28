@@ -1,21 +1,36 @@
 'use client';
-// Stav systému: is everything running, who talks to whom and how much, and only the problems.
-import { useEffect, useState } from 'react';
-import { api } from './api';
-import { Badge, Card, DataTable, ErrorBox, Loading, PageBar, TitleCell, type Column } from './kit';
+// Stav systému: the environment as a map (who runs where, who talks to whom, what is flowing right now), a side panel
+// with the details of whatever is selected, and a terminal at the bottom with the live requests and the errors.
+// The map itself is hardcoded in infra.ts; this screen only puts live numbers on it.
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
+import { faArrowsRotate, faExpand, faPause, faPlay, faTerminal, faTrash, faXmark } from '@fortawesome/free-solid-svg-icons';
+import { api, clock, type Occurrence } from './api';
+import InfraCanvas, { type CanvasApi, type GEdge, type GNode, type Health, type Picked } from './InfraCanvas';
+import { EDGES, HOSTS, NODES, address, type InfraEdge, type InfraNode, type LinkId } from './infra';
+import { Badge, Card, DataTable, PageBar, Row, Rows, Tile, TitleCell, cx, type Column, type Tone } from './kit';
 
 type Container = { name: string; ok: boolean; startedAt: number | null; lastSeen: number | null; rssMb: number | null; cpuPct: number | null; lagMs: number | null };
 type LinkRow = {
-  link: string; from: string; to: string; perDay: number; today: number; errors24h: number; avgMs: number | null; maxMs: number | null;
+  link: LinkId; from: string; to: string; perDay: number; today: number; errors24h: number; avgMs: number | null; maxMs: number | null;
   last: number | null; quiet: boolean; endpoints: { endpoint: string; perDay: number }[];
 };
 type UserRow = { user: string; link: string; requests: number; perDay: number; errors: number };
 type Problem = { id: number; container: string; link: string; message: string; detail: string | null; count: number; firstAt: number; lastAt: number };
 export type DiagReport = { now: number; days: number; issues: string[]; containers: Container[]; links: LinkRow[]; users: UserRow[]; problems: Problem[] };
+type LogEntry = { seq: number; at: number; container: string; link: LinkId; out: boolean; request: string; status: number; ms: number; user: string };
+type Resource = { name: string; kind: string; status: string; url: string | null };
+type Infra = { configured: boolean; error: string | null; resources: Resource[] };
+interface Status {
+  now: number; icecastError: string | null;
+  mounts: { mount: string; listeners: number; title: string | null }[];
+  onAir: { stream: string; rule: Occurrence | null }[];
+  live: { input: 'studio' | 'extra'; since: number } | null;
+  site: { url: string; ok: boolean; status: number | null; ms: number | null; error: string | null; at: number };
+}
 
 const num = new Intl.NumberFormat('sk-SK', { notation: 'compact', maximumFractionDigits: 1 });
 const n = (v: number) => num.format(v);
-const period = (days: number) => (days < 1.5 ? 'za posledný deň' : `za posledných ${Math.round(days)} dní`);
 const dash = <span className="text-gray-600">—</span>;
 
 export function ago(t: number | null, now: number) {
@@ -33,8 +48,13 @@ export function uptime(t: number | null, now: number) {
   return m < 60 ? `${m} min` : m < 2880 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} d`;
 }
 
-const ROLE: Record<string, string> = { playout: 'odpovedá Liquidsoapu', web: 'UI, API, poslucháči', all: 'všetko v jednom' };
-const LINK_LABEL: Record<string, string> = { ui: 'prehliadač', agent: 'agent', website: 'web', liquidsoap: 'liquidsoap', icecast: 'icecast', cms: 'cms' };
+// "web" is tlis.sk; the curator's two containers are called by what they are
+const CONTAINER: Record<string, { label: string; role: string; node: string }> = {
+  playout: { label: 'Kurátor playout', role: 'odpovedá Liquidsoapu', node: 'playout' },
+  web: { label: 'Kurátor app', role: 'rozhranie, API, poslucháči', node: 'web' },
+  all: { label: 'Kurátor', role: 'všetko v jednom (vývoj)', node: 'web' },
+};
+const containerLabel = (name: string) => CONTAINER[name]?.label ?? name;
 
 /** One line: fine, or what is wrong right now. */
 export function HealthLine({ issues }: { issues: string[] }) {
@@ -45,14 +65,14 @@ export function HealthLine({ issues }: { issues: string[] }) {
 
 export function ContainersCard({ list, now }: { list: Container[]; now: number }) {
   const cols: Column<Container>[] = [
-    { key: 'name', head: 'Kontajner', main: true, cell: (c) => <TitleCell title={c.name} sub={ROLE[c.name]} /> },
+    { key: 'name', head: 'Kontajner', main: true, cell: (c) => <TitleCell title={containerLabel(c.name)} sub={CONTAINER[c.name]?.role} /> },
     { key: 'ok', head: 'Stav', cell: (c) => (c.ok ? <Badge tone="green">beží</Badge> : <Badge tone="red" title={c.lastSeen ? `naposledy ${ago(c.lastSeen, now)}` : undefined}>neodpovedá</Badge>) },
     { key: 'up', head: 'Beží', num: true, cell: (c) => (c.ok ? uptime(c.startedAt, now) : dash) },
     { key: 'ram', head: 'RAM', num: true, cell: (c) => (c.ok ? `${c.rssMb} MB` : dash) },
-    { key: 'cpu', head: 'CPU', num: true, cell: (c) => (c.ok ? `${c.cpuPct} %` : dash) },
-    { key: 'lag', head: 'Oneskorenie', num: true, title: 'Ako dlho čaká event loop: nad 200 ms je kontajner preťažený.', cell: (c) => (c.ok ? <span className={c.lagMs! > 200 ? 'text-red-400' : ''}>{c.lagMs} ms</span> : dash) },
+    { key: 'cpu', head: 'CPU', num: true, hide: 'md', cell: (c) => (c.ok ? `${c.cpuPct} %` : dash) },
+    { key: 'lag', head: 'Oneskorenie', num: true, hide: 'lg', title: 'Ako dlho čaká event loop: nad 200 ms je kontajner preťažený.', cell: (c) => (c.ok ? <span className={c.lagMs! > 200 ? 'text-red-400' : ''}>{c.lagMs} ms</span> : dash) },
   ];
-  return <Card flush title="Kontajnery"><DataTable rows={list} columns={cols} rowKey={(c) => c.name} /></Card>;
+  return <Card flush title="Kontajnery kurátora"><DataTable rows={list} columns={cols} rowKey={(c) => c.name} /></Card>;
 }
 
 export function useDiag() {
@@ -61,73 +81,415 @@ export function useDiag() {
   useEffect(() => {
     const load = () => api<DiagReport>('/api/diag').then((x) => { setR(x); setErr(''); }).catch((e) => setErr(e.message));
     load();
-    const t = setInterval(load, 30_000);
+    const t = setInterval(load, 15_000);
     return () => clearInterval(t);
   }, []);
   return { r, err };
 }
 
+function usePoll<T>(path: string, ms: number) {
+  const [v, setV] = useState<T | null>(null);
+  useEffect(() => {
+    const load = () => api<T>(path).then(setV).catch(() => {});
+    load();
+    const t = setInterval(load, ms);
+    return () => clearInterval(t);
+  }, [path, ms]);
+  return v;
+}
+
+const stored = <T,>(key: string, fallback: T): T => { try { return JSON.parse(localStorage.getItem(key) ?? 'null') ?? fallback; } catch { return fallback; } };
+const HEALTH_TEXT: Record<Health, { text: string; tone: Tone }> = {
+  ok: { text: 'v poriadku', tone: 'green' }, bad: { text: 'problém', tone: 'red' }, idle: { text: 'ticho', tone: 'gray' }, unknown: { text: 'nemeriame', tone: 'gray' },
+};
+
 export default function DiagView() {
   const { r, err } = useDiag();
-  if (!r) return <><PageBar title="Stav systému" />{err ? <ErrorBox>{err}</ErrorBox> : <Loading text="Načítavam diagnostiku…" />}</>;
-  const now = r.now;
+  const status = usePoll<Status>('/api/status', 10_000);
+  const infra = usePoll<Infra>('/api/diag/infra', 60_000);
+  const [picked, setPicked] = useState<Picked>(null);
+  const [term, setTerm] = useState(() => stored('tlis-diag-term', { open: true, height: 240 }));
+  const canvas = useRef<CanvasApi>(null);
+  useEffect(() => { try { localStorage.setItem('tlis-diag-term', JSON.stringify(term)); } catch { /* private mode */ } }, [term]);
 
-  const links: Column<LinkRow>[] = [
-    {
-      key: 'link', head: 'Spojenie', main: true,
-      cell: (l) => (
-        <div className="min-w-0 max-w-[60ch]">
-          <div className={l.quiet ? 'text-red-400' : 'text-white'}>{l.from} → {l.to}</div>
-          {l.endpoints.length > 0 && <div className="text-[11px] text-gray-500 truncate" title={l.endpoints.map((e) => `${e.endpoint} ${n(e.perDay)}`).join('\n')}>{l.endpoints.map((e) => `${e.endpoint.replace(/^GET /, '')} ${n(e.perDay)}`).join(' · ')}</div>}
-        </div>
-      ),
-    },
-    { key: 'perDay', head: '⌀ za deň', num: true, cell: (l) => (l.perDay ? n(l.perDay) : dash) },
-    { key: 'today', head: 'Dnes', num: true, cell: (l) => (l.today ? n(l.today) : dash) },
-    { key: 'err', head: 'Chyby 24 h', num: true, cell: (l) => (l.errors24h ? <span className="text-red-400 font-semibold">{l.errors24h}</span> : <span className="text-gray-600">0</span>) },
-    { key: 'ms', head: '⌀ / max odozva', num: true, hide: 'md', cell: (l) => (l.avgMs == null ? dash : <span className="text-gray-400">{l.avgMs} / {l.maxMs} ms</span>) },
-    { key: 'last', head: 'Naposledy', num: true, cell: (l) => <span className={l.quiet ? 'text-red-400' : 'text-gray-400'}>{ago(l.last, now)}</span> },
-  ];
-  const users: Column<UserRow>[] = [
-    { key: 'user', head: 'Používateľ', main: true, cell: (u) => <TitleCell title={u.user} sub={LINK_LABEL[u.link] ?? u.link} /> },
-    { key: 'perDay', head: '⌀ za deň', num: true, cell: (u) => n(u.perDay) },
-    { key: 'all', head: 'Spolu', num: true, cell: (u) => <span className="text-gray-400">{n(u.requests)}</span> },
-    { key: 'err', head: 'Chyby', num: true, cell: (u) => <span className={u.errors ? 'text-red-400' : 'text-gray-600'}>{u.errors}</span> },
-  ];
-  const problems: Column<Problem>[] = [
-    { key: 'last', head: 'Naposledy', className: 'whitespace-nowrap tabular-nums', cell: (p) => <span className={now - p.lastAt < 3_600_000 ? 'text-red-400' : 'text-gray-400'}>{ago(p.lastAt, now)}</span> },
-    { key: 'where', head: 'Kde', className: 'whitespace-nowrap', cell: (p) => <span className="flex gap-1"><Badge>{p.container}</Badge><Badge>{LINK_LABEL[p.link] ?? p.link}</Badge></span> },
-    { key: 'what', head: 'Čo', main: true, cell: (p) => <span className="break-all">{p.message}</span> },
-    { key: 'count', head: 'Koľkokrát', num: true, cell: (p) => <span className="text-gray-400">{p.count}×{p.count > 1 && <span className="text-[11px] text-gray-500"> od {ago(p.firstAt, now)}</span>}</span> },
-  ];
+  const now = r?.now ?? Date.now();
+  const origin = typeof window === 'undefined' ? '' : window.location.origin;
+  const linkRow = (id?: LinkId) => r?.links.find((l) => l.link === id);
+  const listeners = status?.mounts.reduce((a, m) => a + m.listeners, 0) ?? 0;
+
+  // ---- live numbers onto the hardcoded map ----
+  const model = useMemo(() => {
+    const beat = (name: string) => r?.containers.find((c) => CONTAINER[c.name]?.node === name);
+    const recently = (id: LinkId, ms = 10 * 60_000) => { const l = linkRow(id); return !!l?.last && now - l.last < ms; };
+    const health = (nd: InfraNode): Health => {
+      switch (nd.id) {
+        case 'playout': case 'web': { const b = beat(nd.id); return !r ? 'unknown' : b ? (b.ok ? 'ok' : 'bad') : nd.id === 'playout' && r.containers.some((c) => c.name === 'all') ? 'ok' : 'bad'; }
+        case 'icecast': return !status ? 'unknown' : status.icecastError ? 'bad' : 'ok';
+        case 'liquidsoap': { const l = linkRow('liquidsoap'); return !l?.last ? 'unknown' : l.quiet ? 'bad' : 'ok'; }
+        case 'cms': { const l = linkRow('cms'); return !l?.last ? 'unknown' : l.errors24h ? 'bad' : 'ok'; }
+        case 'website': return !status ? 'unknown' : status.site.ok ? 'ok' : 'bad';
+        case 'studio': return status?.live ? 'ok' : 'idle';
+        case 'listeners': return listeners ? 'ok' : 'idle';
+        case 'browser': return recently('ui') ? 'ok' : 'idle';
+        case 'agents': return recently('agent') ? 'ok' : 'idle';
+        default: return 'unknown';
+      }
+    };
+    const tag = (nd: InfraNode) => {
+      const b = beat(nd.id);
+      if (b?.ok) return `${b.rssMb} MB`;
+      if (nd.id === 'listeners' && status) return String(listeners);
+      if (nd.id === 'icecast' && status && !status.icecastError) return `${status.mounts.length} zdr.`;
+      if (nd.id === 'website' && status?.site.ok) return `${status.site.ms} ms`;
+      if (nd.id === 'studio' && status?.live) return 'naživo';
+      return undefined;
+    };
+    const nodes: GNode[] = NODES.map((nd) => ({ id: nd.id, x: nd.x, y: nd.y, w: nd.kind === 'volume' ? 150 : 200, h: 58, label: nd.label, sub: nd.role, kind: nd.kind, group: nd.host, health: health(nd), tag: tag(nd) }));
+    // everything else Coolify runs on the host, in rows under our own services
+    (infra?.resources ?? []).forEach((x, i) => nodes.push({
+      id: `x:${x.name}`, x: 300 + (i % 4) * 215, y: 640 + Math.floor(i / 4) * 76, w: 200, h: 58, label: x.name, sub: `${x.kind} · ${x.status}`, kind: 'container', group: 'vs03',
+      health: x.status.startsWith('running') ? (x.status.includes('unhealthy') ? 'bad' : 'ok') : x.status.startsWith('exited') ? 'bad' : 'unknown',
+    }));
+
+    const minutesToday = Math.max(1, (now - new Date(now).setHours(0, 0, 0, 0)) / 60_000);
+    const edges: GEdge[] = EDGES.map((e) => {
+      if (e.kind === 'requests') {
+        const l = linkRow(e.link);
+        const h: Health = !l ? 'unknown' : l.quiet || l.errors24h ? 'bad' : l.last && now - l.last < 10 * 60_000 ? 'ok' : 'idle';
+        return { id: e.id, from: e.from, to: e.to, kind: e.kind, health: h, rate: h === 'ok' ? (l!.today / minutesToday) : 0, label: l?.today ? `${e.label} · ${n(l.today)} dnes` : e.label };
+      }
+      if (e.kind === 'audio') {
+        const h: Health = e.id === 'studio-ls' ? (status?.live ? 'ok' : 'idle')
+          : e.id === 'ls-ice' ? (!status ? 'unknown' : status.mounts.length ? 'ok' : 'bad')
+            : listeners ? 'ok' : 'idle';
+        return { id: e.id, from: e.from, to: e.to, kind: e.kind, health: h, rate: 0, label: e.id === 'ice-listeners' && status ? `${listeners} počúva` : e.label };
+      }
+      return { id: e.id, from: e.from, to: e.to, kind: e.kind, health: 'unknown', rate: 0, label: e.label };
+    });
+    return { nodes, edges };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [r, status, infra]);
+
+  const groups = HOSTS.map((h) => ({ id: h.id, label: h.label, sub: `${h.address} · ${h.note}` }));
+  const issues = r?.issues.length ?? 0;
 
   return (
     <>
-      <PageBar title="Stav systému" />
-      <ErrorBox>{err}</ErrorBox>
-      <HealthLine issues={r.issues} />
+      <PageBar title="Stav systému">
+        <span className={cx('text-xs mr-1', err ? 'text-red-300' : !r ? 'text-gray-500' : issues ? 'text-red-300' : 'text-green-400')}>
+          {err || (!r ? 'načítavam…' : issues ? `${issues} ${issues === 1 ? 'vec' : issues < 5 ? 'veci' : 'vecí'} na pozretie` : 'všetko beží')}
+        </span>
+        <button className="btn" onClick={() => canvas.current?.fit()} title="Zmestiť celú mapu (aj dvojklik na pozadie)"><FontAwesomeIcon icon={faExpand} /> Zmestiť</button>
+        <button className="btn" onClick={() => canvas.current?.resetLayout()} title="Vrátiť krabice na pôvodné miesta"><FontAwesomeIcon icon={faArrowsRotate} /> Pôvodné rozloženie</button>
+        <button className={term.open ? 'pill-on' : 'pill'} onClick={() => setTerm({ ...term, open: !term.open })}><FontAwesomeIcon icon={faTerminal} className="mr-1.5" />Terminál</button>
+      </PageBar>
 
-      <div className="grid grid-cols-1 xl:grid-cols-5 gap-3 mb-3 items-start">
-        <Card flush className="xl:col-span-3" title="Spojenia" hint={`Priemer ${period(r.days)}. Červené = chyby za 24 h alebo spojenie, ktoré stíchlo.`}>
-          <DataTable rows={r.links} columns={links} rowKey={(l) => l.link} />
-        </Card>
-        <div className="xl:col-span-2 space-y-3 min-w-0">
-          <ContainersCard list={r.containers} now={now} />
-          <Card flush title="Najaktívnejší používatelia" hint={`Požiadavky na web ${period(r.days)}, cez prihlásenie alebo API kľúč.`}>
-            <DataTable rows={r.users} columns={users} rowKey={(u) => `${u.user}|${u.link}`} empty="Zatiaľ nikto." pageSize={10} />
-          </Card>
+      {/* fills whatever is left of the window under the bar */}
+      <div className="flex flex-col min-h-0 h-[calc(100dvh-93px)] md:h-[calc(100dvh-45px)]">
+        <div className="flex flex-1 min-h-0">
+          <div className="relative flex-1 min-w-0">
+            <InfraCanvas ref={canvas} nodes={model.nodes} edges={model.edges} groups={groups} picked={picked} onPick={setPicked} storageKey="tlis-diag-layout" />
+            <div className="absolute left-3 bottom-2 flex items-center gap-3 text-[11px] text-gray-500 pointer-events-none select-none">
+              <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-blue-500" />požiadavky</span>
+              <span className="flex items-center gap-1.5"><span className="w-4 border-t-2 border-dashed border-amber-500" />zvuk</span>
+              <span className="flex items-center gap-1.5"><span className="w-4 border-t border-dotted border-gray-500" />nemerané / ticho</span>
+              <span className="flex items-center gap-1.5"><span className="w-4 border-t-2 border-dotted border-red-500" />problém</span>
+              <span className="hidden xl:inline">ťahaj = posun · koliesko = zoom · krabice sa dajú presúvať</span>
+            </div>
+          </div>
+          <aside className="hidden md:block w-80 flex-shrink-0 border-l border-gray-700 bg-gray-800 overflow-y-auto">
+            <Side picked={picked} setPicked={setPicked} r={r} status={status} infra={infra} now={now} origin={origin} listeners={listeners} model={model} />
+          </aside>
         </div>
+        {term.open && <Terminal height={term.height} setHeight={(height) => setTerm({ ...term, height })} onClose={() => setTerm({ ...term, open: false })} problems={r?.problems ?? []} now={now} />}
+      </div>
+    </>
+  );
+}
+
+// ---------- side panel ----------
+
+const Section = ({ title, children }: { title: string; children: React.ReactNode }) => (
+  <section className="px-3 py-2.5 border-b border-gray-700">
+    <h3 className="text-[10px] font-semibold uppercase tracking-wider text-gray-500 mb-1.5">{title}</h3>
+    {children}
+  </section>
+);
+const Fact = ({ label, children }: { label: string; children: React.ReactNode }) => (
+  <div className="flex gap-3 py-0.5 text-xs">
+    <span className="text-gray-500 w-24 flex-shrink-0">{label}</span>
+    <span className="text-gray-200 min-w-0 break-words">{children}</span>
+  </div>
+);
+
+function Side({ picked, setPicked, r, status, infra, now, origin, listeners, model }: {
+  picked: Picked; setPicked: (p: Picked) => void; r: DiagReport | null; status: Status | null; infra: Infra | null; now: number; origin: string; listeners: number;
+  model: { nodes: GNode[]; edges: GEdge[] };
+}) {
+  const head = (title: string, sub: string, h?: Health) => (
+    <header className="px-3 py-2.5 border-b border-gray-700 flex items-start gap-2">
+      <div className="min-w-0 flex-1">
+        <h2 className="text-sm font-semibold text-white truncate">{title}</h2>
+        <div className="text-xs text-gray-400">{sub}</div>
+      </div>
+      {h && <Badge tone={HEALTH_TEXT[h].tone}>{HEALTH_TEXT[h].text}</Badge>}
+      {picked && <button onClick={() => setPicked(null)} title="Späť na prehľad" className="text-gray-500 hover:text-white px-1"><FontAwesomeIcon icon={faXmark} /></button>}
+    </header>
+  );
+  const edgeRow = (e: InfraEdge) => {
+    const g = model.edges.find((x) => x.id === e.id);
+    const a = NODES.find((x) => x.id === e.from)?.label, b = NODES.find((x) => x.id === e.to)?.label;
+    return <Row key={e.id} onClick={() => setPicked({ type: 'edge', id: e.id })} title={`${a} → ${b}`} sub={g?.label ?? e.label} tone={g?.health === 'bad' ? 'red' : 'gray'} value={g?.health === 'bad' ? '!' : undefined} />;
+  };
+
+  // ---- a box ----
+  if (picked?.type === 'node') {
+    const g = model.nodes.find((x) => x.id === picked.id);
+    const nd = NODES.find((x) => x.id === picked.id);
+    const host = HOSTS.find((h) => h.id === (nd?.host ?? g?.group));
+    if (!nd) {
+      const res = infra?.resources.find((x) => `x:${x.name}` === picked.id);
+      return (
+        <>
+          {head(res?.name ?? picked.id, 'beží na serveri, nie je súčasťou vysielania', g?.health)}
+          <Section title="Kde to je">
+            <Fact label="Stav v Coolify">{res?.status ?? '—'}</Fact>
+            <Fact label="Typ">{res?.kind ?? '—'}</Fact>
+            <Fact label="Adresa">{res?.url ?? 'žiadna verejná'}</Fact>
+            <Fact label="Server">{host ? `${host.label} · ${host.address}` : '—'}</Fact>
+          </Section>
+        </>
+      );
+    }
+    const beat = r?.containers.find((c) => CONTAINER[c.name]?.node === nd.id);
+    const kind = nd.kind === 'container' ? 'kontajner' : nd.kind === 'volume' ? 'Docker volume' : 'mimo našich serverov';
+    return (
+      <>
+        {head(nd.label, `${nd.role} · ${kind}`, g?.health)}
+        <Section title="Čo to je"><p className="text-xs text-gray-300 leading-relaxed">{nd.about}</p></Section>
+        <Section title="Kde to je">
+          {nd.internal && <Fact label="V sieti Dockeru"><span className="font-mono">{nd.internal}</span></Fact>}
+          {nd.public && <Fact label="Z internetu"><span className="font-mono">{address(nd.public, origin)}</span></Fact>}
+          <Fact label="Server">{host ? <>{host.label} <span className="text-gray-500">· {host.address}</span></> : 'nie je u nás'}</Fact>
+        </Section>
+        {beat && (
+          <Section title="Práve teraz">
+            <div className="grid grid-cols-2 gap-2">
+              <Tile label="Beží" value={beat.ok ? uptime(beat.startedAt, now) : 'neodpovedá'} tone={beat.ok ? 'white' : 'red'} sub={beat.ok ? undefined : `naposledy ${ago(beat.lastSeen, now)}`} />
+              <Tile label="Pamäť" value={beat.ok ? `${beat.rssMb} MB` : '—'} />
+              <Tile label="CPU" value={beat.ok ? `${beat.cpuPct} %` : '—'} />
+              <Tile label="Oneskorenie" value={beat.ok ? `${beat.lagMs} ms` : '—'} tone={beat.ok && beat.lagMs! > 200 ? 'red' : 'white'} sub="nad 200 ms je preťažený" />
+            </div>
+          </Section>
+        )}
+        {nd.id === 'icecast' && status && (
+          <Section title="Práve teraz">
+            {status.icecastError ? <div className="text-xs text-red-300">{status.icecastError}</div>
+              : <Rows>{status.mounts.map((m) => <Row key={m.mount} title={m.mount} sub={m.title ?? '—'} value={m.listeners} tone="blue" />)}</Rows>}
+          </Section>
+        )}
+        {nd.id === 'studio' && status && <Section title="Práve teraz"><div className="text-xs text-gray-300">{status.live ? `Vysiela ${status.live.input === 'extra' ? 'mimo štúdia' : 'zo štúdia'} od ${clock(status.live.since)}.` : 'Nie je pripojené, hrá automat.'}</div></Section>}
+        {nd.id === 'listeners' && status && <Section title="Práve teraz"><div className="text-xs text-gray-300">{listeners} pripojených na Icecast.</div></Section>}
+        {nd.id === 'website' && status && (
+          <Section title="Práve teraz">
+            <div className={cx('text-xs', status.site.ok ? 'text-gray-300' : 'text-red-300')}>
+              {status.site.ok ? `Odpovedá za ${status.site.ms} ms.` : `Neodpovedá${status.site.status ? ` (HTTP ${status.site.status})` : ''}${status.site.error ? `: ${status.site.error}` : ''}.`} Overené o {clock(status.site.at)}.
+            </div>
+          </Section>
+        )}
+        {nd.jobs && <Section title="Čo robí samo"><ul className="text-xs text-gray-300 space-y-1 list-disc pl-4">{nd.jobs.map((j) => <li key={j}>{j}</li>)}</ul></Section>}
+        <Section title="S kým hovorí"><Rows>{EDGES.filter((e) => e.from === nd.id || e.to === nd.id).map(edgeRow)}</Rows></Section>
+      </>
+    );
+  }
+
+  // ---- a line ----
+  if (picked?.type === 'edge') {
+    const e = EDGES.find((x) => x.id === picked.id)!;
+    const g = model.edges.find((x) => x.id === e.id);
+    const l = r?.links.find((x) => x.link === e.link);
+    const a = NODES.find((x) => x.id === e.from), b = NODES.find((x) => x.id === e.to);
+    return (
+      <>
+        {head(`${a?.label} → ${b?.label}`, e.kind === 'requests' ? 'požiadavky, merané' : e.kind === 'audio' ? 'zvuk' : 'závislosť, nemeraná', g?.health)}
+        <Section title="Čo tadiaľ ide"><p className="text-xs text-gray-300 leading-relaxed">{e.about}</p></Section>
+        {l && (
+          <>
+            <Section title={`Čísla (priemer za ${r!.days < 1.5 ? 'deň' : `${Math.round(r!.days)} dní`})`}>
+              <div className="grid grid-cols-2 gap-2">
+                <Tile label="Dnes" value={n(l.today)} tone="blue" />
+                <Tile label="Priemer za deň" value={n(l.perDay)} />
+                <Tile label="Chyby za 24 h" value={l.errors24h} tone={l.errors24h ? 'red' : 'white'} />
+                <Tile label="Odozva ⌀ / max" value={l.avgMs == null ? '—' : `${l.avgMs} / ${l.maxMs} ms`} />
+              </div>
+              <div className={cx('text-xs mt-2', l.quiet ? 'text-red-300' : 'text-gray-400')}>Naposledy {ago(l.last, now)}{l.quiet && ': malo by sa ozývať častejšie'}.</div>
+            </Section>
+            {l.endpoints.length > 0 && (
+              <Section title="Najčastejšie volania za deň">
+                {l.endpoints.map((x) => (
+                  <div key={x.endpoint} className="flex justify-between gap-3 py-0.5 text-xs font-mono">
+                    <span className="text-gray-300 truncate" title={x.endpoint}>{x.endpoint}</span><span className="text-gray-500 tabular-nums flex-shrink-0">{n(x.perDay)}</span>
+                  </div>
+                ))}
+              </Section>
+            )}
+          </>
+        )}
+        <Section title="Konce">
+          <Rows>{[a, b].filter(Boolean).map((x) => <Row key={x!.id} onClick={() => setPicked({ type: 'node', id: x!.id })} title={x!.label} sub={x!.role} />)}</Rows>
+        </Section>
+      </>
+    );
+  }
+
+  // ---- nothing selected: the story in short ----
+  const air = status?.onAir[0]?.rule;
+  return (
+    <>
+      {head('Prehľad', 'klikni na krabicu alebo čiaru')}
+      {r && <HealthLine issues={r.issues} />}
+      <Section title="Čo sa práve deje">
+        <div className="grid grid-cols-2 gap-2">
+          <Tile label="Vysielanie" tone={status?.live ? 'red' : 'white'} value={!status ? '…' : status.live ? 'naživo' : 'automat'} sub={status?.live ? `od ${clock(status.live.since)}` : air ? air.ruleName : 'Default'} />
+          <Tile label="Poslucháči" tone="blue" value={status ? listeners : '…'} />
+          <Tile label="Web tlis.sk" tone={!status ? 'white' : status.site.ok ? 'green' : 'red'} value={!status ? '…' : status.site.ok ? `${status.site.ms} ms` : 'nebeží'} />
+          <Tile label="Problémy za hodinu" tone={r?.problems.some((p) => now - p.lastAt < 3_600_000) ? 'red' : 'white'} value={r ? r.problems.filter((p) => now - p.lastAt < 3_600_000).length : '…'} />
+        </div>
+      </Section>
+      <Section title="Kontajnery kurátora">
+        <Rows>
+          {(r?.containers ?? []).map((c) => (
+            <Row key={c.name} onClick={() => setPicked({ type: 'node', id: CONTAINER[c.name]?.node ?? 'web' })} title={containerLabel(c.name)}
+              sub={c.ok ? `beží ${uptime(c.startedAt, now)} · ${c.rssMb} MB · CPU ${c.cpuPct} % · ${c.lagMs} ms` : `neodpovedá, naposledy ${ago(c.lastSeen, now)}`} tone={c.ok ? 'green' : 'red'} value={c.ok ? 'beží' : '!'} />
+          ))}
+        </Rows>
+      </Section>
+      <Section title="Najaktívnejší používatelia">
+        {r?.users.length ? r.users.map((u) => (
+          <div key={`${u.user}|${u.link}`} className="flex justify-between gap-3 py-0.5 text-xs">
+            <span className="text-gray-200 truncate">{u.user}{u.link === 'agent' && <span className="text-gray-500"> · agent</span>}</span>
+            <span className="text-gray-500 tabular-nums flex-shrink-0">{n(u.perDay)} / deň{u.errors > 0 && <span className="text-red-400"> · {u.errors} chýb</span>}</span>
+          </div>
+        )) : <div className="text-xs text-gray-500">Zatiaľ nikto.</div>}
+      </Section>
+      <Section title="Ostatné na serveri">
+        <div className="text-xs text-gray-400 leading-relaxed">
+          {!infra ? '…' : !infra.configured ? 'Mapa ukazuje len služby rádia. Ostatné kontajnery na vs03 sa pridajú, keď kurátor dostane COOLIFY_API_URL a COOLIFY_API_TOKEN (token len na čítanie).'
+            : infra.error ? <span className="text-red-300">Coolify: {infra.error}</span> : `${infra.resources.length} zdrojov z Coolify je na mape pod službami rádia.`}
+        </div>
+      </Section>
+    </>
+  );
+}
+
+// ---------- terminal ----------
+
+const PEER: Record<LinkId, string> = { liquidsoap: 'Liquidsoap', ui: 'Prehliadač', website: 'tlis.sk', agent: 'Agent', icecast: 'Icecast', cms: 'CMS' };
+const time = (t: number) => new Date(t).toLocaleTimeString('sk-SK', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
+function Terminal({ height, setHeight, onClose, problems, now }: { height: number; setHeight: (h: number) => void; onClose: () => void; problems: Problem[]; now: number }) {
+  const [tab, setTab] = useState<'live' | 'errors'>('live');
+  const [log, setLog] = useState<LogEntry[]>([]);
+  const [paused, setPaused] = useState(false);
+  const [hidden, setHidden] = useState<Set<LinkId>>(new Set());
+  const [q, setQ] = useState('');
+  const [open, setOpen] = useState<number | null>(null);
+  const since = useRef(0);
+  const cleared = useRef(0);
+  const body = useRef<HTMLDivElement>(null);
+  const stick = useRef(true);
+
+  // new lines every two seconds; only while this tab is in front and not paused
+  useEffect(() => {
+    if (tab !== 'live' || paused) return;
+    let off = false;
+    const load = () => api<{ now: number; entries: LogEntry[] }>(`/api/diag/log?since=${since.current}`).then((x) => {
+      if (off || !x.entries.length) return;
+      since.current = Math.max(...x.entries.map((e) => e.at)) - 1500; // the two containers' clocks and flushes overlap a little
+      setLog((old) => {
+        const seen = new Set(old.map((e) => `${e.container}:${e.seq}`));
+        return [...old, ...x.entries.filter((e) => e.at > cleared.current && !seen.has(`${e.container}:${e.seq}`))].slice(-800);
+      });
+    }).catch(() => {});
+    load();
+    const t = setInterval(load, 2000);
+    return () => { off = true; clearInterval(t); };
+  }, [tab, paused]);
+
+  const f = q.trim().toLowerCase();
+  const lines = log.filter((e) => !hidden.has(e.link) && (!f || `${e.request} ${e.user} ${e.status} ${PEER[e.link]}`.toLowerCase().includes(f)));
+  // follow the newest line unless the user scrolled up to read
+  useEffect(() => { if (stick.current && body.current) body.current.scrollTop = body.current.scrollHeight; }, [lines.length, tab]);
+
+  const resize = (e: React.PointerEvent) => {
+    const y0 = e.clientY, h0 = height;
+    const move = (m: PointerEvent) => setHeight(Math.max(120, Math.min(window.innerHeight - 200, h0 + y0 - m.clientY)));
+    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+  const toggle = (l: LinkId) => { const s = new Set(hidden); if (s.has(l)) s.delete(l); else s.add(l); setHidden(s); };
+  const recent = problems.filter((p) => now - p.lastAt < 3_600_000).length;
+  const tabBtn = (id: 'live' | 'errors', label: React.ReactNode) => (
+    <button onClick={() => setTab(id)} className={cx('px-3 h-full text-[11px] uppercase tracking-wide border-b', tab === id ? 'text-white border-red-500' : 'text-gray-500 border-transparent hover:text-gray-300')}>{label}</button>
+  );
+
+  return (
+    <div className="flex-shrink-0 flex flex-col bg-[#0b0f17] border-t border-gray-700" style={{ height }}>
+      <div onPointerDown={resize} className="h-1 -mt-0.5 cursor-row-resize hover:bg-red-500/60 flex-shrink-0" title="Ťahaj a zmeň výšku" />
+      <div className="flex items-center gap-2 h-8 px-1 border-b border-gray-800 flex-shrink-0">
+        {tabBtn('live', 'Naživo')}
+        {tabBtn('errors', <>Chyby{problems.length > 0 && <span className={cx('ml-1.5', recent ? 'text-red-400' : 'text-gray-600')}>{problems.length}</span>}</>)}
+        <span className="flex-1" />
+        {tab === 'live' && (
+          <>
+            {(Object.keys(PEER) as LinkId[]).map((l) => (
+              <button key={l} onClick={() => toggle(l)} title="Ukázať / skryť" className={cx('px-1.5 py-0.5 rounded text-[11px] hidden lg:block', hidden.has(l) ? 'text-gray-600 line-through' : 'text-gray-300 bg-gray-800')}>{PEER[l]}</button>
+            ))}
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="filter…" className="w-32 bg-gray-900 border border-gray-700 rounded px-2 py-0.5 text-[11px] text-white placeholder-gray-600 focus:outline-none focus:border-red-500" />
+            <button onClick={() => setPaused(!paused)} title={paused ? 'Pokračovať' : 'Pozastaviť'} className="w-7 h-7 text-xs text-gray-400 hover:text-white"><FontAwesomeIcon icon={paused ? faPlay : faPause} /></button>
+            <button onClick={() => { cleared.current = Date.now(); setLog([]); }} title="Vyčistiť" className="w-7 h-7 text-xs text-gray-400 hover:text-white"><FontAwesomeIcon icon={faTrash} /></button>
+          </>
+        )}
+        <button onClick={onClose} title="Zavrieť terminál" className="w-7 h-7 text-xs text-gray-400 hover:text-white"><FontAwesomeIcon icon={faXmark} /></button>
       </div>
 
-      <Card flush title="Problémy" hint="Len zlyhania za 30 dní, najnovšie hore. Opakujúci sa problém je jeden riadok s počtom, klik ukáže detail.">
-        <DataTable rows={r.problems} columns={problems} rowKey={(p) => p.id} empty="Žiadne problémy za posledných 30 dní."
-          expand={(p) => (
-            <>
-              <div className="text-[11px] text-gray-400 mb-1">Prvýkrát {new Date(p.firstAt).toLocaleString('sk-SK')} · naposledy {new Date(p.lastAt).toLocaleString('sk-SK')}</div>
-              <pre className="text-[11px] text-gray-300 whitespace-pre-wrap break-all max-h-64 overflow-auto">{p.detail ?? 'Bez ďalších detailov.'}</pre>
-            </>
-          )} />
-      </Card>
-    </>
+      <div ref={body} onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24; }}
+        className="flex-1 min-h-0 overflow-auto font-mono text-[11.5px] leading-[1.55] px-3 py-1.5">
+        {tab === 'live' ? (
+          lines.length ? lines.map((e) => {
+            const bad = e.status === 0 || e.status >= 500 || (e.link === 'liquidsoap' && e.status >= 400);
+            return (
+              <div key={`${e.container}:${e.seq}`} className={cx('flex gap-3 whitespace-nowrap', bad && 'text-red-300')}>
+                <span className="text-gray-600">{time(e.at)}</span>
+                <span className="text-gray-500 w-[104px] flex-shrink-0 truncate">{containerLabel(e.container)}</span>
+                <span className={cx('w-[92px] flex-shrink-0', e.out ? 'text-amber-400/90' : 'text-blue-400/90')}>{e.out ? '→' : '←'} {PEER[e.link]}</span>
+                <span className={cx('flex-1 min-w-0 truncate', bad ? '' : 'text-gray-200')} title={e.request}>{e.request}</span>
+                <span className={cx('w-8 text-right', bad ? 'text-red-400' : e.status >= 400 ? 'text-yellow-400' : 'text-green-400')}>{e.status || 'ERR'}</span>
+                <span className="w-14 text-right text-gray-500">{e.ms} ms</span>
+                <span className="w-28 text-gray-500 truncate hidden md:block">{e.user}</span>
+              </div>
+            );
+          }) : <div className="text-gray-600">{paused ? 'Pozastavené.' : log.length ? 'Filtru nič nevyhovuje.' : 'Čakám na požiadavky… (log je len v pamäti kontajnerov, po reštarte začína odznova)'}</div>
+        ) : (
+          problems.length ? problems.map((p) => (
+            <div key={p.id}>
+              <button onClick={() => setOpen(open === p.id ? null : p.id)} className="flex gap-3 w-full text-left whitespace-nowrap hover:bg-white/5">
+                <span className={now - p.lastAt < 3_600_000 ? 'text-red-400' : 'text-gray-600'}>{new Date(p.lastAt).toLocaleString('sk-SK', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })}</span>
+                <span className="text-gray-500 w-[104px] flex-shrink-0 truncate">{containerLabel(p.container)}</span>
+                <span className="w-[92px] flex-shrink-0 text-amber-400/90">{PEER[p.link as LinkId] ?? p.link}</span>
+                <span className="flex-1 min-w-0 truncate text-red-200" title={p.message}>{p.message}</span>
+                <span className="text-gray-500">{p.count}×</span>
+              </button>
+              {open === p.id && (
+                <pre className="whitespace-pre-wrap break-all text-gray-400 border-l border-gray-700 pl-3 ml-1 my-1">
+                  {`prvýkrát ${new Date(p.firstAt).toLocaleString('sk-SK')} · naposledy ${new Date(p.lastAt).toLocaleString('sk-SK')}\n${p.detail ?? 'Bez ďalších detailov.'}`}
+                </pre>
+              )}
+            </div>
+          )) : <div className="text-gray-600">Žiadne chyby za posledných 30 dní.</div>
+        )}
+      </div>
+    </div>
   );
 }

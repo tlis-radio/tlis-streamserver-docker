@@ -101,7 +101,7 @@ export function ShowView({ slug }: { slug: string }) {
               </div>
             </div>
           </div>
-          <Card flush title="Epizódy" hint={`${LISTEN_RULE} Klik otvorí analytiku epizódy.`}>
+          <Card flush title="Epizódy">
             {!episodes ? <Empty>Načítavam…</Empty> : (
               <DataTable rows={rows} columns={cols} rowKey={(e) => e.id} defaultSort={{ key: 'date', desc: true }} pageSize={50}
                 empty="Táto relácia nemá zverejnené epizódy." onRow={(e) => nav.go({ view: 'episode', slug, id: String(e.id) })} />

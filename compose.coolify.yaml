@@ -78,6 +78,9 @@ services:
       ICECAST_ADMIN_PASSWORD: ${ICECAST_ADMIN_PASSWORD}
       SCHEDULER_TOKEN: ${SCHEDULER_TOKEN}
       REPLAY_KEEP_DAYS: ${REPLAY_KEEP_DAYS:-3}
+      # optional, read-only: lets Stav systému show everything else Coolify runs on this host
+      COOLIFY_API_URL: ${COOLIFY_API_URL:-}
+      COOLIFY_API_TOKEN: ${COOLIFY_API_TOKEN:-}
     volumes:
       - scheduler-data:/data
       - replay:/replay

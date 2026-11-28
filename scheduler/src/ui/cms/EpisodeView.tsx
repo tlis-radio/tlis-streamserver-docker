@@ -154,7 +154,7 @@ export default function EpisodeView({ slug, episodeId }: { slug: string; episode
           </Stats>
 
           <div className="grid grid-cols-1 xl:grid-cols-2 gap-3 mb-3 items-start">
-            <Card title="Zapojenie v čase" hint="Zobrazenia a zdieľania po hodinách. Čiarkovaná čiara je vydanie.">
+            <Card title="Zapojenie v čase">
               {engagement.length ? (
                 <ResponsiveContainer width="100%" height={230}>
                   <LineChart data={engagement}>
@@ -170,17 +170,17 @@ export default function EpisodeView({ slug, episodeId }: { slug: string; episode
                 </ResponsiveContainer>
               ) : <Empty />}
             </Card>
-            <Card title="Udržanie poslucháčov (archív)" hint="Koľko percent poslucháčov sa dostalo do daného bodu nahrávky.">
+            <Card title="Udržanie poslucháčov (archív)">
               {retention.length ? curve(retention, chart.color.amber, 'Archív') : <Empty>Z archívu ešte nikto nepočúval.</Empty>}
             </Card>
             {liveRetention.length > 0 && (
-              <Card title="Udržanie vysielania (naživo)" hint="Koľko percent poslucháčov vysielania zostalo do daného času.">
+              <Card title="Udržanie vysielania (naživo)">
                 {curve(liveRetention, chart.color.red, 'Naživo')}
               </Card>
             )}
           </div>
 
-          <Card title={`Jednotliví poslucháči (${listeners.length})`} hint={`${LISTEN_RULE} Klik ukáže, čo ešte poslucháč počúval.`}>
+          <Card title={`Jednotliví poslucháči (${listeners.length})`}>
             {listeners.length ? (
               <>
                 <div className="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-1.5">
