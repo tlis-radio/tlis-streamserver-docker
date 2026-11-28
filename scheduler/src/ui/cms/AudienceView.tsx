@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { Select } from '../controls';
-import { Badge, Card, DataTable, Loading, PageBar, Tile, chart, type Column } from '../kit';
+import { Badge, Card, DataTable, Loading, PageBar, chart, type Column } from '../kit';
 import { useNav } from '../nav';
 import { LISTEN_RULE, dayTime, service, useBulk } from './data';
 import type { Episode, Show, UserAggregate } from './types';
@@ -28,9 +28,15 @@ function Split({ title, hint, a, b }: { title: string; hint?: string; a: { label
             </PieChart>
           </ResponsiveContainer>
         </div>
-        <div className="flex-1 grid grid-cols-2 gap-2 min-w-0">
-          <Tile label={a.label} tone="gray" value={`${a.value} (${share(a.value, total)} %)`} sub={a.note} />
-          <Tile label={b.label} tone="red" value={`${b.value} (${share(b.value, total)} %)`} />
+        <div className="flex-1 grid grid-cols-2 gap-4 min-w-0">
+          {[{ ...a, color: 'text-gray-300' }, { ...b, note: undefined, color: 'text-red-400' }].map((x) => (
+            <div key={x.label} className="min-w-0">
+              <div className="text-xs text-gray-400 mb-1">{x.label}</div>
+              <div className={`text-lg font-bold tabular-nums ${x.color}`}>{x.value}</div>
+              <div className="text-[11px] text-gray-500 mt-0.5">{share(x.value, total)} %</div>
+              {x.note && <div className="text-[11px] text-gray-500">{x.note}</div>}
+            </div>
+          ))}
         </div>
       </div>
     </Card>
@@ -87,7 +93,9 @@ export default function AudienceView() {
     return data.episodes.filter((e) => ids.has(String(e.id))).sort((a, b) => new Date(b.Date).getTime() - new Date(a.Date).getTime());
   }, [data, showId]);
 
-  const favorite = (id: string | null) => ((id && (episodeById.get(id)?.Show_Id as unknown as { Title?: string })?.Title) || '—');
+  // an episode belongs to a show through the show's episode list, not through a field of its own
+  const showOf = useMemo(() => (data ? service.buildShowEpisodeIndex(data.shows, data.episodes).showByEpisodeId : new Map<string, Show>()), [data]);
+  const favorite = (id: string | null) => (id && showOf.get(id)?.Title) || '—';
   const time = (d: string) => new Date(d).getTime() || 0;
   const openUser = (session: string) => nav.go({ view: 'audience', params: { ...params, session } });
 

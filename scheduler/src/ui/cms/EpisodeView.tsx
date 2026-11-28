@@ -2,7 +2,7 @@
 // One episode: listens, engagement over time, where listeners drop off, and each listener.
 import { useEffect, useMemo, useState } from 'react';
 import { CartesianGrid, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { Badge, Card, Cover, Empty, Loading, Meter, PageBar, Stat, Stats, chart } from '../kit';
+import { AudioPlayer, Badge, Card, Cover, Empty, Loading, Meter, PageBar, Stat, Stats, chart } from '../kit';
 import { useNav } from '../nav';
 import { asset } from './client';
 import { LISTEN_RULE, PeriodPills, day, dayTime, hms, service } from './data';
@@ -137,10 +137,7 @@ export default function EpisodeView({ slug, episodeId }: { slug: string; episode
               <h2 className="text-base font-bold text-white truncate">{episode.Title}</h2>
               <div className="text-gray-400 text-xs mb-2">{day(episode.Date)} · {hms(length)}</div>
               {episode.Audio && (
-                <audio controls preload="metadata" className="w-full h-8"
-                  onLoadedMetadata={(e) => { const d = e.currentTarget.duration; if (d && !isNaN(d)) setLength(Math.floor(d)); }}>
-                  <source src={asset(episode.Audio.id) ?? ''} type="audio/mpeg" />
-                </audio>
+                <AudioPlayer src={asset(episode.Audio.id) ?? ''} onDuration={setLength} />
               )}
             </div>
           </div>

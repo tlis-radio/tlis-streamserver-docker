@@ -1,11 +1,11 @@
 'use client';
 // The component library every screen is built from: page bar, cards, stats, tables, list rows, badges, charts.
 // The look lives in globals.css (.card, .table, .row-item …); these components only make sure it is used the same way.
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import type { IconDefinition } from '@fortawesome/fontawesome-svg-core';
-import { faArrowDown, faArrowUp, faChevronRight, faMicrophone, faXmark } from '@fortawesome/free-solid-svg-icons';
+import { faArrowDown, faArrowUp, faChevronRight, faMicrophone, faPause, faPlay, faXmark } from '@fortawesome/free-solid-svg-icons';
 
 export const cx = (...a: (string | false | null | undefined)[]) => a.filter(Boolean).join(' ');
 
@@ -321,3 +321,41 @@ export const chart = {
 } as const;
 
 export const NavIcon = ({ icon }: { icon: IconDefinition }) => <FontAwesomeIcon icon={icon} className="w-4 text-[13px] flex-shrink-0" />;
+
+// ---------- audio ----------
+
+const mmss = (s: number) => {
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = Math.floor(s % 60);
+  return h ? `${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}` : `${m}:${String(sec).padStart(2, '0')}`;
+};
+
+/** Our own player for one audio file, same look as the recordings player in Záznamy: round button, time, seek bar. */
+export function AudioPlayer({ src, onDuration }: { src: string; onDuration?: (seconds: number) => void }) {
+  const audio = useRef<HTMLAudioElement>(null);
+  const [playing, setPlaying] = useState(false);
+  const [pos, setPos] = useState(0);
+  const [len, setLen] = useState(0);
+  const toggle = () => { const a = audio.current; if (!a) return; if (a.paused) a.play().catch(() => {}); else a.pause(); };
+  return (
+    <div className="flex items-center gap-3 p-2.5 bg-gray-900/60 rounded-lg">
+      <audio ref={audio} src={src} preload="metadata" onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)}
+        onTimeUpdate={(e) => setPos(e.currentTarget.currentTime)}
+        onLoadedMetadata={(e) => { const d = e.currentTarget.duration; if (d && isFinite(d)) { setLen(d); onDuration?.(Math.floor(d)); } }} />
+      <button type="button" onClick={toggle} title={playing ? 'Pauza' : 'Prehrať'}
+        className="w-9 h-9 flex-shrink-0 rounded-full flex items-center justify-center bg-red-600 hover:bg-red-700 text-white text-xs">
+        <FontAwesomeIcon icon={playing ? faPause : faPlay} className={playing ? '' : 'ml-0.5'} />
+      </button>
+      <div className="flex-1 min-w-0">
+        <div className="flex justify-between text-xs text-gray-400 mb-1.5 tabular-nums">
+          <span className="text-white font-medium">{mmss(pos)}</span><span>{len ? mmss(len) : '—'}</span>
+        </div>
+        <div className="h-1.5 bg-gray-700 rounded cursor-pointer" onClick={(e) => {
+          const a = audio.current, b = e.currentTarget.getBoundingClientRect();
+          if (a && len) a.currentTime = ((e.clientX - b.left) / b.width) * len;
+        }}>
+          <div className="h-1.5 bg-red-500 rounded" style={{ width: `${len ? Math.min(100, (pos / len) * 100) : 0}%` }} />
+        </div>
+      </div>
+    </div>
+  );
+}
