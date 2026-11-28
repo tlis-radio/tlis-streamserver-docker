@@ -9,7 +9,7 @@
   /* page: no gutters at all. Cards are full-bleed panels that share 1px borders, so nothing of the page background
      shows between the sidebar and the content or between two cards. Screens made of loose tiles use .page-pad. */
   /* every screen is at least as tall as the window: the last row stretches, so no bare page shows under it */
-  .page { @apply pt-12 md:pt-0 min-h-screen flex flex-col; }
+  .page { @apply pt-12 md:pt-0 min-h-screen; display: flex; flex-direction: column; }
   .page > :last-child { flex: 1 1 auto; }
   .page > .grid:not(.page-pad) > * { @apply bg-gray-800; }
   .page-bar { @apply sticky top-0 z-20 px-3 py-1.5 bg-gray-900/95 backdrop-blur border-b border-gray-700 flex items-center justify-between gap-3 flex-wrap min-h-[45px]; }
