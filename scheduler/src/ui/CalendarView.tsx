@@ -50,6 +50,8 @@ type Editor = { rule?: Rule; init?: Partial<RuleForm> } | { block: 'single' | 'l
 
 interface CalData { occurrences: Occurrence[]; onAir: { key: string; start: number; end: number }[]; sessions: LiveSession[] }
 
+const NOTHING: Set<string> = new Set();
+
 export default function CalendarView() {
   const nav = useNav();
   const me = nav.me;
@@ -68,6 +70,7 @@ export default function CalendarView() {
   const [hold, setHold] = useState<Ghost | null>(null); // keeps the dropped block in place until the reload lands
   const [dropAt, setDropAt] = useState<Ghost | null>(null);
   const [editor, setEditor] = useState<Editor | null>(null);
+  const [off, setOff] = useState<Set<string>>(() => { try { return new Set(JSON.parse(localStorage.getItem(`tlis-cal-off:${stream}`) ?? '[]') as string[]); } catch { return new Set(); } });
   const hoursEl = useRef<HTMLDivElement>(null);
   const cols = useRef<(HTMLDivElement | null)[]>([]);
 
@@ -106,7 +109,27 @@ export default function CalendarView() {
   const kindOf = (o: Occurrence) => o.kind ?? 'playlist';
   /** A show (single or Live marker) that is not inside the authorised hours. */
   const unauthorised = (o: Occurrence) => windows.length > 0 && kindOf(o) !== 'playlist' && outsideWindows(windows, isoDay(o.start), minuteOf(o.start), Math.round((o.end - o.start) / 60_000));
-  const lives = data?.occurrences.filter((o) => kindOf(o) === 'live') ?? [];
+  // The legend doubles as a filter: every entry and every segment can be switched off (click) or shown alone
+  // (double-click). Only while viewing; editing always shows everything, so nothing gets drawn over unseen.
+  const hides = editing ? NOTHING : off;
+  const hidden = (o: Occurrence) => hides.has(kindOf(o)) || (kindOf(o) === 'playlist' && hides.has(`seg:${o.segmentId}`));
+  const weekSegs = [...new Set((data?.occurrences ?? []).filter((o) => kindOf(o) === 'playlist').map((o) => o.segmentId))]
+    .map((id) => segById.get(id)).filter((s): s is Segment => !!s).sort((a, b) => a.name.localeCompare(b.name));
+  const filterKeys = ['playlist', 'single', 'live', 'sessions', ...(windows.length ? ['windows'] : []), ...weekSegs.map((s) => `seg:${s.id}`)];
+  const setOffSaved = (next: Set<string>) => { setOff(next); try { localStorage.setItem(`tlis-cal-off:${stream}`, JSON.stringify([...next])); } catch { /* private mode */ } };
+  const toggleKey = (k: string) => { const n = new Set(off); if (n.has(k)) n.delete(k); else n.add(k); setOffSaved(n); };
+  /** Show only this one: among the kinds, or among the segments (which also needs playlists on). */
+  const solo = (k: string) => {
+    const seg = k.startsWith('seg:');
+    setOffSaved(new Set(filterKeys.filter((x) => x !== k && x.startsWith('seg:') === seg && x !== 'windows').concat(seg ? [] : [...off].filter((x) => x.startsWith('seg:')))));
+  };
+  const chip = (k: string, label: React.ReactNode, mark: React.ReactNode) => (
+    <button key={k} type="button" onClick={() => toggleKey(k)} onDoubleClick={() => solo(k)} title="klik = skryť alebo ukázať · dvojklik = len toto"
+      className={`flex items-center gap-1.5 px-1.5 py-0.5 rounded flex-shrink-0 transition hover:bg-gray-700 ${off.has(k) ? 'opacity-35 line-through' : 'text-gray-300'}`}>
+      {mark}{label}
+    </button>
+  );
+  const lives = hides.has('live') ? [] : data?.occurrences.filter((o) => kindOf(o) === 'live') ?? [];
   const planned = (s: LiveSession) => lives.some((o) => o.start - SLACK < s.end && o.end + SLACK > s.start);
   const open = (o: Occurrence) => {
     const r = ruleById.get(o.ruleId);
@@ -264,13 +287,16 @@ export default function CalendarView() {
               <Segmented value={draw} onChange={setDraw} options={[{ value: 'playlist', label: 'Playlist', icon: faLayerGroup }, { value: 'live', label: 'Naživo', icon: faTowerBroadcast }]} />
               <span className="text-red-300 truncate">ťahaj po prázdnom mieste = nový blok · ťahaj blok = presun · spodný okraj = dĺžka · z panela vpravo = naplánovať súbor</span>
             </> : (
-              <div className="flex items-center gap-3 truncate">
-                <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded-sm bg-gray-500" />playlist</span>
-                <span className="flex items-center gap-1.5"><FontAwesomeIcon icon={faFileAudio} className="text-cyan-300" />súbor / relácia zo záznamu</span>
-                <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded-sm border border-dashed border-red-400" />naplánované naživo</span>
-                <span className="flex items-center gap-1.5"><span className="w-1 h-3 rounded bg-red-500" />štúdio naozaj vysielalo</span>
-                {windows.length > 0 && <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded-sm bg-white/15" />povolený čas</span>}
-                <span className="truncate text-gray-500">Prázdne miesta hrá {def?.name ?? 'Default'}.</span>
+              <div className="flex items-center gap-1 min-w-0 overflow-x-auto">
+                {chip('playlist', 'playlist', <span className="w-3 h-3 rounded-sm bg-gray-500" />)}
+                {chip('single', 'súbor / relácia zo záznamu', <FontAwesomeIcon icon={faFileAudio} className="text-cyan-300" />)}
+                {chip('live', 'naplánované naživo', <span className="w-3 h-3 rounded-sm border border-dashed border-red-400" />)}
+                {chip('sessions', 'štúdio naozaj vysielalo', <span className="w-1 h-3 rounded bg-red-500" />)}
+                {windows.length > 0 && chip('windows', 'povolený čas', <span className="w-3 h-3 rounded-sm bg-white/15" />)}
+                {weekSegs.length > 0 && <span className="w-px h-4 bg-gray-700 mx-1.5 flex-shrink-0" />}
+                {weekSegs.map((s) => chip(`seg:${s.id}`, s.name, <span className="w-3 h-3 rounded-sm" style={{ background: s.color }} />))}
+                {off.size > 0 && <button type="button" onClick={() => setOffSaved(new Set())} className="ml-1.5 px-1.5 py-0.5 rounded text-red-300 hover:bg-gray-700 flex-shrink-0">ukázať všetko</button>}
+                <span className="ml-auto pl-3 text-gray-500 flex-shrink-0">Prázdne miesta hrá {def?.name ?? 'Default'}.</span>
               </div>
             )}
           </div>
@@ -298,7 +324,7 @@ export default function CalendarView() {
                   onDrop={(e) => { if (!editing || !dragSource) return; e.preventDefault(); const src = dragSource; dragSource = null; dropSource(i, Math.min(1440 - SNAP, snap(at(e).min)), src); }}>
                   {/* authorised hours */}
                   {/* tint in empty space, plus a bar in the left gutter above the cards (the day is usually full of blocks) */}
-                  {windows.filter((w) => w.day === i + 1).map((w, k) => (
+                  {!hides.has('windows') && windows.filter((w) => w.day === i + 1).map((w, k) => (
                     <Fragment key={`w-${k}`}>
                       <div className="absolute inset-x-0 bg-white/[0.07] pointer-events-none" style={{ top: px(w.startMinute), height: px(w.endMinute - w.startMinute) }} />
                       <div className="absolute left-0 w-1.5 bg-emerald-300/50 rounded-r z-[13]" title={`Povolené vysielanie ${hhmm(w.startMinute)}–${hhmm(w.endMinute)}`}
@@ -306,7 +332,7 @@ export default function CalendarView() {
                     </Fragment>
                   ))}
                   {/* blocks covered by a higher priority: a striped lane each on the right edge, above what is on air */}
-                  {cov.map(({ o, p, lane }) => {
+                  {cov.filter((c) => !hidden(c.o)).map(({ o, p, lane }) => {
                     const color = segById.get(o.segmentId)?.color ?? '#4b5563';
                     return <div key={`s-${o.key}`}
                       className={`absolute rounded-sm z-[12] ring-1 ring-black/40 ${canEdit(o) ? 'cursor-pointer hover:brightness-125' : ''}`}
@@ -318,7 +344,7 @@ export default function CalendarView() {
                   {data?.onAir.map((a) => {
                     const p = place(a.start, a.end, d);
                     const o = data.occurrences.find((x) => x.key === a.key);
-                    if (!p || !o) return null;
+                    if (!p || !o || hidden(o)) return null;
                     const seg = segById.get(o.segmentId);
                     const r = ruleById.get(o.ruleId);
                     const single = kindOf(o) === 'single';
@@ -373,7 +399,7 @@ export default function CalendarView() {
                     );
                   })}
                   {/* when the studio was really connected */}
-                  {data?.sessions.map((s) => {
+                  {!hides.has('sessions') && data?.sessions.map((s) => {
                     const p = place(s.start, Math.max(s.end, s.start + 60_000), d);
                     if (!p) return null;
                     const ok = planned(s);
