@@ -7,7 +7,7 @@ import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faArrowsRotate, faExpand, faPause, faPlay, faTerminal, faTrash, faXmark } from '@fortawesome/free-solid-svg-icons';
 import { api, clock, type Occurrence } from './api';
 import InfraCanvas, { type CanvasApi, type GEdge, type GNode, type Health, type Picked } from './InfraCanvas';
-import { EDGES, HOSTS, NODES, address, type InfraEdge, type InfraNode, type LinkId } from './infra';
+import { EDGES, HOSTS, NODES, OTHERS, address, type InfraEdge, type InfraNode, type LinkId } from './infra';
 import { Badge, Card, DataTable, PageBar, Row, Rows, Tile, TitleCell, cx, type Column, type Tone } from './kit';
 
 type Container = { name: string; ok: boolean; startedAt: number | null; lastSeen: number | null; rssMb: number | null; cpuPct: number | null; lagMs: number | null };
@@ -19,7 +19,9 @@ type UserRow = { user: string; link: string; requests: number; perDay: number; e
 type Problem = { id: number; container: string; link: string; message: string; detail: string | null; count: number; firstAt: number; lastAt: number };
 export type DiagReport = { now: number; days: number; issues: string[]; containers: Container[]; links: LinkRow[]; users: UserRow[]; problems: Problem[] };
 type LogEntry = { seq: number; at: number; container: string; link: LinkId; out: boolean; request: string; status: number; ms: number; user: string };
-type Resource = { name: string; kind: string; status: string; url: string | null };
+type Resource = { name: string; kind: string; status: string; url: string | null; uuid: string | null; source: string | null; updatedAt: string | null };
+const sameName = (a?: string, b?: string) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
+const resourceHealth = (status: string): Health => (status.startsWith('running') ? (status.includes('unhealthy') ? 'bad' : 'ok') : status.startsWith('exited') || status.startsWith('degraded') ? 'bad' : 'unknown');
 type Infra = { configured: boolean; error: string | null; resources: Resource[] };
 interface Status {
   now: number; icecastError: string | null;
@@ -144,19 +146,29 @@ export default function DiagView() {
       if (nd.id === 'studio' && status?.live) return 'naživo';
       return undefined;
     };
-    const nodes: GNode[] = NODES.map((nd) => ({ id: nd.id, x: nd.x, y: nd.y, w: nd.kind === 'volume' ? 150 : 200, h: 58, label: nd.label, sub: nd.role, kind: nd.kind, group: nd.host, health: health(nd), tag: tag(nd) }));
-    // everything else Coolify runs on the host, in rows under our own services
-    (infra?.resources ?? []).forEach((x, i) => nodes.push({
-      id: `x:${x.name}`, x: 300 + (i % 4) * 215, y: 640 + Math.floor(i / 4) * 76, w: 200, h: 58, label: x.name, sub: `${x.kind} · ${x.status}`, kind: 'container', group: 'vs03',
-      health: x.status.startsWith('running') ? (x.status.includes('unhealthy') ? 'bad' : 'ok') : x.status.startsWith('exited') ? 'bad' : 'unknown',
-    }));
+    const nodes: GNode[] = NODES.map((nd) => ({ id: nd.id, x: nd.x, y: nd.y, w: nd.kind === 'volume' ? 150 : 200, h: 58, label: nd.label, sub: nd.role, kind: nd.planned ? 'volume' : nd.kind, group: nd.host, health: health(nd), tag: tag(nd) }));
+    // a Coolify resource that is one of our own boxes (infra.ts: coolify) is that box; when Coolify says it is down, so do we
+    const resources = infra?.resources ?? [];
+    for (const g of nodes) {
+      const res = resources.find((x) => sameName(x.name, NODES.find((nd) => nd.id === g.id)?.coolify));
+      if (res && resourceHealth(res.status) === 'bad') g.health = 'bad';
+    }
+    // everything else Coolify runs on the host, in rows under our own services, with the lines we expect from them
+    const others = resources.filter((x) => !NODES.some((nd) => sameName(nd.coolify, x.name)));
+    const extraEdges: InfraEdge[] = [];
+    others.forEach((x, i) => {
+      const known = OTHERS[x.name];
+      nodes.push({ id: `x:${x.name}`, x: 300 + (i % 4) * 215, y: 640 + Math.floor(i / 4) * 76, w: 200, h: 58, label: x.name, sub: known?.role ?? `${x.kind} · ${x.status}`, kind: 'container', group: 'vs03', health: resourceHealth(x.status) });
+      known?.talksTo.forEach((t) => extraEdges.push({ id: `x:${x.name}>${t.to}`, from: `x:${x.name}`, to: t.to, kind: 'static', label: t.label, about: t.about }));
+    });
+    const infraEdges = [...EDGES, ...extraEdges];
 
     const minutesToday = Math.max(1, (now - new Date(now).setHours(0, 0, 0, 0)) / 60_000);
-    const edges: GEdge[] = EDGES.map((e) => {
+    const edges: GEdge[] = infraEdges.map((e) => {
       if (e.kind === 'requests') {
         const l = linkRow(e.link);
         const h: Health = !l ? 'unknown' : l.quiet || l.errors24h ? 'bad' : l.last && now - l.last < 10 * 60_000 ? 'ok' : 'idle';
-        return { id: e.id, from: e.from, to: e.to, kind: e.kind, health: h, rate: h === 'ok' ? (l!.today / minutesToday) : 0, label: l?.today ? `${e.label} · ${n(l.today)} dnes` : e.label };
+        return { id: e.id, from: e.from, to: e.to, kind: e.kind, health: h, rate: h === 'ok' ? (l!.today / minutesToday) : 0, label: l?.today ? `${e.label} · ${n(l.today)}× dnes` : e.label };
       }
       if (e.kind === 'audio') {
         const h: Health = e.id === 'studio-ls' ? (status?.live ? 'ok' : 'idle')
@@ -166,7 +178,7 @@ export default function DiagView() {
       }
       return { id: e.id, from: e.from, to: e.to, kind: e.kind, health: 'unknown', rate: 0, label: e.label };
     });
-    return { nodes, edges };
+    return { nodes, edges, infraEdges };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [r, status, infra]);
 
@@ -224,7 +236,7 @@ const Fact = ({ label, children }: { label: string; children: React.ReactNode })
 
 function Side({ picked, setPicked, r, status, infra, now, origin, listeners, model }: {
   picked: Picked; setPicked: (p: Picked) => void; r: DiagReport | null; status: Status | null; infra: Infra | null; now: number; origin: string; listeners: number;
-  model: { nodes: GNode[]; edges: GEdge[] };
+  model: { nodes: GNode[]; edges: GEdge[]; infraEdges: InfraEdge[] };
 }) {
   const head = (title: string, sub: string, h?: Health) => (
     <header className="px-3 py-2.5 border-b border-gray-700 flex items-start gap-2">
@@ -238,7 +250,7 @@ function Side({ picked, setPicked, r, status, infra, now, origin, listeners, mod
   );
   const edgeRow = (e: InfraEdge) => {
     const g = model.edges.find((x) => x.id === e.id);
-    const a = NODES.find((x) => x.id === e.from)?.label, b = NODES.find((x) => x.id === e.to)?.label;
+    const a = model.nodes.find((x) => x.id === e.from)?.label, b = model.nodes.find((x) => x.id === e.to)?.label;
     return <Row key={e.id} onClick={() => setPicked({ type: 'edge', id: e.id })} title={`${a} → ${b}`} sub={g?.label ?? e.label} tone={g?.health === 'bad' ? 'red' : 'gray'} value={g?.health === 'bad' ? '!' : undefined} />;
   };
 
@@ -247,22 +259,35 @@ function Side({ picked, setPicked, r, status, infra, now, origin, listeners, mod
     const g = model.nodes.find((x) => x.id === picked.id);
     const nd = NODES.find((x) => x.id === picked.id);
     const host = HOSTS.find((h) => h.id === (nd?.host ?? g?.group));
+    // what Coolify knows about the resource this box runs in
+    const coolify = (res?: Resource) => res && (
+      <Section title="V Coolify">
+        <Fact label="Zdroj"><span className="font-mono">{res.name}</span> <span className="text-gray-500">· {res.kind}</span></Fact>
+        <Fact label="Stav">{res.status}</Fact>
+        {res.url && <Fact label="Doména"><span className="font-mono">{res.url}</span></Fact>}
+        {res.source && <Fact label="Zostavené z"><span className="font-mono">{res.source}</span></Fact>}
+        {res.updatedAt && <Fact label="Zmenené">{new Date(res.updatedAt).toLocaleString('sk-SK')}</Fact>}
+        {res.uuid && <Fact label="ID"><span className="font-mono text-gray-400">{res.uuid}</span></Fact>}
+      </Section>
+    );
     if (!nd) {
       const res = infra?.resources.find((x) => `x:${x.name}` === picked.id);
+      const known = res && OTHERS[res.name];
       return (
         <>
-          {head(res?.name ?? picked.id, 'beží na serveri, nie je súčasťou vysielania', g?.health)}
-          <Section title="Kde to je">
-            <Fact label="Stav v Coolify">{res?.status ?? '—'}</Fact>
-            <Fact label="Typ">{res?.kind ?? '—'}</Fact>
-            <Fact label="Adresa">{res?.url ?? 'žiadna verejná'}</Fact>
-            <Fact label="Server">{host ? `${host.label} · ${host.address}` : '—'}</Fact>
+          {head(res?.name ?? picked.id, known?.role ?? 'beží na serveri, nie je súčasťou vysielania', g?.health)}
+          {known && <Section title="Čo to je"><p className="text-xs text-gray-300 leading-relaxed">{known.about}</p></Section>}
+          {coolify(res)}
+          <Section title="Kde to je"><Fact label="Server">{host ? `${host.label} · ${host.address}` : '—'}</Fact></Section>
+          <Section title="S kým hovorí">
+            {model.infraEdges.some((e) => e.from === picked.id) ? <Rows>{model.infraEdges.filter((e) => e.from === picked.id).map(edgeRow)}</Rows>
+              : <div className="text-xs text-gray-500">Zatiaľ nevieme. Doplní sa do infra.ts.</div>}
           </Section>
         </>
       );
     }
     const beat = r?.containers.find((c) => CONTAINER[c.name]?.node === nd.id);
-    const kind = nd.kind === 'container' ? 'kontajner' : nd.kind === 'volume' ? 'Docker volume' : 'mimo našich serverov';
+    const kind = nd.planned ? 'zatiaľ neexistuje' : nd.host && nd.host !== 'vs03' ? 'mimo vs03' : nd.kind === 'container' ? 'kontajner' : nd.kind === 'volume' ? 'Docker volume' : 'mimo našich serverov';
     return (
       <>
         {head(nd.label, `${nd.role} · ${kind}`, g?.health)}
@@ -272,6 +297,7 @@ function Side({ picked, setPicked, r, status, infra, now, origin, listeners, mod
           {nd.public && <Fact label="Z internetu"><span className="font-mono">{address(nd.public, origin)}</span></Fact>}
           <Fact label="Server">{host ? <>{host.label} <span className="text-gray-500">· {host.address}</span></> : 'nie je u nás'}</Fact>
         </Section>
+        {coolify(infra?.resources.find((x) => sameName(x.name, nd.coolify)))}
         {beat && (
           <Section title="Práve teraz">
             <div className="grid grid-cols-2 gap-2">
@@ -298,17 +324,18 @@ function Side({ picked, setPicked, r, status, infra, now, origin, listeners, mod
           </Section>
         )}
         {nd.jobs && <Section title="Čo robí samo"><ul className="text-xs text-gray-300 space-y-1 list-disc pl-4">{nd.jobs.map((j) => <li key={j}>{j}</li>)}</ul></Section>}
-        <Section title="S kým hovorí"><Rows>{EDGES.filter((e) => e.from === nd.id || e.to === nd.id).map(edgeRow)}</Rows></Section>
+        <Section title="S kým hovorí"><Rows>{model.infraEdges.filter((e) => e.from === nd.id || e.to === nd.id).map(edgeRow)}</Rows></Section>
       </>
     );
   }
 
   // ---- a line ----
   if (picked?.type === 'edge') {
-    const e = EDGES.find((x) => x.id === picked.id)!;
+    const e = model.infraEdges.find((x) => x.id === picked.id);
+    if (!e) return head('Prehľad', 'klikni na krabicu alebo čiaru');
     const g = model.edges.find((x) => x.id === e.id);
     const l = r?.links.find((x) => x.link === e.link);
-    const a = NODES.find((x) => x.id === e.from), b = NODES.find((x) => x.id === e.to);
+    const a = model.nodes.find((x) => x.id === e.from), b = model.nodes.find((x) => x.id === e.to);
     return (
       <>
         {head(`${a?.label} → ${b?.label}`, e.kind === 'requests' ? 'požiadavky, merané' : e.kind === 'audio' ? 'zvuk' : 'závislosť, nemeraná', g?.health)}
@@ -336,7 +363,7 @@ function Side({ picked, setPicked, r, status, infra, now, origin, listeners, mod
           </>
         )}
         <Section title="Konce">
-          <Rows>{[a, b].filter(Boolean).map((x) => <Row key={x!.id} onClick={() => setPicked({ type: 'node', id: x!.id })} title={x!.label} sub={x!.role} />)}</Rows>
+          <Rows>{[a, b].filter(Boolean).map((x) => <Row key={x!.id} onClick={() => setPicked({ type: 'node', id: x!.id })} title={x!.label} sub={x!.sub} />)}</Rows>
         </Section>
       </>
     );

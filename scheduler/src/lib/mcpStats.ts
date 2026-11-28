@@ -13,7 +13,7 @@ import { listWindows } from './live';
 import { replayDay } from './replay';
 import { stationStatus } from './station';
 import { streamOf } from './streams';
-import { EDGES, HOSTS, NODES } from '@/ui/infra';
+import { EDGES, HOSTS, NODES, OTHERS } from '@/ui/infra';
 import { countQualifiedListensForEpisode, estimateEpisodeDurationSeconds } from '@/ui/cms/metrics';
 import type { ShowStat } from '@/ui/cms/stats';
 
@@ -75,7 +75,9 @@ export const STAT_TOOLS: Tool[] = [
       hosts: HOSTS,
       services: NODES.map(({ x: _x, y: _y, ...n }) => n),
       connections: EDGES,
-      otherOnHost: await hostResources(),
+      // Coolify resources; one whose name equals a service's `coolify` field is that service, the rest are other things on the host
+      coolify: await hostResources(),
+      otherKnown: OTHERS,
     }),
   },
   {

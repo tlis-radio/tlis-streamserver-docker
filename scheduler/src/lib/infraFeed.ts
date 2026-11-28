@@ -18,9 +18,9 @@ export async function requestLog(since = 0): Promise<LogEntry[]> {
   return [...recentLog(since), ...other].sort((a, b) => a.at - b.at);
 }
 
-export type Resource = { name: string; kind: string; status: string; url: string | null };
+export type Resource = { name: string; kind: string; status: string; url: string | null; uuid: string | null; source: string | null; updatedAt: string | null };
 export type HostResources = { configured: boolean; error: string | null; resources: Resource[] };
-type Raw = { name?: string; type?: string; status?: string; fqdn?: string | null };
+type Raw = { name?: string; type?: string; status?: string; fqdn?: string | null; uuid?: string; git_repository?: string | null; git_branch?: string | null; docker_registry_image_name?: string | null; image?: string | null; updated_at?: string | null };
 const g = globalThis as unknown as { __tlisInfra?: { at: number; data: Promise<HostResources> } };
 
 async function load(): Promise<HostResources> {
@@ -34,7 +34,10 @@ async function load(): Promise<HostResources> {
       configured: true, error: null,
       resources: (Array.isArray(list) ? list : []).map((x) => ({
         name: String(x.name ?? '?'), kind: String(x.type ?? 'resource'), status: String(x.status ?? 'unknown'),
-        url: x.fqdn ? String(x.fqdn).split(',')[0] : null,
+        url: x.fqdn ? String(x.fqdn).split(',')[0] : null, uuid: x.uuid ?? null,
+        // where it is built from: the git repository and branch, or the image
+        source: x.git_repository ? `${x.git_repository}${x.git_branch ? ` @ ${x.git_branch}` : ''}` : x.docker_registry_image_name ?? x.image ?? null,
+        updatedAt: x.updated_at ?? null,
       })),
     };
   } catch (e) {
