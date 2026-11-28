@@ -1,8 +1,7 @@
-'use client';
 
 // Folded in from cms-web (src/lib/dashboard/dashboard-service.ts): the statistics behind tlis.sk/dashboard.
 // Only the imports differ, so a fix on one side can be carried over to the other.
-import { readItems, aggregate, asset, type RestClient } from './client';
+import { readItems, aggregate, asset, type RestClient } from './sdk';
 import {
    TrackView,
    TrackShare,

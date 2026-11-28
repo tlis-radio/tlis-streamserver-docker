@@ -10,6 +10,7 @@ import { listenerStats } from './listeners';
 import { listStreams, streamNames, streamOf, streamsFor, assertCanProgram } from './streams';
 import { listFolders, cleanPath, cleanTags, parseTags } from './folders';
 import { loadTrack, patchTrack, type TrackPatch } from './tracks';
+import { STAT_TOOLS } from './mcpStats';
 
 type Json = Record<string, unknown>;
 interface Tool { name: string; description: string; inputSchema: Json; run: (u: User, a: Json) => unknown | Promise<unknown> }
@@ -281,12 +282,19 @@ export const TOOLS: Tool[] = [
       };
     },
   },
+  // one read tool per screen: studio, system status, play history, website statistics (mcpStats.ts)
+  ...STAT_TOOLS,
 ];
 
 export const INSTRUCTIONS = `TLIS Kurátor: plans what the TLIS radio stream plays.
 Segments are named sets of songs and jingles. Rules say when a segment plays (days, start time, length, weekly or once, priority).
 The Default segment plays whenever no rule is on air. On overlap the higher priority wins; the current song always finishes.
 Times are local (Europe/Bratislava). You act as the API key's owner and can only edit what they can edit.
+Everything a person sees on any screen can be read: get_studio (live now), get_system_status / get_infrastructure / get_request_log / get_errors
+(health of the system), get_listener_stats (Icecast), get_play_history, and the website statistics from the CMS: get_radio_overview,
+get_show_stats, list_shows, get_show, get_episode_stats, get_web_listeners, get_listener_history, get_shares, get_web_live_stats.
+In those: a START is someone pressing play; a LISTEN is a start that lasted 5 minutes (or a third of a shorter episode).
+"Web" means the public site tlis.sk, never the curator.
 To upload audio, POST the raw file to /api/tracks?kind=song|jingle&name=<file name> with the same Bearer key.`;
 
 export async function callTool(u: User, name: string, args: Json) {

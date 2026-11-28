@@ -81,6 +81,8 @@ services:
       # optional, read-only: lets Stav systému show everything else Coolify runs on this host
       COOLIFY_API_URL: ${COOLIFY_API_URL:-}
       COOLIFY_API_TOKEN: ${COOLIFY_API_TOKEN:-}
+      # optional, read-only Directus token: lets agents (MCP) read the website statistics
+      CMS_STATS_TOKEN: ${CMS_STATS_TOKEN:-}
     volumes:
       - scheduler-data:/data
       - replay:/replay

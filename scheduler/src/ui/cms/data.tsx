@@ -4,14 +4,12 @@
 import { useEffect, useState } from 'react';
 import { Pills } from '../kit';
 import { cms } from './client';
-import { estimateEpisodeDurationSeconds } from './metrics';
 import { type TimeFilter } from './period';
 import { DashboardService } from './service';
-import type { Episode, ListeningSession, ListeningSessionStream, Show } from './types';
+import { showStatsWith, type Bulk, type ShowStat } from './stats';
 
 export const service = new DashboardService(cms);
 
-export interface Bulk { shows: Show[]; episodes: Episode[]; listeningSessions: ListeningSession[]; listeningSessionsStream: ListeningSessionStream[] }
 
 const KEEP = 5 * 60_000;
 let bulk: { at: number; data: Promise<Bulk> } | null = null;
@@ -58,62 +56,9 @@ export function useShares() {
   return list;
 }
 
-// ---------- per-show numbers ----------
-
-export interface ShowStat {
-  show: Show; episodes: Episode[];
-  /** qualified listens (metrics.ts), archive + live */
-  listens: number;
-  /** distinct listeners who started any episode */
-  listeners: number;
-  /** average share of an episode listened to, in percent; null without sessions */
-  retention: number | null; liveRetention: number | null;
-  archiveSessions: number; liveSessions: number;
-  watchSeconds: number;
-  lastDate: string | null;
-}
-
-/**
- * One pass over the sessions for every show at once. Same rules as the single-purpose functions in service.ts
- * (listens by last activity, listeners and retention by first play), except that a live session without an episode
- * is not guessed from its time.
- */
-export function showStats(data: Bulk, period: TimeFilter): ShowStat[] {
-  const { episodesByShowId, showByEpisodeId } = service.buildShowEpisodeIndex(data.shows, data.episodes);
-  const cutoff = service.getCutoffDate(period);
-  const listens = service.getQualifiedListenCounts(data, period);
-  const duration = new Map(data.episodes.map((e) => [String(e.id), estimateEpisodeDurationSeconds(e) || 3600]));
-  const acc = new Map<number, { ids: Set<string>; aP: number; aN: number; lP: number; lN: number; sec: number }>();
-  const add = (list: (ListeningSession | ListeningSessionStream)[], live: boolean) => {
-    for (const s of list) {
-      const show = showByEpisodeId.get(String(s.episode_id));
-      if (!show || (cutoff && new Date(s.date_created) < cutoff)) continue;
-      let a = acc.get(show.id);
-      if (!a) acc.set(show.id, a = { ids: new Set(), aP: 0, aN: 0, lP: 0, lN: 0, sec: 0 });
-      const { progress: p, duration: sec } = service.calculateListeningDuration(s.segments || [], duration.get(String(s.episode_id)) ?? 3600);
-      a.ids.add(s.session_id);
-      a.sec += sec;
-      if (live) { a.lP += p; a.lN++; } else { a.aP += p; a.aN++; }
-    }
-  };
-  add(data.listeningSessions, false);
-  add(data.listeningSessionsStream, true);
-  const now = Date.now();
-  return data.shows.map((show) => {
-    const episodes = episodesByShowId.get(show.id) ?? [];
-    const a = acc.get(show.id);
-    const aired = episodes.filter((e) => e.Date && new Date(e.Date).getTime() <= now).map((e) => e.Date).sort();
-    return {
-      show, episodes,
-      listens: episodes.reduce((n, e) => n + (listens.get(String(e.id)) ?? 0), 0),
-      listeners: a?.ids.size ?? 0,
-      retention: a?.aN ? a.aP / a.aN : null, liveRetention: a?.lN ? a.lP / a.lN : null,
-      archiveSessions: a?.aN ?? 0, liveSessions: a?.lN ?? 0,
-      watchSeconds: a?.sec ?? 0,
-      lastDate: aired[aired.length - 1] ?? null,
-    };
-  });
-}
+export type { Bulk, ShowStat };
+/** Per-show numbers for the selected period (stats.ts). */
+export const showStats = (data: Bulk, period: TimeFilter): ShowStat[] => showStatsWith(service, data, period);
 
 // ---------- period ----------
 
