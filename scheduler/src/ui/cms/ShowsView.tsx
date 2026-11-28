@@ -30,7 +30,7 @@ export function ShowsView() {
           options={[{ value: 'active', label: 'Aktívne' }, { value: 'archived', label: 'Archívne' }, { value: 'digital', label: 'Starý archív' }]} />
       </PageBar>
       {!shows ? <Loading text="Načítavam relácie…" /> : !list.length ? <Card><Empty>{f ? 'Nič sa nenašlo.' : 'V tejto kategórii nie sú žiadne relácie.'}</Empty></Card> : (
-        <div className="page-pad grid gap-2 grid-cols-[repeat(auto-fill,minmax(132px,1fr))]">
+        <div className="page-pad grid gap-2 grid-cols-[repeat(auto-fill,148px)]">
           {list.map((s) => (
             <button key={s.id} onClick={() => nav.go({ view: 'show', slug: s.Slug })} className="bg-gray-800 rounded-lg overflow-hidden hover:bg-gray-700 transition text-left">
               <Cover src={thumb(s.Cover, 320)} alt={s.Title} className="w-full aspect-square !rounded-none" />
