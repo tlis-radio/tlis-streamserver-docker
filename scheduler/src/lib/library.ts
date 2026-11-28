@@ -9,7 +9,7 @@ import { LIBRARY_DIR } from '@/db';
 export const AUDIO_EXT = ['.mp3', '.flac', '.ogg', '.opus', '.wav', '.m4a', '.aac'];
 
 /** Safe, unique relative path inside the library: "<kind>s/<timestamp>-<clean name>". */
-export function libraryPath(kind: 'song' | 'jingle' | 'episode', originalName: string): string {
+export function libraryPath(kind: 'song' | 'jingle' | 'recording' | 'episode', originalName: string): string {
   const ext = path.extname(originalName).toLowerCase();
   const base = path.basename(originalName, path.extname(originalName))
     .normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-zA-Z0-9._ -]+/g, '').trim().slice(0, 100) || 'audio';

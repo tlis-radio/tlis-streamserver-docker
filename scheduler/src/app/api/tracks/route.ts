@@ -17,12 +17,13 @@ export const GET = route(async (req) => {
   return Response.json(rows.map((r) => ({ ...trackOut(r.t), uploaderName: r.uploaderName })));
 });
 
-/** Raw upload: body = the file, ?name=<file name>&kind=song|jingle&folder=<library folder>. Streams to disk, then reads the tags. */
+/** Raw upload: body = the file, ?name=<file name>&kind=song|jingle|recording&folder=<library folder>. Streams to disk, then reads the tags. */
 export const POST = route(async (req) => {
   const u = await requireUser(req);
   const url = new URL(req.url);
   const name = url.searchParams.get('name') ?? '';
-  const kind = url.searchParams.get('kind') === 'jingle' ? 'jingle' : 'song';
+  const k = url.searchParams.get('kind');
+  const kind = k === 'jingle' || k === 'recording' ? k : 'song';
   const folder = cleanPath(url.searchParams.get('folder'));
   if (!AUDIO_EXT.includes(path.extname(name).toLowerCase())) throw new HttpError(400, `Povolené formáty: ${AUDIO_EXT.join(', ')}`);
   if (!req.body) throw new HttpError(400, 'Prázdny súbor.');

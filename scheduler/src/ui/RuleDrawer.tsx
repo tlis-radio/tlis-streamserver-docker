@@ -72,7 +72,7 @@ export default function RuleDrawer({ rule, init, segments, lockSegment, stream, 
         {!lockSegment && (
           <Field label="Segment">
             <Select value={f.segmentId} placeholder="Vybrať segment…" disabled={!!rule} onChange={(v) => up({ segmentId: v })}
-              options={(rule ? segments : mine).map((s) => ({ value: s.id, text: s.name, hint: `${s.songIds.length} skladieb`, label: <span className="flex items-center gap-2"><span className="w-2.5 h-2.5 rounded-sm" style={{ background: s.color }} />{s.name}</span> }))} />
+              options={(rule ? segments : mine).map((s) => ({ value: s.id, text: s.name, hint: s.orderMode === 'sequence' ? `zostava · ${s.slots.length} slotov` : `${s.songIds.length} skladieb`, label: <span className="flex items-center gap-2"><span className="w-2.5 h-2.5 rounded-sm" style={{ background: s.color }} />{s.name}</span> }))} />
             {!rule && !mine.length && <span className="text-xs text-gray-500">Nemáš žiadny vlastný segment. Vytvor ho v Segmentoch.</span>}
           </Field>
         )}

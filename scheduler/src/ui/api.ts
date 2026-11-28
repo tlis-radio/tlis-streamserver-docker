@@ -4,7 +4,7 @@
 export interface StreamInfo { name: string; title: string; isMain: boolean; defaultSegmentId: number; roleIds: string[]; canProgram: boolean; canEditDefault: boolean }
 export interface Me { id: string; name: string; email: string | null; roleName: string | null; admin: boolean; allowed: boolean; manageAll: boolean; viewIps: boolean; streams: StreamInfo[]; cmsUrl?: string }
 export interface Track {
-  id: number; kind: 'song' | 'jingle'; title: string; artist: string | null; genres: string[]; folder: string; tags: string[];
+  id: number; kind: 'song' | 'jingle' | 'recording'; title: string; artist: string | null; genres: string[]; folder: string; tags: string[];
   file: string; durationSec: number; lastPlayedAt: number | null; uploadedBy: string | null; uploaderName?: string | null; createdAt: number; previewUrl?: string;
 }
 export interface Folder { path: string; tracks: number; createdBy: string | null }
@@ -13,8 +13,12 @@ export interface Segment {
   jingleEvery: number; startJingleId: number | null; endJingleId: number | null; songIds: number[]; jingleIds: number[];
   /** playlist = a normal segment; single = one file dropped on the calendar; live = marker for a studio broadcast. Only playlists show in Segments. */
   kind: BlockKind; trackId: number | null; episodeId: string | null;
+  /** shuffle = a normal segment; sequence = a Zostava: `slots` play in order, `seqLoop` = after the last slot start over (else stop) */
+  orderMode: 'shuffle' | 'sequence'; seqLoop: boolean; slots: Slot[];
 }
 export type BlockKind = 'playlist' | 'single' | 'live';
+/** One slot of a Zostava: `count` songs/jingles from a segment, or one fixed file. */
+export interface Slot { type: 'segment' | 'track'; segmentId: number | null; pick: 'song' | 'jingle'; count: number; trackId: number | null }
 export interface Rule {
   id: number; segmentId: number; stream: string; name: string; days: string; date: string | null; startMinute: number; lengthMin: number;
   repeat: 'weekly' | 'once'; priority: number; expiresAt: number | null; punctual: boolean;

@@ -27,6 +27,13 @@ engine; the curator decides *what* and *when*.
 ## How it decides
 
 - **Segment** = named set of songs + its own jingles, *jingle every N songs*, optional *start* and *end* jingle.
+- **Zostava** = a segment whose **slots** play in a fixed order: *N songs (or a jingle) from a segment* (that
+  segment's shuffle) or *one fixed file*. E.g. 1 from Novinky, 1 from Ado mix, a jingle, the news, repeat. After the
+  last slot it either *starts over* (and continues where it stopped in its next block) or *stops* (plays once per
+  block, then the layer below plays: a DJ set or a pre-recorded event). The segments' own jingle settings don't apply
+  inside it. Scheduled with the same rules as any segment.
+- Library files are **songs** (music), **jingles** or **recordings** (speech: podcast, talk show, news). A segment's
+  song pool takes songs and recordings.
 - **Rule** = when a segment plays: `DAYS` + `TIME` + `LENGTH` + `REPEAT` (weekly / once) + `PRIORITY`.
   Several rules per segment. A once-rule expires when it ends.
 - **Default** segment: every mountpoint has its own, it runs 24/7 at priority 0, has no rules and isn't drawn in
@@ -124,7 +131,5 @@ After changing `src/db/schema.ts`: `npm run db:generate` (inside the container) 
 
 ## Proposed features (not built)
 
-- **Play in order** per segment (DJ-set style playlist rotation). The schema already has `segments.order_mode`
-  and `segment_tracks.position`; only the picker and a drag-to-sort list are missing.
 - **Max priority per role**, so members can't override everything with P1000.
 - **IP retention**: anonymise listener IPs after N days (GDPR).

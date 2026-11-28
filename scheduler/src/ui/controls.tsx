@@ -5,7 +5,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import type { IconDefinition } from '@fortawesome/fontawesome-svg-core';
-import { faCheck, faChevronDown, faChevronLeft, faChevronRight, faMinus, faPlus, faXmark, faMusic, faBell, faCalendarDay, faClock, faMagnifyingGlass } from '@fortawesome/free-solid-svg-icons';
+import { faCheck, faChevronDown, faChevronLeft, faChevronRight, faMinus, faPlus, faXmark, faMusic, faBell, faCalendarDay, faClock, faMagnifyingGlass, faMicrophoneLines } from '@fortawesome/free-solid-svg-icons';
 import type { Track } from './api';
 
 // ---------- popover ----------
@@ -314,16 +314,23 @@ export function SearchBox({ value, onChange, placeholder, className = '', autoFo
   );
 }
 
-/** Song or jingle, told apart at a glance. */
+/** The three kinds of library files: music, jingles, speech (podcast, talk show, news). */
+export const TRACK_KINDS: { value: Track['kind']; label: string; plural: string; icon: IconDefinition; tint: string }[] = [
+  { value: 'song', label: 'Skladba', plural: 'Skladby', icon: faMusic, tint: 'bg-gray-700 text-gray-300' },
+  { value: 'jingle', label: 'Jingle', plural: 'Jingle', icon: faBell, tint: 'bg-orange-500/15 text-orange-400' },
+  { value: 'recording', label: 'Nahrávka', plural: 'Nahrávky', icon: faMicrophoneLines, tint: 'bg-sky-500/15 text-sky-400' },
+];
+export const kindInfo = (kind: Track['kind']) => TRACK_KINDS.find((k) => k.value === kind) ?? TRACK_KINDS[0];
+
+/** Song, jingle or recording, told apart at a glance. */
 export function KindIcon({ kind, className = '' }: { kind: Track['kind']; className?: string }) {
+  const k = kindInfo(kind);
   return (
-    <span title={kind === 'song' ? 'Skladba' : 'Jingle'}
-      className={`inline-flex items-center justify-center w-6 h-6 rounded-md text-[10px] flex-shrink-0 ${kind === 'song' ? 'bg-gray-700 text-gray-300' : 'bg-orange-500/15 text-orange-400'} ${className}`}>
-      <FontAwesomeIcon icon={kind === 'song' ? faMusic : faBell} />
+    <span title={k.label} className={`inline-flex items-center justify-center w-6 h-6 rounded-md text-[10px] flex-shrink-0 ${k.tint} ${className}`}>
+      <FontAwesomeIcon icon={k.icon} />
     </span>
   );
 }
-export const kindIcon = (kind: Track['kind']) => (kind === 'song' ? faMusic : faBell);
 
 // ---------- chip picker (genres, tags) ----------
 

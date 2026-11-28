@@ -4,13 +4,13 @@ import { inArray } from 'drizzle-orm';
 import { db, schema } from '@/db';
 import { route, requireUser, canEdit } from '@/lib/auth';
 import { cleanGenres, cleanTags, parseTags } from '@/lib/folders';
-import { patchTrack, deleteTrack } from '@/lib/tracks';
+import { patchTrack, deleteTrack, type TrackKind } from '@/lib/tracks';
 
 export const dynamic = 'force-dynamic';
 
 export const POST = route(async (req) => {
   const u = await requireUser(req);
-  const b = await req.json() as { ids: number[]; folder?: string; kind?: 'song' | 'jingle'; addTags?: string[]; removeTags?: string[]; addGenres?: string[]; removeGenres?: string[]; delete?: boolean };
+  const b = await req.json() as { ids: number[]; folder?: string; kind?: TrackKind; addTags?: string[]; removeTags?: string[]; addGenres?: string[]; removeGenres?: string[]; delete?: boolean };
   const list = b.ids?.length ? db().select().from(schema.tracks).where(inArray(schema.tracks.id, b.ids.map(Number))).all() : [];
   let done = 0, skipped = 0;
   for (const t of list) {

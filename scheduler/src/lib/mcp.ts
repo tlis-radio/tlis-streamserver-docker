@@ -3,7 +3,7 @@
 import { and, eq, inArray } from 'drizzle-orm';
 import { db, schema } from '@/db';
 import { HttpError, canEdit, type User } from './auth';
-import { listSegments, loadSegment, assertCanEdit, canEditSegment, saveSegment, type SegmentInput } from './segments';
+import { listSegments, loadSegment, assertCanEdit, canEditSegment, saveSegment, type SegmentInput, type SlotInput } from './segments';
 import { ruleValues, type RuleInput } from './rules';
 import { occurrences, liveRules, winner, activeAt } from './schedule';
 import { listenerStats } from './listeners';
@@ -23,11 +23,27 @@ const time = (ms: number | null | undefined) => (ms ? new Date(ms).toISOString()
 const segmentOut = (s: ReturnType<typeof listSegments>[number]) => ({
   id: s.id, name: s.name, color: s.color, isDefault: s.isDefault, owner: s.ownerName,
   jingleEvery: s.jingleEvery, startJingleId: s.startJingleId, endJingleId: s.endJingleId, songIds: s.songIds, jingleIds: s.jingleIds,
+  ...(s.orderMode === 'sequence' && { type: 'zostava', afterLastSlot: s.seqLoop ? 'start_over' : 'stop', slots: s.slots }),
 });
 const ruleOut = (r: typeof schema.rules.$inferSelect) => ({
   id: r.id, segmentId: r.segmentId, stream: r.stream, name: r.name, repeat: r.repeat, days: JSON.parse(r.days) as number[], date: r.date,
   start: `${String(Math.floor(r.startMinute / 60)).padStart(2, '0')}:${String(r.startMinute % 60).padStart(2, '0')}`,
   lengthMin: r.lengthMin, priority: r.priority, expiresAt: time(r.expiresAt),
+});
+const ZOSTAVA_HINT = 'a segment whose slots play in a fixed order. A slot is { type: "segment", segmentId, pick: "song" | "jingle", count } '
+  + '(count items from that normal segment, with its shuffle) or { type: "track", trackId } (one fixed file: song, jingle or recording). '
+  + 'afterLastSlot "start_over" (default: loops, and continues where it stopped in its next block) or "stop" (plays once per block, '
+  + 'then whatever is below it in the calendar plays). The segments\' own jingle settings do not apply inside a Zostava.';
+const SLOTS_SCHEMA = {
+  type: 'array',
+  items: {
+    type: 'object', required: ['type'],
+    properties: { type: { type: 'string', enum: ['segment', 'track'] }, segmentId: num, pick: { type: 'string', enum: ['song', 'jingle'] }, count: num, trackId: num },
+  },
+};
+const zostavaInput = (a: Json): Pick<SegmentInput, 'seqLoop' | 'slots'> => ({
+  ...(a.afterLastSlot !== undefined && { seqLoop: a.afterLastSlot !== 'stop' }),
+  ...(Array.isArray(a.slots) && { slots: a.slots as SlotInput[] }),
 });
 /** "07:30" → 450 */
 const minutes = (v: unknown) => {
@@ -104,11 +120,11 @@ export const TOOLS: Tool[] = [
   },
   {
     name: 'list_tracks',
-    description: 'Tracks in the library. Filters: kind (song | jingle), folder (exact path, add recursive=true for subfolders too), genre, tag, search (title/artist).',
+    description: 'Tracks in the library. Filters: kind (song | jingle | recording = speech), folder (exact path, add recursive=true for subfolders too), genre, tag, search (title/artist).',
     inputSchema: {
       type: 'object',
       properties: {
-        kind: { type: 'string', enum: ['song', 'jingle'] }, folder: { type: 'string' }, recursive: { type: 'boolean' },
+        kind: { type: 'string', enum: ['song', 'jingle', 'recording'] }, folder: { type: 'string' }, recursive: { type: 'boolean' },
         genre: { type: 'string' }, tag: { type: 'string' }, search: { type: 'string' }, limit: num,
       },
     },
@@ -129,11 +145,11 @@ export const TOOLS: Tool[] = [
   },
   {
     name: 'update_track',
-    description: 'Edit a track you uploaded (or any, with "manage all"): title, artist, genres (replaces the list), kind (song | jingle), folder (path, created if missing), tags (replaces the list).',
+    description: 'Edit a track you uploaded (or any, with "manage all"): title, artist, genres (replaces the list), kind (song | jingle | recording), folder (path, created if missing), tags (replaces the list).',
     inputSchema: {
       type: 'object', required: ['id'],
       properties: {
-        id: num, title: { type: 'string' }, artist: { type: 'string' }, genres: { type: 'array', items: { type: 'string' } }, kind: { type: 'string', enum: ['song', 'jingle'] },
+        id: num, title: { type: 'string' }, artist: { type: 'string' }, genres: { type: 'array', items: { type: 'string' } }, kind: { type: 'string', enum: ['song', 'jingle', 'recording'] },
         folder: { type: 'string' }, tags: { type: 'array', items: { type: 'string' } },
       },
     },
@@ -143,19 +159,31 @@ export const TOOLS: Tool[] = [
     },
   },
   {
-    name: 'create_segment', description: 'Create a new segment owned by you. Then add songs with update_segment and a schedule with create_rule.',
-    inputSchema: { type: 'object', properties: { name: { type: 'string' }, color: { type: 'string', description: '#rrggbb' }, jingleEvery: num, songIds: ids, jingleIds: ids }, required: ['name'] },
-    run: (u, a) => { const id = saveSegment(u, a as SegmentInput); return segmentOut(listSegments().find((s) => s.id === id)!); },
+    name: 'create_segment',
+    description: `Create a new segment owned by you. Then add songs with update_segment and a schedule with create_rule.
+type "zostava" instead makes a Zostava: ${ZOSTAVA_HINT}`,
+    inputSchema: {
+      type: 'object', required: ['name'],
+      properties: {
+        name: { type: 'string' }, color: { type: 'string', description: '#rrggbb' }, jingleEvery: num, songIds: ids, jingleIds: ids,
+        type: { type: 'string', enum: ['segment', 'zostava'] }, afterLastSlot: { type: 'string', enum: ['start_over', 'stop'] }, slots: SLOTS_SCHEMA,
+      },
+    },
+    run: (u, a) => {
+      const id = saveSegment(u, { ...(a as SegmentInput), orderMode: a.type === 'zostava' ? 'sequence' : 'shuffle', ...zostavaInput(a) });
+      return segmentOut(listSegments().find((s) => s.id === id)!);
+    },
   },
   {
     name: 'update_segment',
-    description: 'Change a segment you may edit. songIds/jingleIds replace the lists; addSongIds/removeSongIds/addJingleIds/removeJingleIds change them. startJingleId/endJingleId: null to clear.',
+    description: 'Change a segment you may edit. songIds/jingleIds replace the lists; addSongIds/removeSongIds/addJingleIds/removeJingleIds change them. startJingleId/endJingleId: null to clear. A Zostava: slots (replaces all of them) and afterLastSlot.',
     inputSchema: {
       type: 'object', required: ['id'],
       properties: {
         id: num, name: { type: 'string' }, color: { type: 'string' }, jingleEvery: num,
         startJingleId: { type: ['integer', 'null'] }, endJingleId: { type: ['integer', 'null'] },
         songIds: ids, jingleIds: ids, addSongIds: ids, removeSongIds: ids, addJingleIds: ids, removeJingleIds: ids,
+        afterLastSlot: { type: 'string', enum: ['start_over', 'stop'] }, slots: SLOTS_SCHEMA,
       },
     },
     run: (u, a) => {
@@ -174,6 +202,7 @@ export const TOOLS: Tool[] = [
         startJingleId: a.startJingleId as number | null | undefined, endJingleId: a.endJingleId as number | null | undefined,
         songIds: merge(cur.songIds, a.songIds, a.addSongIds, a.removeSongIds),
         jingleIds: merge(cur.jingleIds, a.jingleIds, a.addJingleIds, a.removeJingleIds),
+        ...(s.orderMode === 'sequence' && zostavaInput(a)),
       };
       if (s.isDefault) delete input.name;
       saveSegment(u, input, s.id);
@@ -287,7 +316,7 @@ export const TOOLS: Tool[] = [
 ];
 
 export const INSTRUCTIONS = `TLIS Kurátor: plans what the TLIS radio stream plays.
-Segments are named sets of songs and jingles. Rules say when a segment plays (days, start time, length, weekly or once, priority).
+Segments are named sets of songs and jingles (a Zostava instead plays slots in a fixed order, see create_segment). Rules say when a segment plays (days, start time, length, weekly or once, priority).
 The Default segment plays whenever no rule is on air. On overlap the higher priority wins; the current song always finishes.
 Times are local (Europe/Bratislava). You act as the API key's owner and can only edit what they can edit.
 Everything a person sees on any screen can be read: get_studio (live now), get_system_status / get_infrastructure / get_request_log / get_errors
@@ -295,7 +324,7 @@ Everything a person sees on any screen can be read: get_studio (live now), get_s
 get_show_stats, list_shows, get_show, get_episode_stats, get_web_listeners, get_listener_history, get_shares, get_web_live_stats.
 In those: a START is someone pressing play; a LISTEN is a start that lasted 5 minutes (or a third of a shorter episode).
 "Web" means the public site tlis.sk, never the curator.
-To upload audio, POST the raw file to /api/tracks?kind=song|jingle&name=<file name> with the same Bearer key.`;
+To upload audio, POST the raw file to /api/tracks?kind=song|jingle|recording&name=<file name> with the same Bearer key.`;
 
 export async function callTool(u: User, name: string, args: Json) {
   const t = TOOLS.find((x) => x.name === name);

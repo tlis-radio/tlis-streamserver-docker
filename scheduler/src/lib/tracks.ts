@@ -7,7 +7,10 @@ import { previewUrl } from './preview';
 import { removeFile } from './library';
 
 export type TrackRow = typeof schema.tracks.$inferSelect;
-export interface TrackPatch { title?: string; artist?: string | null; genres?: string[]; genre?: string | null; kind?: 'song' | 'jingle'; folder?: string; tags?: string[] }
+/** What a library file is: music, a jingle, or speech (podcast, talk show, news). */
+export const TRACK_KINDS = ['song', 'jingle', 'recording'] as const;
+export type TrackKind = (typeof TRACK_KINDS)[number];
+export interface TrackPatch { title?: string; artist?: string | null; genres?: string[]; genre?: string | null; kind?: TrackKind; folder?: string; tags?: string[] }
 
 export const trackOut = (t: TrackRow) => ({ ...t, tags: parseTags(t.tags), genres: parseTags(t.genres), previewUrl: previewUrl(t.id) });
 
@@ -26,7 +29,7 @@ export function patchTrack(u: User, t: TrackRow, b: TrackPatch) {
     artist: b.artist === undefined ? t.artist : b.artist?.trim() || null,
     // `genre` (one name) is still accepted from older MCP clients
     genres: b.genres !== undefined ? JSON.stringify(cleanGenres(b.genres)) : b.genre !== undefined ? JSON.stringify(cleanGenres(b.genre ?? '')) : t.genres,
-    kind: b.kind === 'jingle' || b.kind === 'song' ? b.kind : t.kind,
+    kind: b.kind && TRACK_KINDS.includes(b.kind) ? b.kind : t.kind,
     folder: b.folder === undefined ? t.folder : cleanPath(b.folder),
     tags: b.tags === undefined ? t.tags : JSON.stringify(cleanTags(b.tags)),
   }).where(eq(schema.tracks.id, t.id)).returning().get();

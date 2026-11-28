@@ -8,6 +8,7 @@
 //                    kind = playlist (the normal one) | single (one file from start to end, made by dropping a track or a CMS
 //                    episode on the calendar; hidden from the Segments screen) | live (calendar marker: which episode the
 //                    studio broadcast is; plays nothing)
+//   sequence_slots   the slots of a Zostava (order_mode = sequence): segment picks or fixed files, in order
 //   segment_tracks   which tracks belong to a segment (role = song | jingle); `position` is unused for now
 //                    (shuffle only) but kept so a "play in order" mode can be added without a migration of the data
 //   rules            when a segment plays: days + start time + length + repeat (weekly | once) + priority
@@ -44,7 +45,7 @@ export const rolePermissions = sqliteTable('role_permissions', {
 export const tracks = sqliteTable('tracks', {
   id: integer('id').primaryKey({ autoIncrement: true }),
   // 'episode' = a temporary copy of a CMS episode, fetched to be played once; never listed in the library
-  kind: text('kind', { enum: ['song', 'jingle', 'episode'] }).notNull().default('song'),
+  kind: text('kind', { enum: ['song', 'jingle', 'recording', 'episode'] }).notNull().default('song'), // recording = speech (podcast, talk show, news)
   episodeId: text('episode_id'), // CMS episode this file is a copy of
   title: text('title').notNull(),
   artist: text('artist'),
@@ -68,7 +69,10 @@ export const segments = sqliteTable('segments', {
   kind: text('kind', { enum: ['playlist', 'single', 'live'] }).notNull().default('playlist'),
   trackId: integer('track_id').references(() => tracks.id, { onDelete: 'set null' }), // single: the file it plays
   episodeId: text('episode_id'), // single / live: the CMS episode it is, for the website's "now playing"
-  orderMode: text('order_mode', { enum: ['shuffle'] }).notNull().default('shuffle'), // future: 'in_order'
+  // shuffle = a normal segment (random songs + its jingles); sequence = a "Zostava": its slots (sequence_slots) in a fixed order
+  orderMode: text('order_mode', { enum: ['shuffle', 'sequence'] }).notNull().default('shuffle'),
+  seqLoop: integer('seq_loop', { mode: 'boolean' }).notNull().default(true), // sequence: after the last slot start over (true) or stop
+  seqState: text('seq_state'), // sequence: JSON { occ, pos, n } = which occurrence, which slot, how many items of that slot played
   jingleEvery: integer('jingle_every').notNull().default(3), // one jingle after every N songs; 0 = none
   startJingleId: integer('start_jingle_id').references(() => tracks.id, { onDelete: 'set null' }),
   endJingleId: integer('end_jingle_id').references(() => tracks.id, { onDelete: 'set null' }),
@@ -100,6 +104,21 @@ export const streamRoles = sqliteTable('stream_roles', {
   stream: text('stream').notNull().references(() => streams.name, { onDelete: 'cascade' }),
   roleId: text('role_id').notNull(),
 }, (t) => [primaryKey({ columns: [t.stream, t.roleId] })]);
+
+// The slots of a Zostava (segment with order_mode = sequence), played in `position` order:
+//   segment  `count` items picked from another segment's songs (pick = song) or jingles (pick = jingle), with its shuffle
+//   track    one fixed file (song, jingle or recording)
+// A deleted segment or track takes its slots with it.
+export const sequenceSlots = sqliteTable('sequence_slots', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  sequenceId: integer('sequence_id').notNull().references(() => segments.id, { onDelete: 'cascade' }),
+  position: integer('position').notNull(),
+  type: text('type', { enum: ['segment', 'track'] }).notNull(),
+  segmentId: integer('segment_id').references(() => segments.id, { onDelete: 'cascade' }),
+  pick: text('pick', { enum: ['song', 'jingle'] }).notNull().default('song'),
+  count: integer('count').notNull().default(1),
+  trackId: integer('track_id').references(() => tracks.id, { onDelete: 'cascade' }),
+}, (t) => [index('sequence_slots_seq').on(t.sequenceId)]);
 
 export const segmentTracks = sqliteTable('segment_tracks', {
   segmentId: integer('segment_id').notNull().references(() => segments.id, { onDelete: 'cascade' }),

@@ -11,7 +11,7 @@ import { api, dur, type Folder, type Me, type Track } from './api';
 import { FilterBar, type Crumb } from './kit';
 import { DropTarget, DropZone, UploadProgress, usePreventWindowDrop, useUploader } from './upload';
 import { PlayButton, PreviewBar } from './preview';
-import { Checkbox, ChipPicker, Drawer, Field, KindIcon, SearchBox, Segmented, Select, type ChipState } from './controls';
+import { Checkbox, ChipPicker, Drawer, Field, KindIcon, SearchBox, Segmented, Select, TRACK_KINDS, kindInfo, type ChipState } from './controls';
 import { confirmDialog, promptDialog, toast } from './dialogs';
 
 const DRAG = 'application/x-tlis-tracks';
@@ -24,7 +24,7 @@ export default function LibraryView({ me }: { me: Me }) {
   const [tracks, setTracks] = useState<Track[]>([]);
   const [folders, setFolders] = useState<Folder[]>([]);
   const [dir, setDir] = useState('');
-  const [kind, setKind] = useState<'all' | 'song' | 'jingle'>('all');
+  const [kind, setKind] = useState<'all' | Track['kind']>('all');
   const [q, setQ] = useState('');
   const [genre, setGenre] = useState('');
   const [tag, setTag] = useState('');
@@ -51,15 +51,15 @@ export default function LibraryView({ me }: { me: Me }) {
     && (searching ? true : t.folder === dir)
     && (!f || `${t.title} ${t.artist ?? ''} ${t.folder}`.toLowerCase().includes(f))
     && (!genre || t.genres.includes(genre)) && (!tag || t.tags.includes(tag)));
-  // songs first, jingles after: the two never mix in one run of rows
-  const groups = (['song', 'jingle'] as const).map((k) => ({ kind: k, list: shown.filter((t) => t.kind === k) })).filter((g) => g.list.length);
+  // songs first, then jingles, then recordings: kinds never mix in one run of rows
+  const groups = TRACK_KINDS.map((k) => ({ kind: k.value, list: shown.filter((t) => t.kind === k.value) })).filter((g) => g.list.length);
   const subfolders = searching ? [] : folders.filter((x) => parent(x.path) === dir && x.path !== '');
   const mine = (t: Track) => me.manageAll || t.uploadedBy === me.id;
 
   const run = async (p: Promise<unknown>, ok?: string) => { try { await p; if (ok) toast(ok); } catch (e) { toast((e as Error).message, 'err'); } await load(); };
   const bulk = (body: Record<string, unknown>, ok?: string) => run(api('/api/tracks/bulk', { method: 'POST', json: { ids: [...sel], ...body } }).then(() => setSel(new Set())), ok);
   const move = (ids: number[], folder: string) => run(api('/api/tracks/bulk', { method: 'POST', json: { ids, folder } }), `Presunuté do „${folder || 'Knižnica'}“.`);
-  const upload = async (files: File[]) => { if (files.length) { await up.upload(files, kind === 'jingle' ? 'jingle' : 'song', dir); load(); } };
+  const upload = async (files: File[]) => { if (files.length) { await up.upload(files, kind === 'all' ? 'song' : kind, dir); load(); } };
   const newFolder = async () => {
     const n = await promptDialog({ title: 'Nový priečinok', text: `Vznikne v „${dir || 'Knižnica'}“.`, label: 'Názov', confirmLabel: 'Vytvoriť' });
     if (n?.trim()) run(api('/api/folders', { method: 'POST', json: { path: join(dir, n) } }));
@@ -102,7 +102,7 @@ export default function LibraryView({ me }: { me: Me }) {
         <div className="space-y-3 min-w-0 pb-16">
           <div className="flex flex-wrap items-center gap-2">
             <Segmented value={kind} onChange={setKind} className="bg-gray-800"
-              options={[{ value: 'all', label: 'Všetko', icon: faLayerGroup }, { value: 'song', label: 'Skladby', icon: faMusic }, { value: 'jingle', label: 'Jingle', icon: faBell }]} />
+              options={[{ value: 'all', label: 'Všetko', icon: faLayerGroup }, ...TRACK_KINDS.map((k) => ({ value: k.value, label: k.plural, icon: k.icon }))]} />
             <Select small icon={faGuitar} className="w-44 bg-gray-800 border-gray-800" value={genre} onChange={setGenre}
               options={[{ value: '', label: 'Všetky žánre' }, ...genres.map((g) => ({ value: g, label: g }))]} />
             <Select small icon={faHashtag} className="w-44 bg-gray-800 border-gray-800" value={tag} onChange={setTag}
@@ -137,8 +137,8 @@ export default function LibraryView({ me }: { me: Me }) {
                       {kind === 'all' && (
                         <tr className="!bg-transparent">
                           <td colSpan={cols} className="!py-1.5 !bg-gray-900/40 text-[11px] font-semibold uppercase tracking-wide !text-gray-400">
-                            <FontAwesomeIcon icon={g.kind === 'song' ? faMusic : faBell} className={`mr-2 ${g.kind === 'jingle' ? 'text-orange-400' : ''}`} />
-                            {g.kind === 'song' ? 'Skladby' : 'Jingle'} · {g.list.length}
+                            <FontAwesomeIcon icon={kindInfo(g.kind).icon} className={`mr-2 ${{ song: '', jingle: 'text-orange-400', recording: 'text-sky-400' }[g.kind]}`} />
+                            {kindInfo(g.kind).plural} · {g.list.length}
                           </td>
                         </tr>
                       )}
@@ -187,8 +187,8 @@ export default function LibraryView({ me }: { me: Me }) {
             <Select small label="Presunúť do…" icon={faFolder} className="bg-gray-600 border-gray-600" onChange={(v: string) => bulk({ folder: v === '/' ? '' : v }, 'Presunuté.')}
               options={[{ value: '/', label: 'Knižnica (koreň)', icon: faFolderOpen }, ...folders.map((x) => ({ value: x.path, label: x.path, icon: faFolder }))]} />
             <button className="btn bg-gray-600 hover:bg-gray-500" onClick={() => setEdit([...sel])}><FontAwesomeIcon icon={faTags} /> Žánre a tagy</button>
-            <button className="btn bg-gray-600 hover:bg-gray-500" onClick={() => bulk({ kind: 'song' })}><FontAwesomeIcon icon={faMusic} /> Na skladby</button>
-            <button className="btn bg-gray-600 hover:bg-gray-500" onClick={() => bulk({ kind: 'jingle' })}><FontAwesomeIcon icon={faBell} /> Na jingle</button>
+            <Select small label="Zmeniť druh…" icon={faMusic} className="bg-gray-600 border-gray-600" onChange={(v: Track['kind']) => bulk({ kind: v }, `Zmenené na: ${kindInfo(v).plural.toLowerCase()}.`)}
+              options={TRACK_KINDS.map((k) => ({ value: k.value, label: k.plural, icon: k.icon }))} />
             <span className="w-px h-5 bg-gray-500 mx-1" />
             <button className="btn-ghost hover:text-red-400 hover:bg-gray-600" onClick={deleteSel}><FontAwesomeIcon icon={faTrash} /> Zmazať</button>
             <button className="btn-ghost hover:bg-gray-600" title="Zrušiť výber" onClick={() => setSel(new Set())}><FontAwesomeIcon icon={faXmark} /></button>
@@ -307,8 +307,8 @@ function TrackDrawer({ tracks, genres, tags, folders, onClose, onSaved }: {
           <PreviewBar track={one} />
           <Field label="Názov"><input className="field" value={d.title} onChange={(e) => setD({ ...d, title: e.target.value })} /></Field>
           <Field label="Interpret"><input className="field" value={d.artist} placeholder="neuvedený" onChange={(e) => setD({ ...d, artist: e.target.value })} /></Field>
-          <div className="grid grid-cols-2 gap-3">
-            <Field label="Druh"><Segmented value={d.kind} onChange={(v) => setD({ ...d, kind: v })} options={[{ value: 'song', label: 'Skladba', icon: faMusic }, { value: 'jingle', label: 'Jingle', icon: faBell }]} /></Field>
+          <Field label="Druh"><Segmented value={d.kind} onChange={(v) => setD({ ...d, kind: v })} options={TRACK_KINDS.map((k) => ({ value: k.value, label: k.label, icon: k.icon }))} /></Field>
+          <div className="grid grid-cols-1 gap-3">
             <Field label="Priečinok">
               <Select value={d.folder} icon={faFolder} onChange={(v) => setD({ ...d, folder: v })}
                 options={[{ value: '', label: 'Knižnica (koreň)' }, ...folders.map((x) => ({ value: x.path, label: x.path }))]} />
