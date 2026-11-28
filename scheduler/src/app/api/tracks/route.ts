@@ -1,4 +1,4 @@
-import { desc, ne } from 'drizzle-orm';
+import { desc, eq, ne } from 'drizzle-orm';
 import path from 'node:path';
 import { db, schema } from '@/db';
 import { route, requireUser, HttpError } from '@/lib/auth';
@@ -10,7 +10,11 @@ export const dynamic = 'force-dynamic';
 
 export const GET = route(async (req) => {
   await requireUser(req);
-  return Response.json(db().select().from(schema.tracks).where(ne(schema.tracks.kind, 'episode')).orderBy(desc(schema.tracks.id)).all().map(trackOut));
+  // uploaderName: who added it (an API key / MCP upload counts as the key's owner)
+  const rows = db().select({ t: schema.tracks, uploaderName: schema.users.name }).from(schema.tracks)
+    .leftJoin(schema.users, eq(schema.users.id, schema.tracks.uploadedBy))
+    .where(ne(schema.tracks.kind, 'episode')).orderBy(desc(schema.tracks.id)).all();
+  return Response.json(rows.map((r) => ({ ...trackOut(r.t), uploaderName: r.uploaderName })));
 });
 
 /** Raw upload: body = the file, ?name=<file name>&kind=song|jingle&folder=<library folder>. Streams to disk, then reads the tags. */

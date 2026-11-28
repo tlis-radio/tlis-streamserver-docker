@@ -81,7 +81,7 @@ export default function LibraryView({ me }: { me: Me }) {
   const crumbs: Crumb[] = [{ label: 'Knižnica', go: () => setDir('') }, ...(dir ? dir.split('/').map((p, i, a) => ({ label: p, go: () => setDir(a.slice(0, i + 1).join('/')) })) : [])];
   const allSel = shown.length > 0 && shown.every((t) => sel.has(t.id));
   const toggle = (id: number) => { const n = new Set(sel); if (n.has(id)) n.delete(id); else n.add(id); setSel(n); };
-  const cols = searching ? 8 : 7;
+  const cols = searching ? 9 : 8;
 
   return (
     <DropZone onFiles={upload} label={`Pusti sem súbory, nahrajú sa do „${dir || 'Knižnica'}“`} className="min-h-[calc(100vh-2rem)]">
@@ -128,7 +128,7 @@ export default function LibraryView({ me }: { me: Me }) {
                   <tr>
                     <th className="w-7"><Checkbox checked={allSel} partial={sel.size > 0} onChange={() => setSel(allSel ? new Set() : new Set(shown.map((t) => t.id)))} /></th>
                     <th className="w-9" /><th className="col-main">Názov / interpret</th><th className="w-48">Žánre</th><th className="w-48">Tagy</th>
-                    {searching && <th>Priečinok</th>}<th className="w-14">Dĺžka</th><th className="w-16" />
+                    {searching && <th>Priečinok</th>}<th className="w-32">Pridal</th><th className="w-14">Dĺžka</th><th className="w-16" />
                   </tr>
                 </thead>
                 <tbody>
@@ -160,6 +160,7 @@ export default function LibraryView({ me }: { me: Me }) {
                           <td className="max-w-[12rem]"><Chips list={t.genres} empty="žáner" editable={mine(t)} onEdit={() => setEdit([t.id])} onPick={setGenre} /></td>
                           <td className="max-w-[12rem]"><Chips list={t.tags} prefix="#" empty="tag" editable={mine(t)} onEdit={() => setEdit([t.id])} onPick={setTag} /></td>
                           {searching && <td><button className="text-xs text-gray-400 hover:text-white whitespace-nowrap" onClick={() => { clear(); setDir(t.folder); }}><FontAwesomeIcon icon={faFolder} className="mr-1.5 text-yellow-500/80" />{t.folder || 'Knižnica'}</button></td>}
+                          <td className="text-gray-400 text-xs truncate max-w-[8rem]">{t.uploaderName ?? '—'}</td>
                           <td className="text-gray-400 text-xs tabular-nums">{dur(t.durationSec)}</td>
                           <td className="text-right whitespace-nowrap">{mine(t) && <>
                             <button className="btn-ghost" title="Upraviť" onClick={() => setEdit([t.id])}><FontAwesomeIcon icon={faPen} /></button>
