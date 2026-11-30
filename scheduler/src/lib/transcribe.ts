@@ -36,6 +36,10 @@ export function setSetting(key: string, value: string) {
 }
 /** Paused until someone presses play for the first time: the worker shares the host with the live stream. */
 export const isPaused = () => getSetting('transcribe.paused', '1') === '1';
+/** How eagerly music and silence are skipped: sensitive keeps a voice over a music bed, strict drops it, off transcribes everything. */
+export const VAD_MODES = ['sensitive', 'strict', 'off'] as const;
+export const currentVad = () => { const v = getSetting('transcribe.vad', VAD_MODES[0]); return (VAD_MODES as readonly string[]).includes(v) ? v : VAD_MODES[0]; };
+export const speakersOn = () => getSetting('transcribe.speakers', '1') === '1';
 export const currentModel = () => { const m = getSetting('transcribe.model', MODELS[0]); return (MODELS as readonly string[]).includes(m) ? m : MODELS[0]; };
 
 export interface WorkerInfo { name: string; lastSeen: number; device: string; threads: number; state: string }
@@ -164,7 +168,7 @@ export function deleteTranscript(episodeId: string) {
 
 // ---------- worker side ----------
 
-export interface Job { jobId: number; episodeId: string; title: string; model: string; language: string; audio: string }
+export interface Job { jobId: number; episodeId: string; title: string; model: string; language: string; vad: string; speakers: boolean; audio: string }
 
 export function claim(worker: string, info: { device?: string; threads?: number }): Job | null {
   noteWorker(worker, { device: String(info.device ?? 'cpu'), threads: Number(info.threads) || 0, state: 'idle' });
@@ -190,19 +194,22 @@ export function claim(worker: string, info: { device?: string; threads?: number 
     tx.delete(T).where(eq(T.episodeId, ep)).run(); // an older transcript of it (or a half-done one) is replaced
     const t = tx.insert(T).values({ episodeId: ep, status: 'running', model, language: 'sk', durationSec: e.durationSec, worker, startedAt: now, updatedAt: now })
       .returning({ id: T.id }).get();
-    return { jobId: t.id, episodeId: ep, title: e.title, model, language: 'sk', audio: `/api/transcribe/worker/audio/${encodeURIComponent(ep)}` };
+    return { jobId: t.id, episodeId: ep, title: e.title, model, language: 'sk', vad: currentVad(), speakers: speakersOn(), audio: `/api/transcribe/worker/audio/${encodeURIComponent(ep)}` };
   });
   if (job) noteWorker(worker, { state: 'working' });
   return job;
 }
 
 /** One sentence from the worker: s/e = start/end in ms, t = text, w = [[word, startMs, endMs, confidence 0..100], …] */
-export interface WorkerSentence { s: number; e: number; t: string; w: [string, number, number, number][] }
+/** sp = the speaker (S1, S2 … in the order they first speak), when speaker detection ran */
+export interface WorkerSentence { s: number; e: number; t: string; sp?: string | null; w: [string, number, number, number][] }
 export interface Report {
   jobId: number; worker: string; state: 'progress' | 'done' | 'failed';
   /** index of the first sentence in this report: a repeated report (network retry) is recognised and not stored twice */
   fromIdx?: number; sentences?: WorkerSentence[];
   durationSec?: number; speechSec?: number; progressSec?: number; workSec?: number; language?: string; error?: string;
+  /** what the worker is doing: speakers (finding who speaks when, before the text) | text | paused */
+  phase?: string;
 }
 
 export const normalize = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
@@ -220,7 +227,7 @@ export function report(b: Report): { cancel: boolean; pause: boolean } {
       if (idx < have || !s?.t) return;
       const w = Array.isArray(s.w) ? s.w : [];
       words += w.length;
-      tx.insert(S).values({ transcriptId: t.id, idx, startMs: int(s.s), endMs: int(s.e), text: String(s.t), norm: normalize(String(s.t)), words: JSON.stringify(w) })
+      tx.insert(S).values({ transcriptId: t.id, idx, startMs: int(s.s), endMs: int(s.e), text: String(s.t), norm: normalize(String(s.t)), words: JSON.stringify(w), speaker: s.sp ? String(s.sp).slice(0, 16) : null })
         .onConflictDoNothing().run();
     });
     const now = Date.now();
@@ -239,7 +246,7 @@ export function report(b: Report): { cancel: boolean; pause: boolean } {
     tx.delete(Q).where(eq(Q.episodeId, t.episodeId)).run();
     return { cancel: false, pause: paused };
   });
-  noteWorker(b.worker, { state: b.state === 'progress' ? (out.pause ? 'paused' : 'working') : 'idle' });
+  noteWorker(b.worker, { state: b.state === 'progress' ? (out.pause ? 'paused' : b.phase === 'speakers' ? 'speakers' : 'working') : 'idle' });
   // three failures in a row are not three bad episodes, the worker itself is broken: stop before the whole archive fails
   if (b.state === 'failed') {
     const last = db().select({ s: T.status }).from(T).where(inArray(T.status, ['done', 'failed'])).orderBy(desc(T.finishedAt)).limit(3).all();
@@ -293,7 +300,7 @@ export function overview() {
   const leftSec = Math.max(0, totalSec - doneSec - curAudio);
 
   return {
-    paused: isPaused(), model: currentModel(), models: MODELS, workers: workers(), syncedAt: Number(getSetting('transcribe.syncedAt', '0')),
+    paused: isPaused(), model: currentModel(), models: MODELS, vad: currentVad(), speakers: speakersOn(), workers: workers(), syncedAt: Number(getSetting('transcribe.syncedAt', '0')),
     stats: {
       episodes: eps.length, done: done.length, failed: [...ts.values()].filter((t) => t.status === 'failed').length,
       totalSec, doneSec, workSec, speechSec, speed, etaSec: speed ? Math.round(leftSec / speed) : null,
@@ -341,6 +348,7 @@ export function loadTranscript(episodeId: string, range?: { fromMs?: number; toM
     episode: { id: episodeId, title: episode?.title ?? episodeId, show: episode?.showTitle ?? null, showSlug: episode?.showSlug ?? null, date: episode?.date ?? null, audioId: episode?.audioId ?? null, durationSec: t?.durationSec || episode?.durationSec || 0, extractedAt: episode?.highlightsAt ?? null, extractedBy: episode?.highlightsBy ?? null },
     transcript: t ? summary(t) : null,
     queued: !!d.select().from(Q).where(eq(Q.episodeId, episodeId)).get(),
+    speakerNames: speakerNames(episodeId),
     sentences,
     highlights: listHighlights(episodeId),
   };
@@ -428,4 +436,21 @@ export function markExtracted(u: User, episodeId: string, done = true) {
 export function retryFailed() {
   db().delete(T).where(eq(T.status, 'failed')).run();
   topUp();
+}
+
+// ---------- speakers ----------
+// The worker only knows voices as S1, S2 … (per episode, in the order they first speak). People give them names here.
+
+export function speakerNames(episodeId: string): Record<string, string> {
+  try { return JSON.parse(getSetting(`transcribe.speakers.${episodeId}`, '{}')) as Record<string, string>; } catch { return {}; }
+}
+
+/** An empty name takes the name away again. */
+export function nameSpeaker(episodeId: string, speaker: string, name: string) {
+  if (!/^S\d{1,3}$/.test(speaker)) throw new HttpError(400, 'Rečník má tvar S1, S2 …');
+  const all = speakerNames(episodeId);
+  const clean = name.trim().slice(0, 60);
+  if (clean) all[speaker] = clean; else delete all[speaker];
+  setSetting(`transcribe.speakers.${episodeId}`, JSON.stringify(all));
+  return all;
 }

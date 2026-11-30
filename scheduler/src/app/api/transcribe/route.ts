@@ -1,7 +1,7 @@
 // Prepisovňa: GET = the whole screen (archive list, queue, what is being transcribed, speed). ?sync=1 re-reads the CMS.
-// POST { action } = play | pause | model | add | remove | reorder | delete | retryFailed (needs "manage all").
+// POST { action } = play | pause | model | add | remove | reorder | delete | retryFailed | vad | speakers (needs "manage all").
 import { route, requireUser, HttpError } from '@/lib/auth';
-import { MODELS, deleteTranscript, dequeue, enqueue, overview, reorder, retryFailed, setSetting, syncIfStale } from '@/lib/transcribe';
+import { MODELS, VAD_MODES, deleteTranscript, dequeue, enqueue, overview, reorder, retryFailed, setSetting, syncIfStale } from '@/lib/transcribe';
 
 export const dynamic = 'force-dynamic';
 
@@ -17,7 +17,7 @@ export const GET = route(async (req) => {
 export const POST = route(async (req) => {
   const u = await requireUser(req);
   if (!u.manageAll) throw new HttpError(403, 'Prepisovňu ovláda len ten, kto upravuje všetko.');
-  const b = await req.json() as { action: string; episodeId?: string; ids?: string[]; model?: string };
+  const b = await req.json() as { action: string; episodeId?: string; ids?: string[]; model?: string; vad?: string; on?: boolean };
   switch (b.action) {
     case 'play': setSetting('transcribe.paused', '0'); break;
     case 'pause': setSetting('transcribe.paused', '1'); break;
@@ -30,6 +30,11 @@ export const POST = route(async (req) => {
     case 'reorder': reorder((b.ids ?? []).map(String)); break;
     case 'delete': deleteTranscript(String(b.episodeId)); break;
     case 'retryFailed': retryFailed(); break;
+    case 'vad':
+      if (!(VAD_MODES as readonly string[]).includes(String(b.vad))) throw new HttpError(400, 'Neznámy režim.');
+      setSetting('transcribe.vad', String(b.vad));
+      break;
+    case 'speakers': setSetting('transcribe.speakers', b.on ? '1' : '0'); break;
     default: throw new HttpError(400, 'Neznáma akcia.');
   }
   return Response.json({ ...overview(), syncError: null, canControl: true });

@@ -29,7 +29,7 @@ export const TRANSCRIPT_TOOLS: Tool[] = [
   },
   {
     name: 'get_transcript',
-    description: 'The transcript of one episode as sentences: { idx, startMs, endMs, at ("h:mm:ss"), text }. Long episodes: read in parts with fromMs/toMs. words=true adds every word as [text, startMs, endMs, confidence 0..100]. Much of an episode can be music: those parts have no sentences.',
+    description: 'The transcript of one episode as sentences: { idx, startMs, endMs, at ("h:mm:ss"), speaker, text }. speaker is a name someone gave, or S1, S2 … (voices in the order they first speak; missing when speaker detection did not run). Long episodes: read in parts with fromMs/toMs. words=true adds every word as [text, startMs, endMs, confidence 0..100]. Much of an episode can be music: those parts have no sentences.',
     inputSchema: { type: 'object', required: ['episodeId'], properties: { episodeId: str, fromMs: num, toMs: num, words: { type: 'boolean' } } },
     run: (_u, a) => {
       const t = loadTranscript(String(a.episodeId), { fromMs: a.fromMs != null ? Number(a.fromMs) : undefined, toMs: a.toMs != null ? Number(a.toMs) : undefined });
@@ -37,7 +37,7 @@ export const TRANSCRIPT_TOOLS: Tool[] = [
       return {
         episode: t.episode, transcript: t.transcript,
         highlights: t.highlights.map((h) => ({ id: h.id, startMs: h.startMs, endMs: h.endMs, kind: h.kind, status: h.status, tags: h.tags, text: h.text, note: h.note })),
-        sentences: t.sentences.map((s) => ({ idx: s.idx, startMs: s.startMs, endMs: s.endMs, at: clock(s.startMs), text: s.text, ...(a.words ? { words: s.words } : {}) })),
+        sentences: t.sentences.map((s) => ({ idx: s.idx, startMs: s.startMs, endMs: s.endMs, at: clock(s.startMs), ...(s.speaker ? { speaker: t.speakerNames[s.speaker] ?? s.speaker } : {}), text: s.text, ...(a.words ? { words: s.words } : {}) })),
       };
     },
   },

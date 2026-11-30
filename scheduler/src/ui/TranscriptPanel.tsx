@@ -7,29 +7,35 @@ import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faArrowUpRightFromSquare, faChartLine, faCheck, faDownload, faMinus, faPause, faPlay, faPlus, faStar } from '@fortawesome/free-solid-svg-icons';
 import { api } from './api';
 import { Drawer, SearchBox, Segmented, Select } from './controls';
-import { toast } from './dialogs';
+import { promptDialog, toast } from './dialogs';
 import { Card, Empty, ErrorBox, Loading, Meter, PageBar, Tile, cx } from './kit';
 import { HighlightItem } from './HighlightItem';
 import { useNav } from './nav';
 import { asset } from './cms/client';
 import {
-  EXPORTS, KINDS, clockMs, dayOf, downloadTranscript, hms, pct, speedOf, speedText,
+  EXPORTS, KINDS, clockMs, dayOf, downloadTranscript, hms, pct, speakerTone, speedOf, speedText,
   type HighlightKind, type Sentence, type TranscriptData,
 } from './transcripts';
 
 const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 
 /** One sentence. `pos` is only passed to the sentence being played, so the rest never re-render while audio runs. */
-const Line = memo(function Line({ s, dom, active, pos, selected, marked, onSeek, onPick }: {
+const Line = memo(function Line({ s, dom, active, pos, selected, marked, who, onSeek, onPick, onName }: {
   s: Sentence; dom: string; active: boolean; pos: number; selected: boolean; marked: boolean;
-  onSeek: (ms: number) => void; onPick: (idx: number, extend: boolean) => void;
+  /** the speaker's name, only on the first sentence of each turn (empty = same speaker as the line above) */
+  who: string;
+  onSeek: (ms: number) => void; onPick: (idx: number, extend: boolean) => void; onName: (speaker: string) => void;
 }) {
   return (
-    <div id={dom} className={cx('group flex items-start gap-2 px-2 py-1 rounded-md border-l-2', marked ? 'border-yellow-500' : 'border-transparent',
+    <div id={dom} className={cx('group flex items-start gap-2 px-2 py-1 rounded-md border-l-2', marked ? 'border-yellow-500' : 'border-transparent', who && 'mt-2',
       selected ? 'bg-red-900/30' : active ? 'bg-gray-700/70' : 'hover:bg-gray-700/30')}>
       <button type="button" onClick={() => onSeek(s.startMs)} title="Prehrať od tejto vety"
         className="w-14 flex-shrink-0 pt-0.5 text-left text-[11px] tabular-nums text-gray-500 hover:text-red-400">{clockMs(s.startMs)}</button>
       <div className={cx('flex-1 min-w-0 text-sm leading-relaxed', active ? 'text-gray-400' : 'text-gray-200')}>
+        {who && s.speaker && (
+          <button type="button" onClick={() => onName(s.speaker!)} title="Pomenovať rečníka"
+            className={cx('block text-[11px] font-semibold leading-4 hover:underline', speakerTone(s.speaker))}>{who}</button>
+        )}
         {active && s.words.length ? s.words.map((w, i) => (
           <span key={i} onClick={() => onSeek(w[1])}
             className={cx('cursor-pointer rounded px-0.5 -mx-0.5', pos >= w[1] && pos < w[2] ? 'bg-red-600 text-white' : pos >= w[2] ? 'text-white' : '')}>{w[0]}{' '}</span>
@@ -111,6 +117,14 @@ export function TranscriptPanel({ episodeId, atMs, inDrawer, onLoaded, onLeave }
       setSel(null); setNote(''); toast('Highlight uložený'); load();
     } catch (e) { toast((e as Error).message, 'err'); }
   };
+  // the worker only knows voices as S1, S2 …: a click on the label gives that voice a name for this episode
+  const names = useRef<Record<string, string>>({});
+  names.current = data?.speakerNames ?? {};
+  const nameSpeaker = useCallback(async (speaker: string) => {
+    const name = await promptDialog({ title: `Kto je Rečník ${speaker.slice(1)}?`, text: 'Meno platí pre túto epizódu. Prázdne meno ho zruší.', label: 'Meno', value: names.current[speaker] ?? '', confirmLabel: 'Uložiť' });
+    if (name === null) return;
+    try { await api(`/api/transcribe/${encodeURIComponent(episodeId)}`, { method: 'POST', json: { speaker, name } }); load(); } catch (e) { toast((e as Error).message, 'err'); }
+  }, [episodeId, load]);
   const markExtracted = async (done: boolean) => {
     try { await api('/api/transcribe/highlights', { method: 'POST', json: { episodeId, extracted: done } }); load(); } catch (e) { toast((e as Error).message, 'err'); }
   };
@@ -223,9 +237,10 @@ export function TranscriptPanel({ episodeId, atMs, inDrawer, onLoaded, onLeave }
             <div className="text-xs font-semibold text-white">Prepis</div>
             <SearchBox value={q} onChange={setQ} placeholder="Hľadať v prepise" className="ml-auto !py-1 w-56 max-w-full text-xs" />
           </div>
-          {shown.length ? shown.map((s) => (
+          {shown.length ? shown.map((s, i) => (
             <Line key={s.idx} s={s} dom={`${dom}-${s.idx}`} active={s.idx === activeIdx} pos={s.idx === activeIdx ? pos : 0}
-              selected={!!sel && s.idx >= sel.from && s.idx <= sel.to} marked={isMarked(s)} onSeek={seek} onPick={pick} />
+              who={s.speaker && s.speaker !== shown[i - 1]?.speaker ? (data.speakerNames[s.speaker] ?? `Rečník ${s.speaker.slice(1)}`) : ''}
+              selected={!!sel && s.idx >= sel.from && s.idx <= sel.to} marked={isMarked(s)} onSeek={seek} onPick={pick} onName={nameSpeaker} />
           )) : <Empty>Nič sa nenašlo.</Empty>}
         </div>
       )}

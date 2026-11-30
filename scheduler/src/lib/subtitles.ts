@@ -33,20 +33,21 @@ export function vtt(s: Sentence[]) {
   return `WEBVTT\n\n${s.map((x) => `${stamp(x.startMs, '.')} --> ${stamp(Math.max(x.endMs, x.startMs + 1), '.')}\n${x.text}\n`).join('\n')}`;
 }
 
-export function txt(s: Sentence[]) {
-  return s.map((x) => `[${stamp(x.startMs, '.').slice(0, 8)}] ${x.text}`).join('\n');
+export function txt(s: Sentence[], names: Record<string, string> = {}) {
+  return s.map((x) => `[${stamp(x.startMs, '.').slice(0, 8)}] ${x.speaker ? `${names[x.speaker] ?? x.speaker}: ` : ''}${x.text}`).join('\n');
 }
 
-export function exportTranscript(format: Format, data: { episode: unknown; transcript: unknown; sentences: Sentence[] }): { body: string; type: string; ext: string } {
+export function exportTranscript(format: Format, data: { episode: unknown; transcript: unknown; sentences: Sentence[]; speakerNames?: Record<string, string> }): { body: string; type: string; ext: string } {
   switch (format) {
     case 'srt-words': return { body: srtWords(data.sentences), type: 'application/x-subrip; charset=utf-8', ext: 'words.srt' };
     case 'srt-sentences': return { body: srtSentences(data.sentences), type: 'application/x-subrip; charset=utf-8', ext: 'srt' };
     case 'vtt': return { body: vtt(data.sentences), type: 'text/vtt; charset=utf-8', ext: 'vtt' };
-    case 'txt': return { body: txt(data.sentences), type: 'text/plain; charset=utf-8', ext: 'txt' };
+    case 'txt': return { body: txt(data.sentences, data.speakerNames), type: 'text/plain; charset=utf-8', ext: 'txt' };
     default: return {
       type: 'application/json; charset=utf-8', ext: 'json',
       // words: [text, startMs, endMs, confidence 0..100]
-      body: JSON.stringify({ episode: data.episode, transcript: data.transcript, sentences: data.sentences }),
+      // speaker: S1, S2 … per sentence; speakerNames maps them to the names people gave
+      body: JSON.stringify({ episode: data.episode, transcript: data.transcript, speakerNames: data.speakerNames ?? {}, sentences: data.sentences }),
     };
   }
 }

@@ -15,7 +15,7 @@ export interface QueueItem { episodeId: string; title: string; show: string | nu
 export interface ActiveJob extends TSummary { episodeId: string; title: string; show: string | null; last: { text: string; startMs: number }[] }
 export interface WorkerInfo { name: string; lastSeen: number; device: string; threads: number; state: string; online: boolean }
 export interface Overview {
-  paused: boolean; model: string; models: string[]; workers: WorkerInfo[]; syncedAt: number; syncError: string | null; canControl: boolean;
+  paused: boolean; model: string; models: string[]; vad: string; speakers: boolean; workers: WorkerInfo[]; syncedAt: number; syncError: string | null; canControl: boolean;
   stats: { episodes: number; done: number; failed: number; totalSec: number; doneSec: number; workSec: number; speechSec: number; speed: number | null; etaSec: number | null; words: number; highlights: number; extracted: number };
   active: ActiveJob[]; queue: QueueItem[];
   /** missing in the light answer (?light=1): the caller keeps the list it has */
@@ -34,7 +34,7 @@ export interface Highlight {
 }
 export interface TranscriptData {
   episode: { id: string; title: string; show: string | null; showSlug: string | null; date: string | null; audioId: string | null; durationSec: number; extractedAt: number | null; extractedBy: string | null };
-  transcript: TSummary | null; queued: boolean; sentences: Sentence[]; highlights: Highlight[];
+  transcript: TSummary | null; queued: boolean; speakerNames: Record<string, string>; sentences: Sentence[]; highlights: Highlight[];
 }
 export interface SearchHit { episodeId: string; title: string | null; show: string | null; date: string | null; idx: number; startMs: number; endMs: number; text: string }
 
@@ -56,6 +56,10 @@ export const stateOf = (s: string) => STATES.find((x) => x.value === s) ?? STATE
 export const isOpen = (h: { status: string }) => h.status === 'new' || h.status === 'approved';
 
 export const MODEL_LABEL: Record<string, string> = { 'large-v3-turbo': 'large-v3-turbo (rýchly)', 'large-v3': 'large-v3 (presnejší, 3× pomalší)' };
+export const VAD_LABEL: Record<string, string> = { sensitive: 'Reč: citlivo (aj cez hudbu)', strict: 'Reč: prísne (len čistá reč)', off: 'Reč: všetko (bez preskakovania)' };
+/** One colour per voice, so a dialogue reads at a glance. */
+export const SPEAKER_TONES = ['text-sky-300', 'text-amber-300', 'text-emerald-300', 'text-fuchsia-300', 'text-orange-300', 'text-teal-300', 'text-rose-300', 'text-indigo-300'];
+export const speakerTone = (s: string) => SPEAKER_TONES[(Math.max(1, Number(s.slice(1)) || 1) - 1) % SPEAKER_TONES.length];
 
 /** 3725 → "1:02:05", 185 → "3:05" */
 export const hms = (sec: number) => {

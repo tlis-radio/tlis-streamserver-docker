@@ -14,7 +14,7 @@ import { Badge, Card, DataTable, Empty, ErrorBox, Loading, Meter, PageBar, Stat,
 import { HighlightItem } from './HighlightItem';
 import { TranscriptDrawer } from './TranscriptPanel';
 import {
-  KINDS, MODEL_LABEL, STATES, clockMs, dayOf, hms, hours, isOpen, pct, span, speedOf, speedText,
+  KINDS, MODEL_LABEL, STATES, VAD_LABEL, clockMs, dayOf, hms, hours, isOpen, pct, span, speedOf, speedText,
   type ArchiveRow, type Highlight, type HighlightKind, type HighlightState, type Overview, type SearchHit,
 } from './transcripts';
 
@@ -37,7 +37,6 @@ export default function TranscriptsView() {
   const [hKind, setHKind] = useState<HighlightKind | 'all'>('all');
   const [hTag, setHTag] = useState('');
   const [hq, setHq] = useState('');
-  const [hMore, setHMore] = useState(false);
   const [hits, setHits] = useState<SearchHit[] | null>(null);
   const [drag, setDrag] = useState<string | null>(null);
   const sig = useRef('');
@@ -157,10 +156,13 @@ export default function TranscriptsView() {
       <PageBar title="Prepisovňa">
         <span className="flex items-center gap-1.5 text-xs text-gray-400" title={worker ? `${worker.name} · ${worker.device} · ${worker.threads} vlákna` : 'Kontajner transcribe sa ešte neozval'}>
           <span className={cx('w-2 h-2 rounded-full', worker?.online ? 'bg-green-500' : 'bg-gray-600')} />
-          {worker?.online ? `worker ${worker.state === 'working' ? 'pracuje' : worker.state === 'paused' ? 'stojí' : 'čaká'}` : 'worker offline'}
+          {worker?.online ? `worker ${worker.state === 'working' ? 'prepisuje' : worker.state === 'speakers' ? 'hľadá rečníkov' : worker.state === 'paused' ? 'stojí' : 'čaká'}` : 'worker offline'}
         </span>
         <Select small align="right" value={data.model} disabled={!can || busy} onChange={(m) => act({ action: 'model', model: m }, 'Model platí od ďalšej epizódy')}
           options={data.models.map((m) => ({ value: m, label: MODEL_LABEL[m] ?? m }))} />
+        <Select small align="right" value={data.vad} disabled={!can || busy} onChange={(v) => act({ action: 'vad', vad: v }, 'Platí od ďalšej epizódy')}
+          options={Object.keys(VAD_LABEL).map((v) => ({ value: v, label: VAD_LABEL[v] }))} />
+        <button className={data.speakers ? 'pill-on' : 'pill'} disabled={!can || busy} title="Rozpoznávať, kto hovorí (platí od ďalšej epizódy; prepis trvá o niečo dlhšie)" onClick={() => act({ action: 'speakers', on: !data.speakers })}>Rečníci</button>
         <button className="pill" title="Načítať zoznam epizód z CMS znova" onClick={() => load(true, true)}><FontAwesomeIcon icon={faArrowsRotate} /></button>
         <button className={data.paused ? 'btn-primary !py-1.5 !px-3 !text-xs' : 'btn'} disabled={!can || busy} onClick={() => act({ action: data.paused ? 'play' : 'pause' })}>
           <FontAwesomeIcon icon={data.paused ? faPlay : faPause} />{data.paused ? 'Spustiť' : 'Pozastaviť'}
@@ -178,8 +180,8 @@ export default function TranscriptsView() {
           sub={stats.doneSec ? `zvyšok hudba a ticho · ${stats.words.toLocaleString('sk-SK')} slov` : 'hudbu a ticho worker preskakuje'} />
       </Stats>
 
-      <Card title={`Highlighty (${hlCountOf('open')})`}
-        hint={`Najlepšie hlášky z prepisov. Klik otvorí prepis na tom mieste. Použité a zamietnuté sa nemažú, len tu nesvietia. Highlighty sú vybraté z ${stats.extracted} z ${stats.done} prepísaných epizód.`}
+      <Card flush title={`Highlighty (${hlCountOf('open')})`}
+        hint={`Klik rozbalí, ▶ otvorí prepis na tom mieste. Vybraté z ${stats.extracted} z ${stats.done} prepísaných epizód.`}
         actions={(
           <>
             <Segmented value={hState} onChange={setHState} options={[
@@ -191,14 +193,11 @@ export default function TranscriptsView() {
           </>
         )}>
         {highlights === null ? <Empty>Načítavam…</Empty> : hlShown.length ? (
-          <>
-            <div className="grid grid-cols-1 2xl:grid-cols-2 gap-1.5">
-              {hlShown.slice(0, hMore ? undefined : 6).map((h) => (
-                <HighlightItem key={h.id} h={h} showEpisode openTitle="Otvoriť prepis na tomto mieste" onOpen={() => setOpen({ id: h.episodeId, atMs: h.startMs })} onChanged={() => { loadHighlights(); load(false); }} />
-              ))}
-            </div>
-            {hlShown.length > 6 && <div className="text-center pt-2"><button className="btn-ghost" onClick={() => setHMore(!hMore)}>{hMore ? 'Zobraziť menej' : `Zobraziť všetky (${hlShown.length})`}</button></div>}
-          </>
+          <div className="max-h-[50vh] overflow-y-auto border-t border-gray-700">
+            {hlShown.map((h) => (
+              <HighlightItem key={h.id} h={h} compact showEpisode openTitle="Otvoriť prepis na tomto mieste" onOpen={() => setOpen({ id: h.episodeId, atMs: h.startMs })} onChanged={() => { loadHighlights(); load(false); }} />
+            ))}
+          </div>
         ) : <Empty>{highlights.length ? 'Tomuto filtru nič nezodpovedá.' : 'Zatiaľ žiadne. Otvor prepis a pri vete klikni na hviezdičku, alebo ich nechaj nájsť agenta cez MCP (search_transcripts, add_highlight).'}</Empty>}
       </Card>
 
