@@ -64,6 +64,10 @@ SENTENCE_MAX_WORDS = 60
 PIECE_SEC = 300  # how much audio whisper gets at a time (bounds memory; cut at a quiet moment)
 GAP_FILL_SEC = 6  # a silence in the text this long, inside a piece, is listened to again on its own
 GAP_PASSES = 2  # ...and what that leaves, once more
+GAP_MIN_WORDS = 4  # fewer words than this from a second listen are not kept
+GHOST_GAP_SEC = 3.0  # words this far from any other words stand alone
+# What whisper says when there is nothing to hear (music, silence): the closing lines of the subtitles it learnt from.
+GHOSTS = {"ďakujem", "ďakujem za pozornosť", "ďakujem za pozretie", "ďakujeme", "titulky", "ďakujem ďakujem"}
 ENDINGS = (".", "?", "!", "…")
 VOICE_MIN_SEC = 0.5  # shorter than this there is no voice to recognise: the sentence takes its neighbour's speaker
 VOICE_SEED_SEC = 1.5  # only sentences this long shape the voices; the short ones are assigned afterwards
@@ -275,6 +279,25 @@ class Voices:
         return out
 
 
+def without_ghosts(words):
+    """Drops a word or two standing alone in silence when it is one of the lines whisper invents over music."""
+    out, run = [], []
+
+    def close():
+        text = " ".join(w[0].strip() for w in run).lower().strip(" .!?,…")
+        if not (len(run) <= 3 and text in GHOSTS):
+            out.extend(run)
+
+    for w in words:
+        if run and w[1] - run[-1][2] >= GHOST_GAP_SEC:
+            close()
+            run = []
+        run.append(w)
+    if run:
+        close()
+    return out
+
+
 def pieces(audio):
     """Cuts the recording into pieces of about PIECE_SEC, each cut at the quietest moment near the mark (so not mid-word)."""
     n = len(audio)
@@ -425,6 +448,8 @@ def run(job):
                     tried.add((round(g0), round(g1)))
                     more, _ = listen(g0 + 0.1, g1 - 0.1)
                     more = [w for w in more if w[1] >= g0 and w[2] <= g1 + 0.5]
+                    if len(more) < GAP_MIN_WORDS:  # a word or two out of a long silence is whisper making things up
+                        more = []
                     found += len(more)
                     words.extend(more)
                 if found:
@@ -432,7 +457,7 @@ def run(job):
                 else:
                     break
             words.sort(key=lambda w: w[1])
-            for w in words:
+            for w in without_ghosts(words):
                 sentences.add(*w)
             state["progress"] = p1
             t1 = time.time()
