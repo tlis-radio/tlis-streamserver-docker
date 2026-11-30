@@ -58,6 +58,7 @@ IDLE_POLL = 15  # seconds between "anything to do?" when idle
 REPORT_EVERY = 10  # seconds between progress reports while working
 SENTENCE_GAP = 1.5  # a pause this long (seconds) ends a sentence
 SENTENCE_MAX_WORDS = 60
+PIECE_SEC = 300  # how much audio whisper gets at a time (bounds memory; cut at a quiet moment)
 ENDINGS = (".", "?", "!", "…")
 VOICE_MIN_SEC = 0.5  # shorter than this there is no voice to recognise: the sentence takes its neighbour's speaker
 VOICE_SEED_SEC = 1.5  # only sentences this long shape the voices; the short ones are assigned afterwards
@@ -235,6 +236,23 @@ class Voices:
         return out
 
 
+def pieces(audio):
+    """Cuts the recording into pieces of about PIECE_SEC, each cut at the quietest moment near the mark (so not mid-word)."""
+    n = len(audio)
+    step, around, win = int(PIECE_SEC * SAMPLE_RATE), int(10 * SAMPLE_RATE), int(0.3 * SAMPLE_RATE)
+    out, start = [], 0
+    while n - start > step + around:
+        lo = start + step - around
+        frames = audio[lo:lo + 2 * around]
+        k = len(frames) // win
+        energy = np.square(frames[:k * win]).reshape(k, win).mean(axis=1)
+        cut = lo + int(np.argmin(energy)) * win + win // 2
+        out.append((start, cut))
+        start = cut
+    out.append((start, n))
+    return out
+
+
 class Cancelled(Exception):
     pass
 
@@ -280,6 +298,7 @@ def run(job):
         audio = decode_audio(path, sampling_rate=SAMPLE_RATE)
         state["duration"] = len(audio) / SAMPLE_RATE
         log(f"downloaded {size / 1e6:.0f} MB, {state['duration'] / 60:.0f} min")
+        report("progress", phase="prepare")
 
         voices = None
         if want_speakers:
@@ -299,10 +318,8 @@ def run(job):
             options.update(vad_filter=True, vad_parameters=VAD[vad])
         else:  # everything goes to whisper; drop what it invents over long stretches without real speech
             options.update(vad_filter=False, hallucination_silence_threshold=2.0)
-        segments, info = model.transcribe(audio, **options)
-        state["speech"] = getattr(info, "duration_after_vad", info.duration)
         work += time.time() - t0
-        report("progress")
+        report("progress", phase="text")
 
         def take():
             """The finished sentences; each one's voice is measured on the way (the speakers are decided at the end)."""
@@ -320,25 +337,39 @@ def run(job):
         sentences = Sentences()
         last = time.time()
         tick = time.time()
-        for seg in segments:  # a generator: the work happens here, one segment at a time
-            now = time.time()
-            work += now - tick
-            for w in seg.words or []:
-                sentences.add(w.word, w.start, w.end, w.probability)
-            if not seg.words and seg.text.strip():
-                sentences.add(seg.text, seg.start, seg.end, 0)
-                sentences.flush()
-            state["progress"] = seg.end
-            if now - last >= REPORT_EVERY:
-                t1 = time.time()
-                batch = take()
-                work += time.time() - t1
-                ans = report("progress", batch)
-                while ans.get("pause"):  # paused in the UI: hold here, keep the job, keep saying we are alive
-                    time.sleep(REPORT_EVERY)
-                    ans = report("progress")
-                last = time.time()
+        language = options["language"]
+        # The recording goes to whisper a few minutes at a time. Whisper prepares its input for everything it is given
+        # at once, and an hour of continuous speech needs gigabytes for that; a piece needs next to nothing.
+        for a, b in pieces(audio):
+            offset = a / SAMPLE_RATE
+            segments, info = model.transcribe(audio[a:b], **options)
+            language = info.language or language
+            state["speech"] += getattr(info, "duration_after_vad", info.duration)
+            for seg in segments:  # a generator: the work happens here, one segment at a time
+                now = time.time()
+                work += now - tick
+                for w in seg.words or []:
+                    sentences.add(w.word, w.start + offset, w.end + offset, w.probability)
+                if not seg.words and seg.text.strip():
+                    sentences.add(seg.text, seg.start + offset, seg.end + offset, 0)
+                    sentences.flush()
+                state["progress"] = seg.end + offset
+                if now - last >= REPORT_EVERY:
+                    t1 = time.time()
+                    batch = take()
+                    work += time.time() - t1
+                    ans = report("progress", batch, phase="text")
+                    while ans.get("pause"):  # paused in the UI: hold here, keep the job, keep saying we are alive
+                        time.sleep(REPORT_EVERY)
+                        ans = report("progress", phase="paused")
+                    last = time.time()
+                tick = time.time()
+            work += time.time() - tick  # a piece without speech still took time (voice detection)
             tick = time.time()
+            state["progress"] = b / SAMPLE_RATE
+            if time.time() - last >= REPORT_EVERY:
+                report("progress", take(), phase="text")
+                last = time.time()
         sentences.flush()
         t1 = time.time()
         batch = take()
@@ -351,7 +382,7 @@ def run(job):
                 log("speaker detection failed, the transcript stays without speakers:", repr(e))
         work += time.time() - t1
         state["progress"] = state["duration"]
-        report("done", batch, language=info.language, **({"speakers": speakers} if speakers else {}))
+        report("done", batch, language=language, **({"speakers": speakers} if speakers else {}))
         speed = state["duration"] / work if work else 0
         log(f"job {job_id} done: {state['duration'] / 60:.0f} min of audio in {work / 60:.0f} min ({speed:.2f}x), speech {state['speech'] / 60:.0f} min")
 

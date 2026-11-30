@@ -7,7 +7,7 @@ import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faArrowUpRightFromSquare, faChartLine, faCheck, faDownload, faMinus, faPause, faPlay, faPlus, faStar } from '@fortawesome/free-solid-svg-icons';
 import { api } from './api';
 import { Drawer, SearchBox, Segmented, Select } from './controls';
-import { promptDialog, toast } from './dialogs';
+import { confirmDialog, promptDialog, toast } from './dialogs';
 import { Card, Empty, ErrorBox, Loading, Meter, PageBar, Tile, cx } from './kit';
 import { HighlightItem } from './HighlightItem';
 import { useNav } from './nav';
@@ -132,6 +132,14 @@ export function TranscriptPanel({ episodeId, atMs, inDrawer, onLoaded, onLeave }
     try { await api('/api/transcribe', { method: 'POST', json: { action: 'add', episodeId } }); toast('Pridané do fronty'); load(); } catch (e) { toast((e as Error).message, 'err'); }
   };
   const exportAs = (f: string) => downloadTranscript(episodeId, f).catch((e) => toast((e as Error).message, 'err'));
+  // the rarely used and the destructive: run it again, throw the transcript away, throw the episode's highlights away
+  const more = async (v: string) => {
+    if (v === 'again') return enqueue();
+    const what = v === 'delT' ? { action: 'delete', title: 'Zmazať prepis?', text: 'Text tejto epizódy sa zmaže. Highlighty ostanú a epizódu môžeš prepísať znova.' }
+      : { action: 'deleteHighlights', title: 'Zmazať všetky highlighty epizódy?', text: 'Zmažú sa všetky highlighty tejto epizódy, vrátane použitých a zamietnutých.' };
+    if (!await confirmDialog({ title: what.title, text: what.text, confirmLabel: 'Zmazať', danger: true })) return;
+    try { await api('/api/transcribe', { method: 'POST', json: { action: what.action, episodeId } }); toast('Zmazané'); load(); } catch (e) { toast((e as Error).message, 'err'); }
+  };
   const go = (r: Parameters<typeof nav.go>[0]) => { onLeave?.(); nav.go(r); };
 
   if (err && !data) return <ErrorBox>{err}</ErrorBox>;
@@ -154,6 +162,11 @@ export function TranscriptPanel({ episodeId, atMs, inDrawer, onLoaded, onLeave }
             <Select small align="right" label="Export" icon={faDownload} value={null} onChange={exportAs}
               options={EXPORTS.map((x) => ({ value: x.value, label: x.label, hint: x.hint }))} />
           )}
+          <Select small align="right" label="Viac" value={null} onChange={more} options={[
+            ...(data.queued ? [] : [{ value: 'again', label: t ? 'Prepísať znova' : 'Pridať do fronty', hint: 'podľa nastavení v hlavičke Prepisovne' }]),
+            ...(t ? [{ value: 'delT', label: 'Zmazať prepis', hint: 'highlighty ostanú' }] : []),
+            ...(highlights.length ? [{ value: 'delH', label: 'Zmazať highlighty epizódy', hint: `všetkých ${highlights.length}` }] : []),
+          ]} />
         </div>
       </div>
 

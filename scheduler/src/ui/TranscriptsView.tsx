@@ -156,7 +156,7 @@ export default function TranscriptsView() {
       <PageBar title="Prepisovňa">
         <span className="flex items-center gap-1.5 text-xs text-gray-400" title={worker ? `${worker.name} · ${worker.device} · ${worker.threads} vlákna` : 'Kontajner transcribe sa ešte neozval'}>
           <span className={cx('w-2 h-2 rounded-full', worker?.online ? 'bg-green-500' : 'bg-gray-600')} />
-          {worker?.online ? `worker ${worker.state === 'working' ? 'prepisuje' : worker.state === 'speakers' ? 'hľadá rečníkov' : worker.state === 'paused' ? 'stojí' : 'čaká'}` : 'worker offline'}
+          {worker?.online ? `worker ${worker.state === 'working' ? 'prepisuje' : worker.state === 'prepare' ? 'sa pripravuje' : worker.state === 'paused' ? 'stojí' : 'čaká'}` : 'worker offline'}
         </span>
         <Select small align="right" value={data.model} disabled={!can || busy} onChange={(m) => act({ action: 'model', model: m }, 'Model platí od ďalšej epizódy')}
           options={data.models.map((m) => ({ value: m, label: MODEL_LABEL[m] ?? m }))} />
@@ -204,24 +204,29 @@ export default function TranscriptsView() {
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-3 mb-3 items-start">
         <Card title="Práve sa prepisuje" hint={data.paused ? 'Pozastavené: worker drží rozrobenú epizódu a čaká.' : 'Jedna epizóda naraz, text pribúda priebežne.'}>
           {active.length ? active.map((a) => {
-            // before the text the worker finds out who speaks when: that phase has its own progress
+            // first it gets ready (download, decode, load the model), then the text is written
             const w = data.workers.find((x) => x.name === a.worker);
-            const sp = w?.state === 'speakers' && a.progressSec === 0 && !a.stalled;
+            const prep = !a.stalled && a.progressSec === 0 && (w?.state === 'prepare' || a.words === 0);
+            const done = pct(a.progressSec, a.durationSec);
+            const sp = speedOf(a);
+            // how long the rest of this episode takes at the pace so far
+            const left = sp && a.progressSec > 30 ? (a.durationSec - a.progressSec) / sp : null;
             return (
             <div key={a.episodeId} className="space-y-2.5">
               <button className="row-item" onClick={() => setOpen({ id: a.episodeId })}>
                 <div className="min-w-0 flex-1">
                   <div className="text-sm font-medium text-white truncate">{a.title}</div>
                   <div className="text-xs text-gray-400 truncate">{[a.show, a.model, a.worker].filter(Boolean).join(' · ')}</div>
-                  <Meter pct={sp ? w?.pct ?? 0 : pct(a.progressSec, a.durationSec)} tone={a.stalled ? 'gray' : sp ? 'blue' : data.paused ? 'yellow' : 'red'} className="mt-1.5" />
+                  {/* blue while it gets ready (no percentage yet), red once the text is being written */}
+                  <Meter pct={prep ? 100 : done} tone={a.stalled ? 'gray' : prep ? 'blue' : data.paused ? 'yellow' : 'red'} className={cx('mt-1.5', prep && 'animate-pulse')} />
                 </div>
-                <div className="text-sm font-bold text-white tabular-nums flex-shrink-0">{sp ? `rečníci ${w?.pct ?? 0} %` : `${pct(a.progressSec, a.durationSec)} %`}</div>
+                <div className="text-sm font-bold text-white tabular-nums flex-shrink-0">{prep ? 'príprava' : `${done} %`}</div>
               </button>
               <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-                <Tile label={sp ? 'Fáza 1 z 2' : 'V nahrávke'} value={sp ? `Rečníci ${w?.pct ?? 0} %` : `${hms(a.progressSec)} / ${hms(a.durationSec)}`} sub={sp ? 'kto kedy hovorí, potom text' : undefined} tone={sp ? 'blue' : 'white'} />
-                <Tile label="Pracuje" value={hms(a.workSec)} sub={a.stalled ? 'worker neodpovedá' : data.paused ? 'pozastavené' : undefined} tone={a.stalled ? 'red' : 'white'} />
-                <Tile label="Rýchlosť" value={sp ? '—' : speedText(speedOf(a))} sub={sp ? 'zmeria sa pri prepise' : undefined} />
-                <Tile label="Reč" value={sp ? '—' : a.durationSec ? `${pct(a.speechSec, a.durationSec)} %` : '—'} sub={`${a.words.toLocaleString('sk-SK')} slov`} />
+                <Tile label="Fáza" value={prep ? 'Príprava' : `Prepis ${done} %`} sub={prep ? 'sťahuje zvuk a načítava model' : `${hms(a.progressSec)} z ${hms(a.durationSec)}`} tone={prep ? 'blue' : 'white'} />
+                <Tile label="Zostáva" value={a.stalled ? '—' : left != null ? `~ ${span(left)}` : 'počíta sa…'} sub={a.stalled ? 'worker neodpovedá' : data.paused ? 'pozastavené' : undefined} tone={a.stalled ? 'red' : 'white'} />
+                <Tile label="Rýchlosť" value={speedText(speedOf(a))} sub={`pracuje ${hms(a.workSec)}`} />
+                <Tile label="Reč" value={a.progressSec ? `${pct(a.speechSec, a.progressSec)} %` : '—'} sub={`${a.words.toLocaleString('sk-SK')} slov`} />
               </div>
               {a.last.length > 0 && (
                 <div className="bg-gray-900/60 rounded-lg p-2.5 space-y-1">

@@ -1,7 +1,7 @@
 // Prepisovňa: GET = the whole screen (archive list, queue, what is being transcribed, speed). ?sync=1 re-reads the CMS.
-// POST { action } = play | pause | model | add | remove | reorder | delete | retryFailed | vad | speakers (needs "manage all").
+// POST { action } = play | pause | model | add | remove | reorder | delete | retryFailed | deleteHighlights | vad | speakers (needs "manage all").
 import { route, requireUser, HttpError } from '@/lib/auth';
-import { MODELS, VAD_MODES, deleteTranscript, dequeue, enqueue, overview, reorder, retryFailed, setSetting, syncIfStale } from '@/lib/transcribe';
+import { MODELS, VAD_MODES, deleteHighlights, deleteTranscript, dequeue, enqueue, overview, reorder, retryFailed, setSetting, syncIfStale } from '@/lib/transcribe';
 
 export const dynamic = 'force-dynamic';
 
@@ -30,6 +30,7 @@ export const POST = route(async (req) => {
     case 'reorder': reorder((b.ids ?? []).map(String)); break;
     case 'delete': deleteTranscript(String(b.episodeId)); break;
     case 'retryFailed': retryFailed(); break;
+    case 'deleteHighlights': deleteHighlights(String(b.episodeId)); break;
     case 'vad':
       if (!(VAD_MODES as readonly string[]).includes(String(b.vad))) throw new HttpError(400, 'Neznámy režim.');
       setSetting('transcribe.vad', String(b.vad));

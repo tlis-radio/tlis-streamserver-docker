@@ -190,6 +190,20 @@ export interface Job { jobId: number; episodeId: string; title: string; model: s
 export function claim(worker: string, info: { device?: string; threads?: number }): Job | null {
   noteWorker(worker, { device: String(info.device ?? 'cpu'), threads: Number(info.threads) || 0, state: 'idle' });
   if (isPaused()) return null;
+  // A worker that asks for a job while "its" episode is still marked as running has died on it (out of memory, most
+  // likely) and was restarted. It gets the episode again, but not forever: the third time the episode is given up.
+  const died = db().select().from(T).where(and(eq(T.status, 'running'), eq(T.worker, worker))).get();
+  if (died) {
+    const key = `transcribe.crashes.${died.episodeId}`;
+    const n = Number(getSetting(key, '0')) + 1;
+    setSetting(key, String(n >= 3 ? 0 : n));
+    if (n >= 3) {
+      db().update(T).set({ status: 'failed', finishedAt: Date.now(), error: 'Worker na tejto epizóde trikrát spadol (pravdepodobne mu došla pamäť).' }).where(eq(T.id, died.id)).run();
+      db().delete(Q).where(eq(Q.episodeId, died.episodeId)).run();
+      pauseIfBroken();
+      if (isPaused()) return null;
+    }
+  }
   topUp();
   const model = currentModel();
   const parallel = Math.max(1, Number(getSetting('transcribe.parallel', '1')) || 1);
@@ -272,13 +286,9 @@ export function report(b: Report): { cancel: boolean; pause: boolean } {
     tx.delete(Q).where(eq(Q.episodeId, t.episodeId)).run();
     return { cancel: false, pause: paused };
   });
-  const speakers = b.state === 'progress' && !out.pause && b.phase === 'speakers';
-  noteWorker(b.worker, { state: b.state === 'progress' ? (out.pause ? 'paused' : speakers ? 'speakers' : 'working') : 'idle', pct: speakers ? Math.max(0, Math.min(100, Math.round(Number(b.phasePct) || 0))) : 0 });
-  // three failures in a row are not three bad episodes, the worker itself is broken: stop before the whole archive fails
-  if (b.state === 'failed') {
-    const last = db().select({ s: T.status }).from(T).where(inArray(T.status, ['done', 'failed'])).orderBy(desc(T.finishedAt)).limit(3).all();
-    if (last.length === 3 && last.every((x) => x.s === 'failed')) setSetting('transcribe.paused', '1');
-  }
+  noteWorker(b.worker, { state: b.state !== 'progress' ? 'idle' : out.pause ? 'paused' : b.phase === 'prepare' ? 'prepare' : 'working', pct: 0 });
+  if (b.state === 'failed') pauseIfBroken();
+  if (b.state === 'done') { const t = db().select({ e: T.episodeId }).from(T).where(eq(T.id, Number(b.jobId))).get(); if (t) setSetting(`transcribe.crashes.${t.e}`, '0'); }
   if (b.state !== 'progress') topUp();
   return out;
 }
@@ -496,4 +506,17 @@ export function sentenceShapes() {
   return db().select({
     episodeId: T.episodeId, firstMs: sql<number>`min(${S.startMs})`, sentences: sql<number>`count(*)`, speakers: sql<number>`count(distinct ${S.speaker})`,
   }).from(S).innerJoin(T, eq(S.transcriptId, T.id)).groupBy(T.episodeId).all();
+}
+
+/** Three failures in a row are not three bad episodes, the worker itself is broken: stop before the whole archive fails. */
+function pauseIfBroken() {
+  const last = db().select({ s: T.status }).from(T).where(inArray(T.status, ['done', 'failed'])).orderBy(desc(T.finishedAt)).limit(3).all();
+  if (last.length === 3 && last.every((x) => x.s === 'failed')) setSetting('transcribe.paused', '1');
+}
+
+/** Every highlight of one episode goes away (the episode is then no longer marked as gone through). */
+export function deleteHighlights(episodeId: string) {
+  const n = db().delete(H).where(eq(H.episodeId, episodeId)).run().changes;
+  db().update(E).set({ highlightsAt: null, highlightsBy: null }).where(eq(E.id, episodeId)).run();
+  return n;
 }

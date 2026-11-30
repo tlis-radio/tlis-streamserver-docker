@@ -139,7 +139,7 @@ export const Badge = ({ tone = 'gray', title, children }: { tone?: Tone; title?:
 );
 
 export const Meter = ({ pct, tone = 'red', className }: { pct: number; tone?: Tone; className?: string }) => (
-  <div className={cx('w-full bg-gray-600/60 h-1 rounded-full overflow-hidden', className)}>
+  <div className={cx('w-full bg-gray-900/70 h-1 rounded-full overflow-hidden', className)}>
     <div className={cx('h-full rounded-full', FILL[tone])} style={{ width: `${Math.max(0, Math.min(100, pct))}%` }} />
   </div>
 );
