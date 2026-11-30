@@ -23,7 +23,8 @@ export type Resource = { name: string; kind: string; status: string; url: string
  * What the backup tool's own log says about its last run. `okAt` = when the last copy finished without an error (null
  * when the log has no such line, or carries no dates); `problem` = an error line that came after it.
  */
-export type Backup = { okAt: number | null; ok: boolean; problem: string | null; note: string | null };
+/** `unknown` = the log could not be read at all (so nothing can be said, good or bad). */
+export type Backup = { okAt: number | null; ok: boolean; problem: string | null; note: string | null; unknown?: boolean };
 export type HostResources = { configured: boolean; error: string | null; resources: Resource[]; backup?: Backup | null };
 
 /**
@@ -34,7 +35,7 @@ export type HostResources = { configured: boolean; error: string | null; resourc
 async function lastBackup(url: string, token: string, uuid: string): Promise<Backup> {
   try {
     const r = await fetch(`${url}/api/v1/applications/${uuid}/logs?lines=400`, { headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' }, signal: AbortSignal.timeout(5000), cache: 'no-store' });
-    if (!r.ok) return { okAt: null, ok: false, problem: null, note: `Coolify nedal log zálohovania (HTTP ${r.status}).` };
+    if (!r.ok) return { okAt: null, ok: false, problem: null, unknown: true, note: `Coolify nedal kurátorovi log zálohovania (HTTP ${r.status}): jeho API token na to nemá právo.` };
     const body = await r.json() as { logs?: unknown };
     const lines = String(typeof body.logs === 'string' ? body.logs : '').split('\n');
     const stamp = (line: string) => { const m = /(\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:\.\d+)?Z?)/.exec(line); const t = m ? Date.parse(m[1].replace(' ', 'T')) : NaN; return Number.isFinite(t) ? t : null; };
@@ -45,7 +46,7 @@ async function lastBackup(url: string, token: string, uuid: string): Promise<Bac
     const okAt = stamp(lines[okLine]);
     return { okAt, ok: true, problem, note: okAt ? null : 'Log zálohovania neuvádza čas, vieme len, že posledný beh skončil bez chyby.' };
   } catch (e) {
-    return { okAt: null, ok: false, problem: null, note: `Log zálohovania sa nepodarilo prečítať: ${(e as Error).message}` };
+    return { okAt: null, ok: false, problem: null, unknown: true, note: `Log zálohovania sa nepodarilo prečítať: ${(e as Error).message}` };
   }
 }
 type Raw = { name?: string; type?: string; status?: string; fqdn?: string | null; uuid?: string; git_repository?: string | null; git_branch?: string | null; docker_registry_image_name?: string | null; image?: string | null; updated_at?: string | null };

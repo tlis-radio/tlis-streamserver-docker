@@ -23,7 +23,7 @@ type LogEntry = { seq: number; at: number; container: string; link: LinkId; out:
 type Resource = { name: string; kind: string; status: string; url: string | null; uuid: string | null; source: string | null; updatedAt: string | null };
 const sameName = (a?: string, b?: string) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
 const resourceHealth = (status: string): Health => (status.startsWith('running') ? (status.includes('unhealthy') ? 'bad' : 'ok') : status.startsWith('exited') || status.startsWith('degraded') ? 'bad' : 'unknown');
-type Backup = { okAt: number | null; ok: boolean; problem: string | null; note: string | null };
+type Backup = { okAt: number | null; ok: boolean; problem: string | null; note: string | null; unknown?: boolean };
 type Infra = { configured: boolean; error: string | null; resources: Resource[]; backup?: Backup | null };
 /** a backup older than this is a problem worth a red line */
 const BACKUP_OLD = 8 * 86_400_000;
@@ -147,7 +147,7 @@ export default function DiagView() {
         case 'agents': return recently('agent') ? 'ok' : 'idle';
         // paused or nothing to do is quiet, not broken; a job nobody is working on is
         case 'transcribe': return !tr ? 'unknown' : worker ? (tr.paused && !job ? 'idle' : 'ok') : tr.paused ? 'idle' : 'bad';
-        case 'backup': { const res = resourceOf(nd); const b = infra?.backup; return res && resourceHealth(res.status) === 'bad' ? 'bad' : !b ? (res ? resourceHealth(res.status) : 'unknown') : b.problem || (b.okAt && now - b.okAt > BACKUP_OLD) || !b.ok ? 'bad' : 'ok'; }
+        case 'backup': { const res = resourceOf(nd); const b = infra?.backup; return res && resourceHealth(res.status) === 'bad' ? 'bad' : !b || b.unknown ? (res ? resourceHealth(res.status) : 'unknown') : b.problem || (b.okAt && now - b.okAt > BACKUP_OLD) || !b.ok ? 'bad' : 'ok'; }
         case 'backup-store': { const b = infra?.backup; return !b?.okAt ? 'unknown' : now - b.okAt > BACKUP_OLD ? 'bad' : 'ok'; }
         default: { const res = resourceOf(nd); return res ? resourceHealth(res.status) : 'unknown'; }
       }
@@ -160,7 +160,7 @@ export default function DiagView() {
       if (nd.id === 'website' && status?.site.ok) return `${status.site.ms} ms`;
       if (nd.id === 'studio' && status?.live) return 'naživo';
       if (nd.id === 'transcribe' && tr) return job ? `${pct(job.progressSec, job.durationSec)} %` : tr.paused ? 'pauza' : worker ? 'čaká' : 'offline';
-      if (nd.id === 'data' && tr?.stats.episodes) return `${tr.stats.done}/${tr.stats.episodes} prepisov`;
+      if (nd.id === 'data' && tr?.stats.episodes) return `${tr.stats.done}/${tr.stats.episodes}`;
       if ((nd.id === 'backup' || nd.id === 'backup-store') && infra?.backup?.okAt) return new Date(infra.backup.okAt).toLocaleDateString('sk-SK', { day: 'numeric', month: 'numeric', year: now - infra.backup.okAt > 300 * 86_400_000 ? 'numeric' : undefined });
       return undefined;
     };
@@ -381,7 +381,7 @@ function Side({ picked, setPicked, r, status, infra, tr, now, origin, listeners,
         )}
         {(nd.id === 'backup' || nd.id === 'backup-store') && (
           <Section title="Posledná záloha">
-            {!infra?.backup ? <div className="text-xs text-gray-500">Nevieme: kurátor nemá prístup k logu zálohovania (Coolify API).</div> : (
+            {!infra?.backup || infra.backup.unknown ? <div className="text-xs text-gray-500">Nevieme. {infra?.backup?.note ?? 'Kurátor nemá prístup k logu zálohovania (Coolify API).'}</div> : (
               <>
                 <div className={cx('text-xs', infra.backup.okAt && now - infra.backup.okAt > BACKUP_OLD ? 'text-red-300' : 'text-gray-200')}>
                   {infra.backup.okAt ? `${new Date(infra.backup.okAt).toLocaleString('sk-SK')} (${ago(infra.backup.okAt, now)})` : infra.backup.ok ? 'Posledný beh skončil bez chyby, čas log neuvádza.' : 'V logu nie je žiadna dokončená záloha.'}
@@ -479,7 +479,7 @@ function Side({ picked, setPicked, r, status, infra, tr, now, origin, listeners,
       <Section title="Ostatné na serveri">
         <div className="text-xs text-gray-400 leading-relaxed">
           {!infra ? '…' : !infra.configured ? 'Mapa ukazuje len služby rádia. Ostatné kontajnery na vs03 sa pridajú, keď kurátor dostane COOLIFY_API_URL a COOLIFY_API_TOKEN (token len na čítanie).'
-            : infra.error ? <span className="text-red-300">Coolify: {infra.error}</span> : `${infra.resources.length} zdrojov z Coolify je na mape pod službami rádia.`}
+            : infra.error ? <span className="text-red-300">Coolify: {infra.error}</span> : `Coolify hlási ${infra.resources.length} zdrojov; tie, ktoré mapa nepozná, sú v rade úplne dole.`}
         </div>
       </Section>
     </>

@@ -45,7 +45,7 @@ export interface InfraNode {
 }
 
 // the grid: boxes are 200 x 58, columns 280 apart, rows 130 apart
-const COL = { left: 0, c1: 300, c2: 580, c3: 860, c4: 1140, right: 1500, right2: 1780, right3: 2060 };
+const COL = { left: 0, c1: 300, c2: 580, c3: 860, c4: 1140, right: 1500, right2: 1780 };
 const ROW = (i: number) => 40 + i * 130;
 
 export const NODES: InfraNode[] = [
@@ -145,11 +145,11 @@ export const NODES: InfraNode[] = [
     about: 'Stav bota: pesničky zahrané počas dňa, denné snímky epizód, blacklist, hlášky a ich autori. Na tom istom volume sú fotky k hláškam.',
   },
   {
-    id: 'backup', label: 'Zálohovanie', kind: 'container', host: 'vs03', coolify: 'tlis-backup-tool', role: 'tlis-backup-tool', x: COL.c4, y: ROW(5),
+    id: 'backup', label: 'Zálohovanie', kind: 'container', host: 'vs03', coolify: 'tlis-backup-tool', role: 'tlis-backup-tool', x: COL.c4, y: ROW(6),
     about: 'Kopíruje dáta CMS (databázu, nahraté súbory, rozšírenia) cez WireGuard a rsync na Zvonov server a výsledok hlási na Discord.',
   },
   {
-    id: 'backup-store', label: 'Zálohy CMS', kind: 'volume', host: 'zvon', role: 'kópia dát Directusu', x: COL.right, y: ROW(5),
+    id: 'backup-store', label: 'Zálohy CMS', kind: 'volume', host: 'zvon', role: 'kópia dát Directusu', x: COL.right, y: ROW(6),
     about: 'Sem zálohovací nástroj kopíruje dáta CMS. Čo presne tam beží a koľko verzií sa drží, zatiaľ nevieme.',
   },
   {
@@ -179,7 +179,7 @@ export const NODES: InfraNode[] = [
     about: 'Vektorová databáza: embeddingy zvuku a textu archívu. Zatiaľ sa nikde neukladajú.',
   },
   {
-    id: 'ynet-reco', label: 'Odporúčania', kind: 'container', host: 'ynet', role: 'odporúčací systém', planned: true, x: COL.right3, y: ROW(3),
+    id: 'ynet-reco', label: 'Odporúčania', kind: 'container', host: 'ynet', role: 'odporúčací systém', planned: true, x: COL.right2, y: ROW(4),
     about: 'Odporúčanie epizód a segmentov nad embeddingmi. Plánované.',
   },
 ];
@@ -229,7 +229,7 @@ export const EDGES: InfraEdge[] = [
   { id: 'ralley-cms', from: 'ralley', to: 'cms', kind: 'static', route: 'v', a: 40, b: 40, label: 'prihlásenie', about: 'Hráči sa prihlasujú účtom z CMS.' },
   { id: 'ralley-db', from: 'ralley', to: 'ralley-db', kind: 'static', route: 'v', label: 'stav hry', about: 'Stav hry na vlastnom volume.' },
   { id: 'ynet-embed', from: 'ynet-worker', to: 'ynet-embed', kind: 'static', planned: true, route: 'h', label: 'ukladá', about: 'Plánované: embeddingy archívu.' },
-  { id: 'ynet-reco', from: 'ynet-reco', to: 'ynet-embed', kind: 'static', planned: true, route: 'h', label: 'číta', about: 'Plánované: odporúčania nad embeddingmi.' },
+  { id: 'ynet-reco', from: 'ynet-reco', to: 'ynet-embed', kind: 'static', planned: true, route: 'v', label: 'číta', about: 'Plánované: odporúčania nad embeddingmi.' },
 ];
 
 export const address = (text: string | undefined, origin: string) => text?.replace('{origin}', origin);
