@@ -19,7 +19,7 @@ Environment:
     MODEL_DIR      where whisper models are cached (default /models, a volume)
     DIAR_THRESHOLD how alike two groups of sentences must be to be merged while sorting out the voices (default 0.15, on
                    embeddings with the recording's mean taken away; higher = more speakers)
-    DIAR_SAME      two voices whose raw embeddings are this alike are one person after all (default 0.98; lower = fewer speakers)
+    DIAR_SAME      two voices whose raw embeddings are this alike are one person after all (default 0.955; lower = fewer speakers)
 
 The job says how to work (set in the curator's UI, or per episode):
     vad       sensitive (default) | strict | off: how eagerly music and silence are skipped. Speech over a music bed
@@ -54,7 +54,7 @@ BEAM = int(os.environ.get("BEAM_SIZE", "5"))
 MODEL_DIR = os.environ.get("MODEL_DIR", "/models")
 DIAR_EMBEDDING = os.environ.get("DIAR_EMBEDDING", "/opt/diar/embedding.onnx")
 DIAR_THRESHOLD = float(os.environ.get("DIAR_THRESHOLD", "0.15"))
-DIAR_SAME = float(os.environ.get("DIAR_SAME", "0.98"))
+DIAR_SAME = float(os.environ.get("DIAR_SAME", "0.955"))
 
 SAMPLE_RATE = 16000
 IDLE_POLL = 15  # seconds between "anything to do?" when idle
@@ -62,6 +62,8 @@ REPORT_EVERY = 10  # seconds between progress reports while working
 SENTENCE_GAP = 1.5  # a pause this long (seconds) ends a sentence
 SENTENCE_MAX_WORDS = 60
 PIECE_SEC = 300  # how much audio whisper gets at a time (bounds memory; cut at a quiet moment)
+GAP_FILL_SEC = 6  # a silence in the text this long, inside a piece, is listened to again on its own
+GAP_PASSES = 2  # ...and what that leaves, once more
 ENDINGS = (".", "?", "!", "…")
 VOICE_MIN_SEC = 0.5  # shorter than this there is no voice to recognise: the sentence takes its neighbour's speaker
 VOICE_SEED_SEC = 1.5  # only sentences this long shape the voices; the short ones are assigned afterwards
@@ -377,36 +379,68 @@ def run(job):
         language = options["language"]
         # The recording goes to whisper a few minutes at a time. Whisper prepares its input for everything it is given
         # at once, and an hour of continuous speech needs gigabytes for that; a piece needs next to nothing.
-        for a, b in pieces(audio):
-            offset = a / SAMPLE_RATE
-            segments, info = model.transcribe(audio[a:b], **options)
+        def listen(start, end):
+            """The words spoken in audio[start:end] (seconds), in the recording's own time, and how much of it was speech."""
+            nonlocal work, tick, last, language
+            words = []
+            segments, info = model.transcribe(audio[int(start * SAMPLE_RATE):int(end * SAMPLE_RATE)], **options)
             language = info.language or language
-            state["speech"] += getattr(info, "duration_after_vad", info.duration)
             for seg in segments:  # a generator: the work happens here, one segment at a time
                 now = time.time()
                 work += now - tick
-                for w in seg.words or []:
-                    sentences.add(w.word, w.start + offset, w.end + offset, w.probability)
-                if not seg.words and seg.text.strip():
-                    sentences.add(seg.text, seg.start + offset, seg.end + offset, 0)
-                    sentences.flush()
-                state["progress"] = seg.end + offset
+                tick = now
+                if seg.words:
+                    words.extend((w.word, w.start + start, w.end + start, w.probability) for w in seg.words)
+                elif seg.text.strip():
+                    words.append((seg.text, seg.start + start, seg.end + start, 0))
+                state["progress"] = max(state["progress"], seg.end + start)
                 if now - last >= REPORT_EVERY:
-                    t1 = time.time()
-                    batch = take()
-                    work += time.time() - t1
-                    ans = report("progress", batch, phase="text")
+                    ans = report("progress", phase="text")
                     while ans.get("pause"):  # paused in the UI: hold here, keep the job, keep saying we are alive
                         time.sleep(REPORT_EVERY)
                         ans = report("progress", phase="paused")
                     last = time.time()
-                tick = time.time()
-            work += time.time() - tick  # a piece without speech still took time (voice detection)
+                    tick = time.time()
+            work += time.time() - tick  # a stretch without speech still took time (voice detection)
             tick = time.time()
-            state["progress"] = b / SAMPLE_RATE
-            if time.time() - last >= REPORT_EVERY:
-                report("progress", take(), phase="text")
-                last = time.time()
+            return words, getattr(info, "duration_after_vad", info.duration)
+
+        for a, b in pieces(audio):
+            p0, p1 = a / SAMPLE_RATE, b / SAMPLE_RATE
+            words, speech = listen(p0, p1)
+            state["speech"] += speech
+            # Whisper works in 30-second windows and now and then gives up on the rest of one: after a jingle it
+            # skipped 25 seconds of a host talking over music, although the same seconds on their own came out
+            # complete. So every silence in the text that is long enough is listened to once more, by itself.
+            tried = set()
+            for _ in range(GAP_PASSES):
+                words.sort(key=lambda w: w[1])
+                marks = [p0] + [t for w in words for t in (w[1], w[2])] + [p1]
+                gaps = [(marks[i], marks[i + 1]) for i in range(0, len(marks), 2) if marks[i + 1] - marks[i] >= GAP_FILL_SEC]
+                gaps = [g for g in gaps if (round(g[0]), round(g[1])) not in tried]
+                if not gaps:
+                    break
+                found = 0
+                for g0, g1 in gaps:
+                    tried.add((round(g0), round(g1)))
+                    more, _ = listen(g0 + 0.1, g1 - 0.1)
+                    more = [w for w in more if w[1] >= g0 and w[2] <= g1 + 0.5]
+                    found += len(more)
+                    words.extend(more)
+                if found:
+                    log(f"filled {found} words into {len(gaps)} gap(s) of {p0 / 60:.0f}-{p1 / 60:.0f} min")
+                else:
+                    break
+            words.sort(key=lambda w: w[1])
+            for w in words:
+                sentences.add(*w)
+            state["progress"] = p1
+            t1 = time.time()
+            batch = take()
+            work += time.time() - t1
+            tick = time.time()
+            report("progress", batch, phase="text")
+            last = time.time()
         sentences.flush()
         t1 = time.time()
         batch = take()
