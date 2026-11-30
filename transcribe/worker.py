@@ -72,6 +72,8 @@ ENDINGS = (".", "?", "!", "…")
 VOICE_MIN_SEC = 0.5  # shorter than this there is no voice to recognise: the sentence takes its neighbour's speaker
 VOICE_SEED_SEC = 1.5  # only sentences this long shape the voices; the short ones are assigned afterwards
 VOICE_MAX_SEC = 20.0  # the start of a long sentence is enough
+VOICE_UNSURE = 0.25  # how much better the best voice must fit than the second for a lone sentence to keep its speaker
+VOICE_UNSURE_SEC = 5.0  # ...and only sentences shorter than this are doubted
 VOICE_MIN_TOTAL = 8.0  # a "voice" that speaks less than this in total is noise: merged into the nearest real one
 
 VAD = {
@@ -267,7 +269,22 @@ class Voices:
             c = sum(sums[k] for k in real if same[k] == p)
             voices.append(c / np.linalg.norm(c))
         voices = np.stack(voices)
-        labels = [int(np.argmax(voices @ centred(e))) if e is not None else None for _, e in self.items]
+        labels, sure = [], []
+        for _, e in self.items:
+            if e is None:
+                labels.append(None)
+                sure.append(0.0)
+                continue
+            score = np.sort(voices @ centred(e))
+            labels.append(int(np.argmax(voices @ centred(e))))
+            sure.append(float(score[-1] - score[-2]) if len(score) > 1 else 1.0)
+        # One short sentence given to someone else in the middle of a person's turn, on a thin margin, is far more
+        # often a wrong guess than a real interruption: it goes to the speaker around it.
+        for i in range(1, n - 1):
+            around = labels[i - 1]
+            if (around is not None and around == labels[i + 1] and labels[i] is not None and labels[i] != around
+                    and self.items[i][0] < VOICE_UNSURE_SEC and sure[i] < VOICE_UNSURE):
+                labels[i] = around
         # a sentence too short to recognise takes the speaker of the sentence before it (or after, at the start)
         for i in range(1, n):
             if labels[i] is None:
