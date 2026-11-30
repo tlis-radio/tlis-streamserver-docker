@@ -18,7 +18,7 @@ RUN useradd --create-home --uid 1000 worker && mkdir -p /models && chown worker:
 WORKDIR /app
 COPY worker.py .
 # fails the build, not the deploy, if a dependency does not import or the speaker model does not load
-RUN python -c "import numpy as np, worker; v = worker.Voices(np.random.default_rng(0).standard_normal(16000 * 6).astype(np.float32) * 0.1); v.add(0, 3000); v.add(3000, 6000); p = worker.pieces(np.zeros(16000 * 700, dtype=np.float32)); assert len(p) == 2 and p[0][1] == p[1][0] and p[1][1] == 16000 * 700, p; print('ok', v.labels(), p)"
+RUN python -c "import numpy as np, worker; v = worker.Voices(np.random.default_rng(0).standard_normal(16000 * 6).astype(np.float32) * 0.1); v.add(0, 3000); v.add(3000, 6000); p = worker.pieces(np.zeros(16000 * 700, dtype=np.float32)); assert p[0][0] == 0 and p[-1][1] == 16000 * 700 and all(a[1] == b[0] for a, b in zip(p, p[1:])) and all(b - a <= 16000 * 320 for a, b in p), p; print('ok', v.labels(), p)"
 USER worker
 VOLUME /models
 CMD ["python", "worker.py"]
