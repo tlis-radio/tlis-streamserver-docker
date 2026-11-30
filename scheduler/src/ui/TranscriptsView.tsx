@@ -106,7 +106,9 @@ export default function TranscriptsView() {
     {
       key: 'tr', head: 'Transcript', title: 'Prepis reči na text', cell: (e) => {
         const t = e.transcript;
-        if (!t) return e.queued != null ? <Badge tone="blue">vo fronte #{e.queued + 1}</Badge> : <Badge>nie</Badge>;
+        // waiting in the queue wins over an older result (a failed attempt or a transcript about to be replaced)
+        if (e.queued != null && t?.status !== 'running') return <Badge tone="blue" title={t ? (t.status === 'failed' ? 'Ďalší pokus po chybe' : 'Prepíše sa znova') : undefined}>vo fronte #{e.queued + 1}</Badge>;
+        if (!t) return <Badge>nie</Badge>;
         if (t.status === 'running') return <Badge tone="yellow">{t.stalled ? 'čaká na worker' : `prepisuje sa ${pct(t.progressSec, t.durationSec)} %`}</Badge>;
         if (t.status === 'failed') return <Badge tone="red" title={t.error ?? ''}>chyba</Badge>;
         return <Badge tone="green">hotovo</Badge>;
@@ -265,6 +267,7 @@ export default function TranscriptsView() {
         ]} />
       )} actions={(
         <>
+          {tab === 'archive' && can && stats.failed > 0 && <button className="btn" title="Zabudne neúspešné pokusy, epizódy sa prepíšu znova" onClick={() => act({ action: 'retryFailed' }, 'Chyby sa skúsia znova')}><FontAwesomeIcon icon={faRotateRight} />Skúsiť chyby znova ({stats.failed})</button>}
           {tab === 'archive' && <Segmented value={filter} onChange={setFilter} options={[{ value: 'all', label: 'Všetko' }, { value: 'done', label: 'Hotové' }, { value: 'todo', label: 'Čaká' }, { value: 'failed', label: 'Chyby' }]} />}
           {<SearchBox value={q} onChange={setQ} placeholder={tab === 'search' ? 'Slová z vety, napr. „pivo internát“' : 'Epizóda alebo relácia'} className="!py-1 w-64 max-w-full text-xs" autoFocus={tab === 'search'} />}
         </>

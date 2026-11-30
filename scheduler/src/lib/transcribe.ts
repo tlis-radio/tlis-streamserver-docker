@@ -240,6 +240,11 @@ export function report(b: Report): { cancel: boolean; pause: boolean } {
     return { cancel: false, pause: paused };
   });
   noteWorker(b.worker, { state: b.state === 'progress' ? (out.pause ? 'paused' : 'working') : 'idle' });
+  // three failures in a row are not three bad episodes, the worker itself is broken: stop before the whole archive fails
+  if (b.state === 'failed') {
+    const last = db().select({ s: T.status }).from(T).where(inArray(T.status, ['done', 'failed'])).orderBy(desc(T.finishedAt)).limit(3).all();
+    if (last.length === 3 && last.every((x) => x.s === 'failed')) setSetting('transcribe.paused', '1');
+  }
   if (b.state !== 'progress') topUp();
   return out;
 }
@@ -417,4 +422,10 @@ export function markExtracted(u: User, episodeId: string, done = true) {
   const r = db().update(E).set({ highlightsAt: done ? Date.now() : null, highlightsBy: done ? u.name : null }).where(eq(E.id, episodeId)).run();
   if (!r.changes) throw new HttpError(404, 'Epizóda nie je v archíve.');
   return { episodeId, extracted: done };
+}
+
+/** Forgets every failed attempt, so those episodes are picked up again like any untranscribed one. */
+export function retryFailed() {
+  db().delete(T).where(eq(T.status, 'failed')).run();
+  topUp();
 }

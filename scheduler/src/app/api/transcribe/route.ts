@@ -1,7 +1,7 @@
 // Prepisovňa: GET = the whole screen (archive list, queue, what is being transcribed, speed). ?sync=1 re-reads the CMS.
-// POST { action } = play | pause | model | add | remove | reorder | delete (needs "manage all").
+// POST { action } = play | pause | model | add | remove | reorder | delete | retryFailed (needs "manage all").
 import { route, requireUser, HttpError } from '@/lib/auth';
-import { MODELS, deleteTranscript, dequeue, enqueue, overview, reorder, setSetting, syncIfStale } from '@/lib/transcribe';
+import { MODELS, deleteTranscript, dequeue, enqueue, overview, reorder, retryFailed, setSetting, syncIfStale } from '@/lib/transcribe';
 
 export const dynamic = 'force-dynamic';
 
@@ -29,6 +29,7 @@ export const POST = route(async (req) => {
     case 'remove': dequeue(String(b.episodeId)); break;
     case 'reorder': reorder((b.ids ?? []).map(String)); break;
     case 'delete': deleteTranscript(String(b.episodeId)); break;
+    case 'retryFailed': retryFailed(); break;
     default: throw new HttpError(400, 'Neznáma akcia.');
   }
   return Response.json({ ...overview(), syncError: null, canControl: true });

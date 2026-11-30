@@ -158,7 +158,16 @@ export function TranscriptPanel({ episodeId, atMs, inDrawer, onLoaded, onLeave }
             <Tile label="Slová" value={t.words.toLocaleString('sk-SK')} sub={`${sentences.length} viet · ${highlights.length} highlightov`} />
           </div>
           {t.status === 'running' && <Meter pct={pct(t.progressSec, t.durationSec)} tone="yellow" />}
-          {t.status === 'failed' && <div className="text-xs text-red-300 bg-red-900/30 rounded-md px-3 py-2 break-words">{t.error}</div>}
+          {t.status === 'failed' && (
+            <div className="flex items-start gap-3 text-xs text-red-300 bg-red-900/30 rounded-md px-3 py-2">
+              <div className="min-w-0 flex-1 break-words">{t.error}</div>
+              {data.queued ? <span className="flex-shrink-0 text-gray-300">Čaká vo fronte na ďalší pokus.</span>
+                : <button className="btn flex-shrink-0" onClick={enqueue}><FontAwesomeIcon icon={faPlus} />Skúsiť znova</button>}
+            </div>
+          )}
+          {t.status === 'done' && !data.queued && (
+            <div className="text-right -mt-1"><button className="btn-ghost" onClick={enqueue} title="Keď na epizódu príde rad, starý prepis sa nahradí novým. Highlighty ostanú."><FontAwesomeIcon icon={faPlus} />Prepísať znova</button></div>
+          )}
         </>
       )}
 
