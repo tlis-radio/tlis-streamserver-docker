@@ -4,7 +4,7 @@
 // detail (Relácie › show › episode), and as its own page (#/transcripts/<episode>?t=<ms>).
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import { faArrowUpRightFromSquare, faChartLine, faCheck, faDownload, faMinus, faPause, faPlay, faPlus, faStar, faTrash } from '@fortawesome/free-solid-svg-icons';
+import { faArrowUpRightFromSquare, faChartLine, faCheck, faDownload, faMinus, faPause, faPen, faPlay, faPlus, faStar, faTrash } from '@fortawesome/free-solid-svg-icons';
 import { api } from './api';
 import { Drawer, SearchBox, Segmented, Select } from './controls';
 import { confirmDialog, promptDialog, toast } from './dialogs';
@@ -20,27 +20,41 @@ import {
 const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 
 /** One sentence. `pos` is only passed to the sentence being played, so the rest never re-render while audio runs. */
-const Line = memo(function Line({ s, dom, active, pos, selected, marked, who, onSeek, onPick, onName }: {
+const Line = memo(function Line({ s, dom, active, pos, selected, marked, who, fixing, onSeek, onPick, onName, onFixing, onFix }: {
   s: Sentence; dom: string; active: boolean; pos: number; selected: boolean; marked: boolean;
   /** the speaker's name, only on the first sentence of each turn (empty = same speaker as the line above) */
   who: string;
+  /** this line's words are open for a spelling fix: a click on a word corrects that one word (its time stays) */
+  fixing: boolean;
   onSeek: (ms: number) => void; onPick: (idx: number, extend: boolean) => void; onName: (speaker: string) => void;
+  onFixing: (idx: number) => void; onFix: (idx: number, word: number, current: string) => void;
 }) {
   return (
     <div id={dom} className={cx('group flex items-start gap-2 px-2 py-1 rounded-md border-l-2', marked ? 'border-yellow-500' : 'border-transparent', who && 'mt-2',
-      selected ? 'bg-red-900/30' : active ? 'bg-gray-700/70' : 'hover:bg-gray-700/30')}>
-      <button type="button" onClick={() => onSeek(s.startMs)} title="Prehrať od tejto vety"
-        className="w-14 flex-shrink-0 pt-0.5 text-left text-[11px] tabular-nums text-gray-500 hover:text-red-400">{clockMs(s.startMs)}</button>
-      <div className={cx('flex-1 min-w-0 text-sm leading-relaxed', active ? 'text-gray-400' : 'text-gray-200')}>
+      selected ? 'bg-red-900/30' : fixing ? 'bg-blue-900/20 ring-1 ring-inset ring-blue-500/40' : active ? 'bg-gray-700/70' : 'hover:bg-gray-700/30')}>
+      <button type="button" onClick={() => onSeek(s.startMs)} title={s.editedAt ? `Prehrať od tejto vety · upravil ${s.editedBy ?? '?'} ${new Date(s.editedAt).toLocaleString('sk-SK')}` : 'Prehrať od tejto vety'}
+        className="w-14 flex-shrink-0 pt-0.5 text-left text-[11px] tabular-nums text-gray-500 hover:text-red-400">
+        {clockMs(s.startMs)}{s.editedAt ? <FontAwesomeIcon icon={faPen} className="ml-1 text-[8px] text-blue-400" /> : null}
+      </button>
+      <div className={cx('flex-1 min-w-0 text-sm leading-relaxed', active && !fixing ? 'text-gray-400' : 'text-gray-200')}>
         {who && s.speaker && (
           <button type="button" onClick={() => onName(s.speaker!)} title="Pomenovať rečníka"
             className={cx('block text-[11px] font-semibold leading-4 hover:underline', speakerTone(s.speaker))}>{who}</button>
         )}
-        {active && s.words.length ? s.words.map((w, i) => (
+        {fixing && s.words.length ? s.words.map((w, i) => (
+          <span key={i} onClick={() => onFix(s.idx, i, w[0])} title="Opraviť toto slovo"
+            className="cursor-text rounded px-0.5 -mx-0.5 underline decoration-dotted decoration-blue-400/70 underline-offset-4 hover:bg-blue-600 hover:text-white">{w[0]}{' '}</span>
+        )) : active && s.words.length ? s.words.map((w, i) => (
           <span key={i} onClick={() => onSeek(w[1])}
             className={cx('cursor-pointer rounded px-0.5 -mx-0.5', pos >= w[1] && pos < w[2] ? 'bg-red-600 text-white' : pos >= w[2] ? 'text-white' : '')}>{w[0]}{' '}</span>
         )) : s.text}
       </div>
+      {s.words.length > 0 && (
+        <button type="button" onClick={() => onFixing(s.idx)} title={fixing ? 'Hotovo' : 'Opraviť preklep: klikni sem a potom na slovo. Čas slova ostáva.'}
+          className={cx('flex-shrink-0 w-6 h-6 rounded text-[11px] transition', fixing ? 'text-blue-400' : 'text-gray-600 opacity-0 group-hover:opacity-100 hover:text-blue-400')}>
+          <FontAwesomeIcon icon={faPen} />
+        </button>
+      )}
       <button type="button" onClick={(e) => onPick(s.idx, e.shiftKey)} title="Označiť ako highlight (Shift = až po túto vetu)"
         className={cx('flex-shrink-0 w-6 h-6 rounded text-[11px] transition', selected ? 'text-red-400' : 'text-gray-600 opacity-0 group-hover:opacity-100 hover:text-yellow-400')}>
         <FontAwesomeIcon icon={faStar} />
@@ -74,6 +88,16 @@ export function TranscriptPanel({ episodeId, atMs, inDrawer, onLoaded, onLeave }
   // while it is being transcribed the text keeps growing
   const running = data?.transcript?.status === 'running';
   useEffect(() => { if (!running) return; const id = setInterval(load, 10_000); return () => clearInterval(id); }, [running, load]);
+  // Corrections arrive from elsewhere (an agent over MCP, someone in another window): ask every few seconds whether
+  // the transcript's revision moved, and reload only then.
+  const revision = data?.transcript?.revision;
+  useEffect(() => {
+    if (revision === undefined || running) return;
+    const id = setInterval(() => {
+      api<{ revision: number; status: string }>(`/api/transcribe/${encodeURIComponent(episodeId)}?head=1`).then((h) => { if (h.revision !== revision || h.status !== 'done') load(); }).catch(() => {});
+    }, 4000);
+    return () => clearInterval(id);
+  }, [revision, running, episodeId, load]);
 
   const sentences = useMemo(() => data?.sentences ?? [], [data]);
   // While it plays the position is read on every frame. The audio element itself only reports it about four times
@@ -133,6 +157,14 @@ export function TranscriptPanel({ episodeId, atMs, inDrawer, onLoaded, onLeave }
     const name = await promptDialog({ title: `Kto je Rečník ${speaker.slice(1)}?`, text: 'Meno platí pre túto epizódu. Prázdne meno ho zruší.', label: 'Meno', value: names.current[speaker] ?? '', confirmLabel: 'Uložiť' });
     if (name === null) return;
     try { await api(`/api/transcribe/${encodeURIComponent(episodeId)}`, { method: 'POST', json: { speaker, name } }); load(); } catch (e) { toast((e as Error).message, 'err'); }
+  }, [episodeId, load]);
+  // a spelling fix of one word: the word keeps its time, so nothing else in the transcript moves
+  const [fixing, setFixing] = useState<number | null>(null);
+  const toggleFixing = useCallback((idx: number) => setFixing((cur) => (cur === idx ? null : idx)), []);
+  const fixWord = useCallback(async (idx: number, word: number, current: string) => {
+    const text = await promptDialog({ title: 'Opraviť slovo', text: 'Jedno slovo bez medzier. Jeho čas ostáva, takže titulky sa neposunú. Pridať alebo ubrať slová vie len agent cez MCP.', label: 'Slovo', value: current, confirmLabel: 'Uložiť' });
+    if (text === null || text.trim() === current) return;
+    try { await api(`/api/transcribe/${encodeURIComponent(episodeId)}`, { method: 'POST', json: { idx, word, text } }); load(); } catch (e) { toast((e as Error).message, 'err'); }
   }, [episodeId, load]);
   const markExtracted = async (done: boolean) => {
     try { await api('/api/transcribe/highlights', { method: 'POST', json: { episodeId, extracted: done } }); load(); } catch (e) { toast((e as Error).message, 'err'); }
@@ -263,7 +295,7 @@ export function TranscriptPanel({ episodeId, atMs, inDrawer, onLoaded, onLeave }
           {shown.length ? shown.map((s, i) => (
             <Line key={s.idx} s={s} dom={`${dom}-${s.idx}`} active={s.idx === activeIdx} pos={s.idx === activeIdx ? pos : 0}
               who={s.speaker && s.speaker !== shown[i - 1]?.speaker ? (data.speakerNames[s.speaker] ?? `Rečník ${s.speaker.slice(1)}`) : ''}
-              selected={!!sel && s.idx >= sel.from && s.idx <= sel.to} marked={isMarked(s)} onSeek={seek} onPick={pick} onName={nameSpeaker} />
+              selected={!!sel && s.idx >= sel.from && s.idx <= sel.to} marked={isMarked(s)} fixing={fixing === s.idx} onSeek={seek} onPick={pick} onName={nameSpeaker} onFixing={toggleFixing} onFix={fixWord} />
           )) : <Empty>Nič sa nenašlo.</Empty>}
         </div>
       )}

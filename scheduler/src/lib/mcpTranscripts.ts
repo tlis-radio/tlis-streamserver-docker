@@ -2,10 +2,13 @@
 // (the best lines: jokes, punch lines, quotes). Times are milliseconds from the start of the episode's audio.
 import { HttpError } from './auth';
 import type { Tool } from './mcpStats';
-import { HIGHLIGHT_KINDS, HIGHLIGHT_STATES, MODELS, VAD_MODES, enqueueMany, sentenceShapes, addHighlight, deleteHighlight, listHighlights, loadTranscript, markExtracted, overview, searchSentences, updateHighlight } from './transcribe';
+import { bumpRevision, deleteSentences, insertSentence, mergeSentences, replaceWords, setSpeaker, splitSentence, updateSentence } from './transcriptEdit';
+import { HIGHLIGHT_KINDS, HIGHLIGHT_STATES, MODELS, VAD_MODES, enqueueMany, sentenceShapes, addHighlight, deleteHighlight, listHighlights, loadTranscript, markExtracted, nameSpeaker, overview, searchSentences, updateHighlight } from './transcribe';
 
 const num = { type: 'integer' };
 const str = { type: 'string' };
+const WORDS_HINT = '[[text, startMs, endMs], …] in time order, one word (no spaces) each, times in milliseconds from the start of the audio';
+const WORDS_SCHEMA = { type: 'array', items: { type: 'array', description: '[text, startMs, endMs, confidence 0..100 (optional)]' } };
 const clock = (ms: number) => { const s = Math.floor(ms / 1000); return `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; };
 
 export const TRANSCRIPT_TOOLS: Tool[] = [
@@ -68,7 +71,7 @@ export const TRANSCRIPT_TOOLS: Tool[] = [
       return {
         episode: t.episode, transcript: t.transcript,
         highlights: t.highlights.map((h) => ({ id: h.id, startMs: h.startMs, endMs: h.endMs, kind: h.kind, status: h.status, tags: h.tags, text: h.text, note: h.note })),
-        sentences: t.sentences.map((s) => ({ idx: s.idx, startMs: s.startMs, endMs: s.endMs, at: clock(s.startMs), ...(s.speaker ? { speaker: t.speakerNames[s.speaker] ?? s.speaker } : {}), text: s.text, ...(a.words ? { words: s.words } : {}) })),
+        sentences: t.sentences.map((s) => ({ idx: s.idx, startMs: s.startMs, endMs: s.endMs, at: clock(s.startMs), ...(s.speaker ? { speaker: s.speaker, ...(t.speakerNames[s.speaker] ? { speakerName: t.speakerNames[s.speaker] } : {}) } : {}), text: s.text, ...(s.editedAt ? { editedBy: s.editedBy } : {}), ...(a.words ? { words: s.words } : {}) })),
       };
     },
   },
@@ -105,6 +108,68 @@ export const TRANSCRIPT_TOOLS: Tool[] = [
     description: 'Mark an episode as gone through for highlights (done=false takes it back), so nobody searches it again. list_transcripts shows it as highlightsExtracted; notExtracted=true there lists the transcribed episodes still to go through.',
     inputSchema: { type: 'object', required: ['episodeId'], properties: { episodeId: str, done: { type: 'boolean' } } },
     run: (u, a) => markExtracted(u, String(a.episodeId), a.done !== false),
+  },
+  // ---- corrections (transcriptEdit.ts): every edit shows up at once in any open transcript ----
+  {
+    name: 'update_transcript_sentence',
+    description: 'Correct one sentence of a finished transcript. Read it first with get_transcript(words=true). Three things can change:\n'
+      + '• speaker: who says it (S1, S2 … or null).\n'
+      + '• text: SPELLING ONLY. It must have exactly as many words as the sentence has now; each word keeps its start and end. A different number of words is refused.\n'
+      + `• words: all of its words anew, ${WORDS_HINT}. They must not overlap and must stay between the end of the sentence before and the start of the sentence after.\n`
+      + 'To add or remove words, do not resend the sentence: use replace_transcript_words on just the words that change, so every other word keeps its time.',
+    inputSchema: { type: 'object', required: ['episodeId', 'idx'], properties: { episodeId: str, idx: num, words: WORDS_SCHEMA, text: str, speaker: { type: ['string', 'null'] } } },
+    run: (u, a) => updateSentence(u, a as unknown as Parameters<typeof updateSentence>[1]),
+  },
+  {
+    name: 'replace_transcript_words',
+    description: 'Replace the words at positions from..to of one sentence (counted from 0, both included). This is how words are added or removed. '
+      + 'THE RULE FOR TIMES: the words before `from` and after `to` never move. The new words live only in the time of the words they replace:\n'
+      + '• text with the same number of words as from..to: each new word takes the exact time of the word in its place.\n'
+      + '• text with more or fewer words: the stretch from the start of word `from` to the end of word `to` is divided among the new words in proportion to their length (letters + 1), '
+      + 'in order, touching each other; they get confidence 0, which marks their times as estimated. So to insert a word next to word k, replace word k (or k and its neighbour) by the longer phrase: '
+      + 'the time is split inside that stretch, nothing else shifts.\n'
+      + `• words (${WORDS_HINT}): your own times, when you know them better. They must not overlap and must lie between the end of the word before \`from\` and the start of the word after \`to\`; anything outside is refused.\n`
+      + '• empty text: the words are removed, the others stay where they are.\n'
+      + 'Pick from..to as tight as the change allows: the wider the stretch, the more words get estimated times.',
+    inputSchema: { type: 'object', required: ['episodeId', 'idx', 'from', 'to'], properties: { episodeId: str, idx: num, from: num, to: num, text: str, words: WORDS_SCHEMA } },
+    run: (u, a) => replaceWords(u, a as unknown as Parameters<typeof replaceWords>[1]),
+  },
+  {
+    name: 'set_transcript_speaker',
+    description: 'Set who says a run of sentences: fromIdx..toIdx (both included; toIdx left out = one sentence). speaker: S1, S2 … as in the transcript (a new label like S3 makes a new speaker), or null. '
+      + 'When one sentence holds two people, split it first with split_transcript_sentence.',
+    inputSchema: { type: 'object', required: ['episodeId', 'fromIdx', 'speaker'], properties: { episodeId: str, fromIdx: num, toIdx: num, speaker: { type: ['string', 'null'] } } },
+    run: (u, a) => setSpeaker(u, a as unknown as Parameters<typeof setSpeaker>[1]),
+  },
+  {
+    name: 'insert_transcript_sentence',
+    description: `Add a sentence the transcription missed. Give words (${WORDS_HINT}), or text with startMs and endMs (that stretch is then divided among the words in proportion to their length, confidence 0 = estimated). It must not overlap the sentences around it. It is placed by its time and the sentences after it are renumbered.`,
+    inputSchema: { type: 'object', required: ['episodeId'], properties: { episodeId: str, words: WORDS_SCHEMA, text: str, startMs: num, endMs: num, speaker: { type: ['string', 'null'] } } },
+    run: (u, a) => insertSentence(u, a as unknown as Parameters<typeof insertSentence>[1]),
+  },
+  {
+    name: 'delete_transcript_sentences',
+    description: 'Remove sentences fromIdx..toIdx (both included; toIdx left out = one), e.g. text invented over music. The sentences after them are renumbered: read the transcript again before the next edit.',
+    inputSchema: { type: 'object', required: ['episodeId', 'fromIdx'], properties: { episodeId: str, fromIdx: num, toIdx: num } },
+    run: (u, a) => deleteSentences(u, a as unknown as Parameters<typeof deleteSentences>[1]),
+  },
+  {
+    name: 'split_transcript_sentence',
+    description: 'Cut one sentence in two before the word at position atWord (counted from 0), e.g. where another person starts talking. speaker = who says the second part (default: the same). Later sentences are renumbered.',
+    inputSchema: { type: 'object', required: ['episodeId', 'idx', 'atWord'], properties: { episodeId: str, idx: num, atWord: num, speaker: { type: ['string', 'null'] } } },
+    run: (u, a) => splitSentence(u, a as unknown as Parameters<typeof splitSentence>[1]),
+  },
+  {
+    name: 'merge_transcript_sentences',
+    description: 'Join sentences fromIdx..toIdx (both included, at most 20) into one; it keeps the speaker of the first. Later sentences are renumbered.',
+    inputSchema: { type: 'object', required: ['episodeId', 'fromIdx', 'toIdx'], properties: { episodeId: str, fromIdx: num, toIdx: num } },
+    run: (u, a) => mergeSentences(u, a as unknown as Parameters<typeof mergeSentences>[1]),
+  },
+  {
+    name: 'name_transcript_speaker',
+    description: 'Give a speaker label of one episode a name (S1 → "Kordo"); an empty name removes it. The transcript, its text export and get_transcript then show the name.',
+    inputSchema: { type: 'object', required: ['episodeId', 'speaker', 'name'], properties: { episodeId: str, speaker: str, name: str } },
+    run: (_u, a) => { const names = nameSpeaker(String(a.episodeId), String(a.speaker).toUpperCase(), String(a.name ?? '')); bumpRevision(String(a.episodeId)); return names; },
   },
   {
     name: 'delete_highlight',

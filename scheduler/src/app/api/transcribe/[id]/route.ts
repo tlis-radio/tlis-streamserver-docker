@@ -2,6 +2,7 @@
 // ?format=json | srt-words | srt-sentences | vtt | txt downloads it as a file.
 import { route, requireUser, HttpError } from '@/lib/auth';
 import { loadTranscript, nameSpeaker } from '@/lib/transcribe';
+import { bumpRevision, fixWord, transcriptHead } from '@/lib/transcriptEdit';
 import { FORMATS, exportTranscript, type Format } from '@/lib/subtitles';
 
 export const dynamic = 'force-dynamic';
@@ -9,6 +10,8 @@ type Ctx = { params: Promise<{ id: string }> };
 
 export const GET = route(async (req, { params }: Ctx) => {
   await requireUser(req);
+  // ?head=1: just "has it changed" (an open transcript asks every few seconds and reloads when the revision moved)
+  if (new URL(req.url).searchParams.get('head') === '1') return Response.json(transcriptHead((await params).id));
   const data = loadTranscript((await params).id);
   const format = new URL(req.url).searchParams.get('format');
   if (!format) return Response.json(data);
@@ -20,7 +23,11 @@ export const GET = route(async (req, { params }: Ctx) => {
 
 /** Names a speaker of this episode: { speaker: "S1", name: "Kordo" } (an empty name removes it). */
 export const POST = route(async (req, { params }: Ctx) => {
-  await requireUser(req);
-  const b = await req.json() as { speaker?: string; name?: string };
-  return Response.json(nameSpeaker((await params).id, String(b.speaker ?? ''), String(b.name ?? '')));
+  const u = await requireUser(req);
+  const b = await req.json() as { speaker?: string; name?: string; idx?: number; word?: number; text?: string };
+  // { idx, word, text }: the spelling of one word (its time stays)
+  if (b.idx !== undefined && b.word !== undefined) return Response.json(fixWord(u, { episodeId: (await params).id, idx: Number(b.idx), word: Number(b.word), text: String(b.text ?? '') }));
+  const names = nameSpeaker((await params).id, String(b.speaker ?? ''), String(b.name ?? ''));
+  bumpRevision((await params).id);
+  return Response.json(names);
 });

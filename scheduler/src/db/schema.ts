@@ -304,6 +304,7 @@ export const transcripts = sqliteTable('transcripts', {
   startedAt: integer('started_at').notNull(),
   updatedAt: integer('updated_at').notNull(), // last sign of life from the worker (its lease)
   finishedAt: integer('finished_at'),
+  revision: integer('revision').notNull().default(0), // goes up with every correction of the text, so an open screen knows to reload
 });
 
 export const transcriptSentences = sqliteTable('transcript_sentences', {
@@ -315,7 +316,9 @@ export const transcriptSentences = sqliteTable('transcript_sentences', {
   text: text('text').notNull(),
   norm: text('norm').notNull(), // lowercase without diacritics, for search
   words: text('words').notNull(), // JSON [[word, startMs, endMs, confidence 0..100], …]
-  speaker: text('speaker'), // not filled yet (speaker detection)
+  speaker: text('speaker'), // S1, S2 … in the order they first speak; names are kept per episode in settings
+  editedAt: integer('edited_at'), // set when a person or an agent corrected this sentence (text, words, speaker)
+  editedBy: text('edited_by'), // display name
 }, (t) => [uniqueIndex('transcript_sentences_key').on(t.transcriptId, t.idx)]);
 
 export const highlights = sqliteTable('highlights', {

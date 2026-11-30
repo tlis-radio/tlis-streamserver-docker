@@ -329,6 +329,10 @@ In those: a START is someone pressing play; a LISTEN is a start that lasted 5 mi
 "Web" means the public site tlis.sk, never the curator.
 The archive is being transcribed (Prepisovňa): list_transcripts, get_transcript and search_transcripts read the text with times;
 retranscribe queues episodes again with other settings (list_transcripts shows which transcripts look wrong).
+A finished transcript can be corrected. Every word has its own start and end and corrections must keep that true: update_transcript_sentence fixes
+spelling or the speaker, replace_transcript_words adds / removes / changes words inside the time of the words they replace (nothing around them moves),
+set_transcript_speaker, split_transcript_sentence, merge_transcript_sentences, insert_transcript_sentence, delete_transcript_sentences fix the rest.
+Sentences are addressed by idx and are renumbered after an insert, split, merge or delete: read the transcript again between such edits.
 list_highlights / add_highlight / update_highlight keep the best lines (jokes, punch lines, quotes) for clips, each with a status and tags;
 mark_highlights_extracted records that an episode has been gone through.
 To upload audio, POST the raw file to /api/tracks?kind=song|jingle|recording&name=<file name> with the same Bearer key.`;

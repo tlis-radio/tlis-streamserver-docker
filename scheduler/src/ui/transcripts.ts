@@ -5,7 +5,7 @@ import type { Tone } from './kit';
 
 export interface TSummary {
   status: 'running' | 'done' | 'failed'; model: string; vad: string | null; speakers: boolean | null; durationSec: number; speechSec: number; progressSec: number; workSec: number;
-  words: number; worker: string | null; error: string | null; startedAt: number; finishedAt: number | null; stalled: boolean;
+  words: number; revision: number; worker: string | null; error: string | null; startedAt: number; finishedAt: number | null; stalled: boolean;
 }
 export interface ArchiveRow {
   id: string; title: string; show: string | null; showSlug: string | null; date: string | null; durationSec: number; audioId: string;
@@ -24,7 +24,7 @@ export interface Overview {
 
 /** [text, startMs, endMs, confidence 0..100] */
 export type Word = [string, number, number, number];
-export interface Sentence { idx: number; startMs: number; endMs: number; text: string; words: Word[]; speaker: string | null }
+export interface Sentence { idx: number; startMs: number; endMs: number; text: string; words: Word[]; speaker: string | null; editedAt?: number | null; editedBy?: string | null }
 export type HighlightKind = 'joke' | 'punchline' | 'quote' | 'moment';
 /** new = just found, approved = worth a clip, used = a clip was made, rejected = not good after all (kept, so it is not found again) */
 export type HighlightState = 'new' | 'approved' | 'used' | 'rejected';

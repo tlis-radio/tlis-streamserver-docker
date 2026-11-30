@@ -310,7 +310,7 @@ export async function episodeAudio(episodeId: string): Promise<Response> {
 
 const summary = (t: typeof T.$inferSelect) => ({
   status: t.status, model: t.model, ...usedOptions(t.options), durationSec: t.durationSec, speechSec: t.speechSec, progressSec: t.progressSec, workSec: t.workSec,
-  words: t.words, worker: t.worker, error: t.error, startedAt: t.startedAt, finishedAt: t.finishedAt,
+  words: t.words, revision: t.revision, worker: t.worker, error: t.error, startedAt: t.startedAt, finishedAt: t.finishedAt,
   /** stalled = running, but the worker has gone quiet */
   stalled: t.status === 'running' && Date.now() - t.updatedAt > LEASE_MS,
 });
@@ -367,7 +367,7 @@ export function overview() {
 // ---------- reading transcripts ----------
 
 export type Word = [string, number, number, number];
-export interface Sentence { idx: number; startMs: number; endMs: number; text: string; words: Word[]; speaker: string | null }
+export interface Sentence { idx: number; startMs: number; endMs: number; text: string; words: Word[]; speaker: string | null; editedAt?: number | null; editedBy?: string | null }
 
 const parseWords = (json: string): Word[] => { try { return JSON.parse(json) as Word[]; } catch { return []; } };
 
@@ -380,7 +380,7 @@ export function loadTranscript(episodeId: string, range?: { fromMs?: number; toM
   if (range?.fromMs != null) where.push(gte(S.endMs, range.fromMs));
   if (range?.toMs != null) where.push(lte(S.startMs, range.toMs));
   const sentences: Sentence[] = t ? d.select().from(S).where(and(...where)).orderBy(asc(S.idx)).all()
-    .map((s) => ({ idx: s.idx, startMs: s.startMs, endMs: s.endMs, text: s.text, words: parseWords(s.words), speaker: s.speaker })) : [];
+    .map((s) => ({ idx: s.idx, startMs: s.startMs, endMs: s.endMs, text: s.text, words: parseWords(s.words), speaker: s.speaker, editedAt: s.editedAt, editedBy: s.editedBy })) : [];
   return {
     episode: { id: episodeId, title: episode?.title ?? episodeId, show: episode?.showTitle ?? null, showSlug: episode?.showSlug ?? null, date: episode?.date ?? null, audioId: episode?.audioId ?? null, durationSec: t?.durationSec || episode?.durationSec || 0, extractedAt: episode?.highlightsAt ?? null, extractedBy: episode?.highlightsBy ?? null },
     transcript: t ? summary(t) : null,
