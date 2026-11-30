@@ -166,7 +166,8 @@ export function TranscriptPanel({ episodeId, atMs, inDrawer, onLoaded, onLeave }
         <>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
             <Tile label="Stav" value={t.status === 'done' ? 'Hotovo' : t.status === 'failed' ? 'Chyba' : t.stalled ? 'Worker neodpovedá' : `Prepisuje sa · ${pct(t.progressSec, t.durationSec)} %`}
-              tone={t.status === 'done' ? 'green' : t.status === 'failed' || t.stalled ? 'red' : 'yellow'} sub={t.model} />
+              tone={t.status === 'done' ? 'green' : t.status === 'failed' || t.stalled ? 'red' : 'yellow'}
+              sub={[t.model, t.vad ? { sensitive: 'reč citlivo', strict: 'reč prísne', off: 'bez preskakovania' }[t.vad] : null, t.speakers ? 'rečníci' : null].filter(Boolean).join(' · ')} />
             <Tile label="Trvalo" value={t.workSec ? hms(t.workSec) : '—'} sub={`na ${hms(t.status === 'done' ? t.durationSec : t.progressSec)} audia · ${speedText(speedOf(t))}`} />
             <Tile label="Reč" value={`${pct(t.speechSec, t.durationSec)} %`} sub={`${hms(t.speechSec)} z ${hms(t.durationSec)}, zvyšok hudba a ticho`} />
             <Tile label="Slová" value={t.words.toLocaleString('sk-SK')} sub={`${sentences.length} viet · ${highlights.length} highlightov`} />

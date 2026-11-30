@@ -284,6 +284,7 @@ export const transcribeQueue = sqliteTable('transcribe_queue', {
   auto: integer('auto', { mode: 'boolean' }).notNull().default(false), // added by the curator itself to keep one waiting
   addedBy: text('added_by'), // display name
   addedAt: integer('added_at').notNull(),
+  options: text('options'), // JSON { model?, vad?, speakers? }: this episode only, instead of the settings of the screen
 });
 
 export const transcripts = sqliteTable('transcripts', {
@@ -292,6 +293,7 @@ export const transcripts = sqliteTable('transcripts', {
   status: text('status', { enum: ['running', 'done', 'failed'] }).notNull(),
   model: text('model').notNull(),
   language: text('language').notNull().default('sk'),
+  options: text('options'), // JSON { vad, speakers }: how it was transcribed
   durationSec: integer('duration_sec').notNull().default(0), // length of the audio
   speechSec: integer('speech_sec').notNull().default(0), // what was left after voice detection (the rest is music / silence)
   progressSec: integer('progress_sec').notNull().default(0), // how far into the audio the worker is

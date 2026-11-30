@@ -4,7 +4,7 @@ import { api, tokens } from './api';
 import type { Tone } from './kit';
 
 export interface TSummary {
-  status: 'running' | 'done' | 'failed'; model: string; durationSec: number; speechSec: number; progressSec: number; workSec: number;
+  status: 'running' | 'done' | 'failed'; model: string; vad: string | null; speakers: boolean | null; durationSec: number; speechSec: number; progressSec: number; workSec: number;
   words: number; worker: string | null; error: string | null; startedAt: number; finishedAt: number | null; stalled: boolean;
 }
 export interface ArchiveRow {
@@ -13,7 +13,7 @@ export interface ArchiveRow {
 }
 export interface QueueItem { episodeId: string; title: string; show: string | null; durationSec: number; auto: boolean; addedBy: string | null; running: boolean }
 export interface ActiveJob extends TSummary { episodeId: string; title: string; show: string | null; last: { text: string; startMs: number }[] }
-export interface WorkerInfo { name: string; lastSeen: number; device: string; threads: number; state: string; online: boolean }
+export interface WorkerInfo { name: string; lastSeen: number; device: string; threads: number; state: string; pct?: number; online: boolean }
 export interface Overview {
   paused: boolean; model: string; models: string[]; vad: string; speakers: boolean; workers: WorkerInfo[]; syncedAt: number; syncError: string | null; canControl: boolean;
   stats: { episodes: number; done: number; failed: number; totalSec: number; doneSec: number; workSec: number; speechSec: number; speed: number | null; etaSec: number | null; words: number; highlights: number; extracted: number };

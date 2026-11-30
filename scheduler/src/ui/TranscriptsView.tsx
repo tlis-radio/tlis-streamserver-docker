@@ -203,21 +203,25 @@ export default function TranscriptsView() {
 
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-3 mb-3 items-start">
         <Card title="Práve sa prepisuje" hint={data.paused ? 'Pozastavené: worker drží rozrobenú epizódu a čaká.' : 'Jedna epizóda naraz, text pribúda priebežne.'}>
-          {active.length ? active.map((a) => (
+          {active.length ? active.map((a) => {
+            // before the text the worker finds out who speaks when: that phase has its own progress
+            const w = data.workers.find((x) => x.name === a.worker);
+            const sp = w?.state === 'speakers' && a.progressSec === 0 && !a.stalled;
+            return (
             <div key={a.episodeId} className="space-y-2.5">
               <button className="row-item" onClick={() => setOpen({ id: a.episodeId })}>
                 <div className="min-w-0 flex-1">
                   <div className="text-sm font-medium text-white truncate">{a.title}</div>
                   <div className="text-xs text-gray-400 truncate">{[a.show, a.model, a.worker].filter(Boolean).join(' · ')}</div>
-                  <Meter pct={pct(a.progressSec, a.durationSec)} tone={a.stalled ? 'gray' : data.paused ? 'yellow' : 'red'} className="mt-1.5" />
+                  <Meter pct={sp ? w?.pct ?? 0 : pct(a.progressSec, a.durationSec)} tone={a.stalled ? 'gray' : sp ? 'blue' : data.paused ? 'yellow' : 'red'} className="mt-1.5" />
                 </div>
-                <div className="text-sm font-bold text-white tabular-nums flex-shrink-0">{pct(a.progressSec, a.durationSec)} %</div>
+                <div className="text-sm font-bold text-white tabular-nums flex-shrink-0">{sp ? `rečníci ${w?.pct ?? 0} %` : `${pct(a.progressSec, a.durationSec)} %`}</div>
               </button>
               <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-                <Tile label="V nahrávke" value={`${hms(a.progressSec)} / ${hms(a.durationSec)}`} />
+                <Tile label={sp ? 'Fáza 1 z 2' : 'V nahrávke'} value={sp ? `Rečníci ${w?.pct ?? 0} %` : `${hms(a.progressSec)} / ${hms(a.durationSec)}`} sub={sp ? 'kto kedy hovorí, potom text' : undefined} tone={sp ? 'blue' : 'white'} />
                 <Tile label="Pracuje" value={hms(a.workSec)} sub={a.stalled ? 'worker neodpovedá' : data.paused ? 'pozastavené' : undefined} tone={a.stalled ? 'red' : 'white'} />
-                <Tile label="Rýchlosť" value={speedText(speedOf(a))} />
-                <Tile label="Reč" value={a.durationSec ? `${pct(a.speechSec, a.durationSec)} %` : '—'} sub={`${a.words.toLocaleString('sk-SK')} slov`} />
+                <Tile label="Rýchlosť" value={sp ? '—' : speedText(speedOf(a))} sub={sp ? 'zmeria sa pri prepise' : undefined} />
+                <Tile label="Reč" value={sp ? '—' : a.durationSec ? `${pct(a.speechSec, a.durationSec)} %` : '—'} sub={`${a.words.toLocaleString('sk-SK')} slov`} />
               </div>
               {a.last.length > 0 && (
                 <div className="bg-gray-900/60 rounded-lg p-2.5 space-y-1">
@@ -229,7 +233,8 @@ export default function TranscriptsView() {
                 </div>
               )}
             </div>
-          )) : <Empty>{data.paused ? 'Pozastavené. Stlač Spustiť a worker si vezme prvú epizódu z fronty.' : worker?.online ? 'Worker si o chvíľu vezme ďalšiu epizódu.' : 'Čaká sa na worker (kontajner transcribe).'}</Empty>}
+            );
+          }) : <Empty>{data.paused ? 'Pozastavené. Stlač Spustiť a worker si vezme prvú epizódu z fronty.' : worker?.online ? 'Worker si o chvíľu vezme ďalšiu epizódu.' : 'Čaká sa na worker (kontajner transcribe).'}</Empty>}
         </Card>
 
         <Card title={`Fronta (${waiting.length})`} hint="Vždy je v nej aspoň jedna ďalšia epizóda: keď ostane len tá rozrobená, pridá sa najnovšia neprepísaná. Poradie zmeníš ťahaním.">

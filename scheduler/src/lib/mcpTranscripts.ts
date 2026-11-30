@@ -2,7 +2,7 @@
 // (the best lines: jokes, punch lines, quotes). Times are milliseconds from the start of the episode's audio.
 import { HttpError } from './auth';
 import type { Tool } from './mcpStats';
-import { HIGHLIGHT_KINDS, HIGHLIGHT_STATES, addHighlight, deleteHighlight, listHighlights, loadTranscript, markExtracted, overview, searchSentences, updateHighlight } from './transcribe';
+import { HIGHLIGHT_KINDS, HIGHLIGHT_STATES, MODELS, VAD_MODES, enqueueMany, sentenceShapes, addHighlight, deleteHighlight, listHighlights, loadTranscript, markExtracted, overview, searchSentences, updateHighlight } from './transcribe';
 
 const num = { type: 'integer' };
 const str = { type: 'string' };
@@ -17,14 +17,45 @@ export const TRANSCRIPT_TOOLS: Tool[] = [
   },
   {
     name: 'list_transcripts',
-    description: 'Archive episodes and whether each has a transcript. status: done | running | failed | none. search matches the episode or show title. onlyDone=true lists just the transcribed ones.',
+    description: 'Archive episodes and whether each has a transcript. status: done | running | failed | none. search matches the episode or show title. onlyDone=true lists just the transcribed ones. '
+      + 'For each transcript also how it was made (model, vad, speakers) and numbers that show a bad one: speechPct (share of the audio kept as speech), firstSpeechSec (when the first sentence starts: '
+      + 'a late start usually means a spoken intro over music was skipped), wordsPerSpeechMin (far below ~100 means missing text, far above ~220 invented text), speakersFound (0 = no speaker detection). '
+      + 'Bad ones can be run again with other settings: retranscribe.',
     inputSchema: { type: 'object', properties: { search: str, onlyDone: { type: 'boolean' }, notExtracted: { type: 'boolean' }, limit: num } },
     run: (_u, a) => {
       const q = String(a.search ?? '').toLowerCase();
+      const shape = new Map(sentenceShapes().map((x) => [x.episodeId, x]));
       return overview().episodes
         .filter((e) => (!q || `${e.title} ${e.show ?? ''}`.toLowerCase().includes(q)) && (!a.onlyDone || e.transcript?.status === 'done') && (!a.notExtracted || (e.transcript?.status === 'done' && !e.extractedAt)))
         .slice(0, Math.max(1, Math.min(1000, Number(a.limit) || 100)))
-        .map((e) => ({ episodeId: e.id, title: e.title, show: e.show, date: e.date, durationSec: e.durationSec, status: e.transcript?.status ?? 'none', words: e.transcript?.words ?? 0, speechSec: e.transcript?.speechSec ?? null, highlights: e.highlights, highlightsExtracted: !!e.extractedAt }));
+        .map((e) => {
+          const t = e.transcript, s = shape.get(e.id);
+          return {
+            episodeId: e.id, title: e.title, show: e.show, date: e.date, durationSec: e.durationSec, status: t?.status ?? 'none', queued: e.queued != null,
+            ...(t && {
+              model: t.model, vad: t.vad, speakers: t.speakers, words: t.words, speechSec: t.speechSec,
+              speechPct: t.durationSec ? Math.round((t.speechSec / t.durationSec) * 100) : null,
+              wordsPerSpeechMin: t.speechSec ? Math.round(t.words / (t.speechSec / 60)) : null,
+              firstSpeechSec: s ? Math.round(s.firstMs / 1000) : null, sentences: s?.sentences ?? 0, speakersFound: s?.speakers ?? 0, error: t.error,
+            }),
+            highlights: e.highlights, highlightsExtracted: !!e.extractedAt,
+          };
+        });
+    },
+  },
+  {
+    name: 'retranscribe',
+    description: `Put episodes into the transcription queue (again), optionally with their own settings instead of the ones set on the screen: model (${MODELS.join(' | ')}), vad (${VAD_MODES.join(' | ')}: `
+      + 'sensitive keeps a voice over a music bed, strict keeps only clean speech, off transcribes everything and is slowest), speakers (true | false). The new transcript replaces the old one when its turn comes; highlights stay. '
+      + 'Needs "manage all". Up to 200 episodes per call; the worker does one at a time, so a long list takes hours.',
+    inputSchema: {
+      type: 'object', required: ['episodeIds'],
+      properties: { episodeIds: { type: 'array', items: str }, model: { type: 'string', enum: [...MODELS] }, vad: { type: 'string', enum: [...VAD_MODES] }, speakers: { type: 'boolean' } },
+    },
+    run: (u, a) => {
+      if (!u.manageAll) throw new HttpError(403, 'Only someone who may manage everything can queue transcriptions.');
+      if (!Array.isArray(a.episodeIds) || !a.episodeIds.length) throw new HttpError(400, 'episodeIds: a list of episode ids');
+      return enqueueMany(u, a.episodeIds.map(String), { model: a.model, vad: a.vad, speakers: a.speakers });
     },
   },
   {

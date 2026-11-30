@@ -17,19 +17,18 @@ Environment:
     CPU_THREADS    default 3
     BEAM_SIZE      default 5
     MODEL_DIR      where whisper models are cached (default /models, a volume)
-    DIAR_THRESHOLD how different two voices must be to count as two speakers (default 0.5; lower = more speakers)
+    DIAR_THRESHOLD how alike two voices must be (cosine, 0..1) to count as one speaker (default 0.45; higher = more speakers)
 
-The job says how to work (set in the curator's UI):
+The job says how to work (set in the curator's UI, or per episode):
     vad       sensitive (default) | strict | off: how eagerly music and silence are skipped. Speech over a music bed
               is easy to mistake for music: "strict" drops it, "sensitive" mostly keeps it, "off" transcribes everything
               (slowest, and whisper may invent text over pure music).
-    speakers  true: who speaks when (sherpa-onnx: pyannote segmentation + speaker embeddings, clustered). Speakers are
-              numbered S1, S2 … in the order they first speak; names are given in the UI.
+    speakers  true: who says which sentence. Each sentence's audio gets a voice embedding (sherpa-onnx), and at the end
+              the embeddings are clustered into voices, numbered S1, S2 … in the order they first speak. That costs one
+              pass over the speech only, so it is cheap; a sentence that two people share goes to whoever dominates it.
 
-Every word gets its own start/end. Sentences are built from the words: a sentence ends at . ? ! …, at a pause, or when
-the speaker changes.
+Every word gets its own start/end. Sentences are built from the words: a sentence ends at . ? ! … or at a pause.
 """
-import bisect
 import json
 import os
 import socket
@@ -39,6 +38,7 @@ import time
 import urllib.error
 import urllib.request
 
+import numpy as np
 from faster_whisper import WhisperModel
 from faster_whisper.audio import decode_audio
 
@@ -50,9 +50,8 @@ COMPUTE = os.environ.get("COMPUTE_TYPE") or ("int8" if DEVICE == "cpu" else "flo
 THREADS = int(os.environ.get("CPU_THREADS", "3"))
 BEAM = int(os.environ.get("BEAM_SIZE", "5"))
 MODEL_DIR = os.environ.get("MODEL_DIR", "/models")
-DIAR_SEGMENTATION = os.environ.get("DIAR_SEGMENTATION", "/opt/diar/segmentation.onnx")
 DIAR_EMBEDDING = os.environ.get("DIAR_EMBEDDING", "/opt/diar/embedding.onnx")
-DIAR_THRESHOLD = float(os.environ.get("DIAR_THRESHOLD", "0.5"))
+DIAR_THRESHOLD = float(os.environ.get("DIAR_THRESHOLD", "0.45"))
 
 SAMPLE_RATE = 16000
 IDLE_POLL = 15  # seconds between "anything to do?" when idle
@@ -60,6 +59,10 @@ REPORT_EVERY = 10  # seconds between progress reports while working
 SENTENCE_GAP = 1.5  # a pause this long (seconds) ends a sentence
 SENTENCE_MAX_WORDS = 60
 ENDINGS = (".", "?", "!", "…")
+VOICE_MIN_SEC = 0.5  # shorter than this there is no voice to recognise: the sentence takes its neighbour's speaker
+VOICE_SEED_SEC = 1.5  # only sentences this long shape the voices; the short ones are assigned afterwards
+VOICE_MAX_SEC = 20.0  # the start of a long sentence is enough
+VOICE_MIN_TOTAL = 8.0  # a "voice" that speaks less than this in total is noise: merged into the nearest real one
 
 VAD = {
     "strict": {"threshold": 0.5, "min_silence_duration_ms": 700},
@@ -118,22 +121,19 @@ def download(path, dest):
 
 
 class Sentences:
-    """Groups words into sentences. A word is (text, start s, end s, probability, speaker or None)."""
+    """Groups words into sentences. A word is (text, start s, end s, probability)."""
 
     def __init__(self):
         self.cur = []
         self.out = []
 
-    def add(self, text, start, end, prob, speaker=None):
+    def add(self, text, start, end, prob):
         text = text.strip()
         if not text:
             return
-        if self.cur:
-            last = self.cur[-1]
-            changed = speaker is not None and last[4] is not None and speaker != last[4]
-            if changed or start - last[2] > SENTENCE_GAP or len(self.cur) >= SENTENCE_MAX_WORDS:
-                self.flush()
-        self.cur.append((text, start, end, prob, speaker))
+        if self.cur and (start - self.cur[-1][2] > SENTENCE_GAP or len(self.cur) >= SENTENCE_MAX_WORDS):
+            self.flush()
+        self.cur.append((text, start, end, prob))
         if text.endswith(ENDINGS):
             self.flush()
 
@@ -141,12 +141,10 @@ class Sentences:
         if not self.cur:
             return
         w = self.cur
-        speakers = [x[4] for x in w if x[4] is not None]
         self.out.append({
             "s": int(w[0][1] * 1000),
             "e": int(w[-1][2] * 1000),
             "t": " ".join(x[0] for x in w),
-            "sp": max(set(speakers), key=speakers.count) if speakers else None,
             "w": [[x[0], int(x[1] * 1000), int(x[2] * 1000), int(round((x[3] or 0) * 100))] for x in w],
         })
         self.cur = []
@@ -156,74 +154,85 @@ class Sentences:
         return out
 
 
-class Speakers:
-    """Who speaks when. `turns` = [(start s, end s, cluster id)] sorted by start; labels S1, S2 … by first appearance."""
+class Voices:
+    """Who says which sentence: one voice embedding per sentence, clustered into speakers at the end."""
 
-    def __init__(self, turns):
-        self.turns = sorted(turns)
-        self.starts = [t[0] for t in self.turns]
-        self.names = {}
+    def __init__(self, audio):
+        import sherpa_onnx  # imported here: a broken install costs the speakers, not the transcript
 
-    def raw(self, start, end):
-        """The cluster speaking in the middle of [start, end], or the nearest one within a second."""
-        if not self.turns:
-            return None
-        mid = (start + end) / 2
-        i = bisect.bisect_right(self.starts, mid) - 1
-        best, dist = None, 1.0
-        for j in (i - 1, i, i + 1):
-            if 0 <= j < len(self.turns):
-                s, e, who = self.turns[j]
-                d = 0.0 if s <= mid <= e else min(abs(mid - s), abs(mid - e))
-                if d < dist or (d == 0.0 and best is None):
-                    best, dist = who, d
-        return best
+        self.audio = audio
+        try:
+            conf = sherpa_onnx.SpeakerEmbeddingExtractorConfig(model=DIAR_EMBEDDING, num_threads=THREADS)
+        except TypeError:
+            conf = sherpa_onnx.SpeakerEmbeddingExtractorConfig(model=DIAR_EMBEDDING)
+        self.extractor = sherpa_onnx.SpeakerEmbeddingExtractor(conf)
+        self.items = []  # per sentence, in order: (duration s, unit embedding or None)
 
-    def label(self, who):
-        if who is None:
-            return None
-        if who not in self.names:
-            self.names[who] = f"S{len(self.names) + 1}"
-        return self.names[who]
+    def add(self, start_ms, end_ms):
+        dur = (end_ms - start_ms) / 1000
+        emb = None
+        if dur >= VOICE_MIN_SEC:
+            a = int(start_ms / 1000 * SAMPLE_RATE)
+            b = int(min(end_ms / 1000, start_ms / 1000 + VOICE_MAX_SEC) * SAMPLE_RATE)
+            stream = self.extractor.create_stream()
+            stream.accept_waveform(sample_rate=SAMPLE_RATE, waveform=self.audio[a:b])
+            stream.input_finished()
+            if self.extractor.is_ready(stream):
+                v = np.asarray(self.extractor.compute(stream), dtype=np.float32)
+                n = float(np.linalg.norm(v))
+                if n > 0:
+                    emb = v / n
+        self.items.append((dur, emb))
 
-    def of_words(self, words):
-        """A label per word; a single word attributed to someone else in the middle of a speaker's run is noise."""
-        raw = [self.raw(w.start, w.end) for w in words]
-        for i in range(1, len(raw) - 1):
-            if raw[i - 1] is not None and raw[i - 1] == raw[i + 1] and raw[i] != raw[i - 1]:
+    def labels(self):
+        """A label (S1, S2 …, in order of first appearance) per sentence, or None where nothing can be said."""
+        n = len(self.items)
+        seeds = [i for i, (d, e) in enumerate(self.items) if e is not None and d >= VOICE_SEED_SEC]
+        if not seeds:
+            seeds = [i for i, (_, e) in enumerate(self.items) if e is not None]
+        if not seeds:
+            return [None] * n
+        # agglomerative clustering on centroids: keep merging the two most alike voices until none are alike enough
+        sums = np.stack([self.items[i][1] * self.items[i][0] for i in seeds])  # weighted by length
+        weight = np.array([self.items[i][0] for i in seeds], dtype=np.float32)
+        cent = sums / np.linalg.norm(sums, axis=1, keepdims=True)
+        sim = cent @ cent.T
+        np.fill_diagonal(sim, -2)
+        alive = np.ones(len(seeds), dtype=bool)
+        while alive.sum() > 1:
+            i, j = np.unravel_index(int(np.argmax(sim)), sim.shape)
+            if sim[i, j] < DIAR_THRESHOLD:
+                break
+            sums[i] += sums[j]
+            weight[i] += weight[j]
+            alive[j] = False
+            cent[i] = sums[i] / np.linalg.norm(sums[i])
+            row = cent @ cent[i]
+            row[~alive] = -2
+            row[i] = -2
+            sim[i, :] = row
+            sim[:, i] = row
+            sim[j, :] = -2
+            sim[:, j] = -2
+        keep = np.where(alive)[0]
+        # voices that barely speak are noise (a laugh, a jingle): only the real ones stay
+        real = [k for k in keep if weight[k] >= VOICE_MIN_TOTAL] or [keep[int(np.argmax(weight[keep]))]]
+        voices = cent[real]
+        raw = [int(np.argmax(voices @ e)) if e is not None else None for _, e in self.items]
+        # a sentence too short to recognise takes the speaker of the sentence before it (or after, at the start)
+        for i in range(n):
+            if raw[i] is None and i > 0:
                 raw[i] = raw[i - 1]
-        return [self.label(x) for x in raw]
-
-
-def diarize(audio, beat):
-    """[(start, end, cluster)] for the whole recording. `beat()` is called now and then to keep the job alive."""
-    import sherpa_onnx  # imported here: a broken install costs the speakers, not the transcript
-
-    def conf(threads):
-        extra = {"num_threads": threads} if threads else {}
-        return sherpa_onnx.OfflineSpeakerDiarizationConfig(
-            segmentation=sherpa_onnx.OfflineSpeakerSegmentationModelConfig(
-                pyannote=sherpa_onnx.OfflineSpeakerSegmentationPyannoteModelConfig(model=DIAR_SEGMENTATION), **extra),
-            embedding=sherpa_onnx.SpeakerEmbeddingExtractorConfig(model=DIAR_EMBEDDING, **extra),
-            clustering=sherpa_onnx.FastClusteringConfig(num_clusters=-1, threshold=DIAR_THRESHOLD),
-            min_duration_on=0.3,
-            min_duration_off=0.5,
-        )
-
-    try:
-        sd = sherpa_onnx.OfflineSpeakerDiarization(conf(THREADS))
-    except TypeError:  # an older / newer binding without num_threads
-        sd = sherpa_onnx.OfflineSpeakerDiarization(conf(0))
-
-    def progress(done, total):
-        beat()
-        return 0
-
-    try:
-        result = sd.process(audio, callback=progress)
-    except TypeError:
-        result = sd.process(audio)
-    return [(r.start, r.end, r.speaker) for r in result.sort_by_start_time()]
+        for i in range(n - 2, -1, -1):
+            if raw[i] is None:
+                raw[i] = raw[i + 1]
+        names = {}
+        out = []
+        for r in raw:
+            if r is not None and r not in names:
+                names[r] = f"S{len(names) + 1}"
+            out.append(names.get(r))
+        return out
 
 
 class Cancelled(Exception):
@@ -271,26 +280,13 @@ def run(job):
         audio = decode_audio(path, sampling_rate=SAMPLE_RATE)
         state["duration"] = len(audio) / SAMPLE_RATE
         log(f"downloaded {size / 1e6:.0f} MB, {state['duration'] / 60:.0f} min")
-        report("progress", phase="speakers" if want_speakers else "text")
 
-        speakers = Speakers([])
+        voices = None
         if want_speakers:
-            last_beat = [time.time()]
-
-            def beat():
-                if time.time() - last_beat[0] >= REPORT_EVERY:
-                    last_beat[0] = time.time()
-                    work_now = int(work + time.time() - t0)
-                    call_retry("/api/transcribe/worker/report", {
-                        "jobId": job_id, "worker": NAME, "state": "progress", "fromIdx": 0, "sentences": [],
-                        "durationSec": int(state["duration"]), "workSec": work_now, "phase": "speakers"})
-
             try:
-                turns = diarize(audio, beat)
-                speakers = Speakers(turns)
-                log(f"speakers: {len({t[2] for t in turns})} voices, {len(turns)} turns, {time.time() - t0:.0f} s")
+                voices = Voices(audio)
             except Exception as e:  # noqa: BLE001  (the transcript is worth having without speakers)
-                log("speaker detection failed, going on without it:", repr(e))
+                log("speaker detection is not available, going on without it:", repr(e))
 
         model = model_for(job["model"])
         options = {
@@ -306,7 +302,20 @@ def run(job):
         segments, info = model.transcribe(audio, **options)
         state["speech"] = getattr(info, "duration_after_vad", info.duration)
         work += time.time() - t0
-        report("progress", phase="text")
+        report("progress")
+
+        def take():
+            """The finished sentences; each one's voice is measured on the way (the speakers are decided at the end)."""
+            nonlocal voices
+            out = sentences.take()
+            if voices is not None:
+                try:
+                    for s in out:
+                        voices.add(s["s"], s["e"])
+                except Exception as e:  # noqa: BLE001
+                    log("speaker detection failed, going on without it:", repr(e))
+                    voices = None
+            return out
 
         sentences = Sentences()
         last = time.time()
@@ -314,23 +323,35 @@ def run(job):
         for seg in segments:  # a generator: the work happens here, one segment at a time
             now = time.time()
             work += now - tick
-            words = seg.words or []
-            for w, who in zip(words, speakers.of_words(words)):
-                sentences.add(w.word, w.start, w.end, w.probability, who)
-            if not words and seg.text.strip():
-                sentences.add(seg.text, seg.start, seg.end, 0, speakers.label(speakers.raw(seg.start, seg.end)))
+            for w in seg.words or []:
+                sentences.add(w.word, w.start, w.end, w.probability)
+            if not seg.words and seg.text.strip():
+                sentences.add(seg.text, seg.start, seg.end, 0)
                 sentences.flush()
             state["progress"] = seg.end
             if now - last >= REPORT_EVERY:
-                ans = report("progress", sentences.take(), phase="text")
+                t1 = time.time()
+                batch = take()
+                work += time.time() - t1
+                ans = report("progress", batch)
                 while ans.get("pause"):  # paused in the UI: hold here, keep the job, keep saying we are alive
                     time.sleep(REPORT_EVERY)
-                    ans = report("progress", phase="paused")
+                    ans = report("progress")
                 last = time.time()
             tick = time.time()
         sentences.flush()
+        t1 = time.time()
+        batch = take()
+        speakers = None
+        if voices is not None:
+            try:
+                speakers = voices.labels()  # one per sentence, in order
+                log(f"speakers: {len({x for x in speakers if x})} voices in {len(speakers)} sentences")
+            except Exception as e:  # noqa: BLE001
+                log("speaker detection failed, the transcript stays without speakers:", repr(e))
+        work += time.time() - t1
         state["progress"] = state["duration"]
-        report("done", sentences.take(), language=info.language)
+        report("done", batch, language=info.language, **({"speakers": speakers} if speakers else {}))
         speed = state["duration"] / work if work else 0
         log(f"job {job_id} done: {state['duration'] / 60:.0f} min of audio in {work / 60:.0f} min ({speed:.2f}x), speech {state['speech'] / 60:.0f} min")
 
