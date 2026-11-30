@@ -377,8 +377,10 @@ export function ChipPicker({ options, stateOf, onToggle, prefix = '', placeholde
 const openDrawers: object[] = [];
 
 /** Panel sliding in from the right. Escape and a click on the dimmed page close it (only the top one, when stacked). */
-export function Drawer({ title, subtitle, icon, onClose, children, footer, width = 520 }: {
+export function Drawer({ title, subtitle, icon, onClose, children, footer, actions, width = 520 }: {
   title: React.ReactNode; subtitle?: React.ReactNode; icon?: React.ReactNode; onClose: () => void; children: React.ReactNode; footer?: React.ReactNode; width?: number;
+  /** buttons in the header, left of the close button */
+  actions?: React.ReactNode;
 }) {
   const close = useRef(onClose);
   close.current = onClose;
@@ -402,6 +404,7 @@ export function Drawer({ title, subtitle, icon, onClose, children, footer, width
             <h2 className="text-sm font-semibold text-white truncate">{title}</h2>
             {subtitle && <div className="text-xs text-gray-400 truncate">{subtitle}</div>}
           </div>
+          {actions}
           <button type="button" onClick={onClose} title="Zavrieť" className="w-8 h-8 rounded-md text-gray-400 hover:text-white hover:bg-gray-700 flex-shrink-0"><FontAwesomeIcon icon={faXmark} /></button>
         </header>
         <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4">{children}</div>

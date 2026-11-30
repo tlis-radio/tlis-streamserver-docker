@@ -520,3 +520,14 @@ export function deleteHighlights(episodeId: string) {
   db().update(E).set({ highlightsAt: null, highlightsBy: null }).where(eq(E.id, episodeId)).run();
   return n;
 }
+
+/** As if the episode had never been touched: transcript, highlights, speaker names, queue entry and marks all go. */
+export function resetEpisode(episodeId: string) {
+  const d = db();
+  d.delete(T).where(eq(T.episodeId, episodeId)).run();
+  d.delete(Q).where(eq(Q.episodeId, episodeId)).run();
+  d.delete(H).where(eq(H.episodeId, episodeId)).run();
+  d.delete(schema.settings).where(inArray(schema.settings.key, [`transcribe.speakers.${episodeId}`, `transcribe.crashes.${episodeId}`])).run();
+  d.update(E).set({ highlightsAt: null, highlightsBy: null }).where(eq(E.id, episodeId)).run();
+  topUp();
+}

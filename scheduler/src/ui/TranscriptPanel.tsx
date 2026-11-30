@@ -4,7 +4,7 @@
 // detail (Relácie › show › episode), and as its own page (#/transcripts/<episode>?t=<ms>).
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import { faArrowUpRightFromSquare, faChartLine, faCheck, faDownload, faMinus, faPause, faPlay, faPlus, faStar } from '@fortawesome/free-solid-svg-icons';
+import { faArrowUpRightFromSquare, faChartLine, faCheck, faDownload, faMinus, faPause, faPlay, faPlus, faStar, faTrash } from '@fortawesome/free-solid-svg-icons';
 import { api } from './api';
 import { Drawer, SearchBox, Segmented, Select } from './controls';
 import { confirmDialog, promptDialog, toast } from './dialogs';
@@ -284,10 +284,25 @@ export function TranscriptPanel({ episodeId, atMs, inDrawer, onLoaded, onLeave }
   );
 }
 
+/** Throws away everything the Prepisovňa has on an episode: transcript, highlights, speaker names, its marks. */
+async function resetEpisode(episodeId: string): Promise<boolean> {
+  if (!await confirmDialog({
+    title: 'Zmazať všetko o tejto epizóde?', confirmLabel: 'Zmazať všetko', danger: true,
+    text: 'Zmaže sa prepis, všetky highlighty, mená rečníkov aj značka, že bola prejdená. Epizóda bude, ako keby sa nikdy neprepisovala.',
+  })) return false;
+  try { await api('/api/transcribe', { method: 'POST', json: { action: 'reset', episodeId } }); toast('Zmazané'); return true; }
+  catch (e) { toast((e as Error).message, 'err'); return false; }
+}
+const ResetButton = ({ onClick }: { onClick: () => void }) => (
+  <button type="button" onClick={onClick} title="Zmazať prepis, highlighty a celú históriu epizódy"
+    className="w-8 h-8 rounded-md text-gray-400 hover:text-red-400 hover:bg-gray-700 flex-shrink-0"><FontAwesomeIcon icon={faTrash} /></button>
+);
+
 /** The transcript as a panel from the right, over whatever screen asked for it. */
 export function TranscriptDrawer({ episodeId, atMs, onClose }: { episodeId: string; atMs?: number; onClose: () => void }) {
   return (
-    <Drawer title="Prepis" subtitle="Klik na čas prehrá od vety, hviezdička označí highlight" onClose={onClose} width={760}>
+    <Drawer title="Prepis" subtitle="Klik na čas prehrá od vety, hviezdička označí highlight" onClose={onClose} width={760}
+      actions={<ResetButton onClick={async () => { if (await resetEpisode(episodeId)) onClose(); }} />}>
       <TranscriptPanel episodeId={episodeId} atMs={atMs} inDrawer onLeave={onClose} />
     </Drawer>
   );
@@ -299,7 +314,9 @@ export function TranscriptPage({ episodeId, atMs }: { episodeId: string; atMs?: 
   const [title, setTitle] = useState('…');
   return (
     <>
-      <PageBar crumbs={[{ label: 'Prepisovňa', go: () => nav.go({ view: 'transcripts' }) }, { label: title }]} />
+      <PageBar crumbs={[{ label: 'Prepisovňa', go: () => nav.go({ view: 'transcripts' }) }, { label: title }]}>
+        <ResetButton onClick={async () => { if (await resetEpisode(episodeId)) nav.go({ view: 'transcripts' }); }} />
+      </PageBar>
       <Card><TranscriptPanel episodeId={episodeId} atMs={atMs} onLoaded={(d) => setTitle(d.episode.title)} /></Card>
     </>
   );
