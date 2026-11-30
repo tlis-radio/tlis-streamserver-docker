@@ -19,7 +19,7 @@ Environment:
     MODEL_DIR      where whisper models are cached (default /models, a volume)
     DIAR_THRESHOLD how alike two groups of sentences must be to be merged while sorting out the voices (default 0.15, on
                    embeddings with the recording's mean taken away; higher = more speakers)
-    DIAR_SAME      two voices whose raw embeddings are this alike are one person after all (default 0.95; lower = fewer speakers)
+    DIAR_SAME      two voices whose raw embeddings are this alike are one person after all (default 0.98; lower = fewer speakers)
 
 The job says how to work (set in the curator's UI, or per episode):
     vad       sensitive (default) | strict | off: how eagerly music and silence are skipped. Speech over a music bed
@@ -54,7 +54,7 @@ BEAM = int(os.environ.get("BEAM_SIZE", "5"))
 MODEL_DIR = os.environ.get("MODEL_DIR", "/models")
 DIAR_EMBEDDING = os.environ.get("DIAR_EMBEDDING", "/opt/diar/embedding.onnx")
 DIAR_THRESHOLD = float(os.environ.get("DIAR_THRESHOLD", "0.15"))
-DIAR_SAME = float(os.environ.get("DIAR_SAME", "0.95"))
+DIAR_SAME = float(os.environ.get("DIAR_SAME", "0.98"))
 
 SAMPLE_RATE = 16000
 IDLE_POLL = 15  # seconds between "anything to do?" when idle
