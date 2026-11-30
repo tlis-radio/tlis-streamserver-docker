@@ -1,0 +1,268 @@
+'use client';
+// One episode's transcript: player, the text sentence by sentence (the word being spoken lights up), highlights and
+// exports. The same panel is shown three ways: as a drawer from the Prepisovňa list, as a drawer from the episode's
+// detail (Relácie › show › episode), and as its own page (#/transcripts/<episode>?t=<ms>).
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
+import { faArrowUpRightFromSquare, faChartLine, faCheck, faDownload, faMinus, faPause, faPlay, faPlus, faStar } from '@fortawesome/free-solid-svg-icons';
+import { api } from './api';
+import { Drawer, SearchBox, Segmented, Select } from './controls';
+import { toast } from './dialogs';
+import { Card, Empty, ErrorBox, Loading, Meter, PageBar, Tile, cx } from './kit';
+import { HighlightItem } from './HighlightItem';
+import { useNav } from './nav';
+import { asset } from './cms/client';
+import {
+  EXPORTS, KINDS, clockMs, dayOf, downloadTranscript, hms, pct, speedOf, speedText,
+  type HighlightKind, type Sentence, type TranscriptData,
+} from './transcripts';
+
+const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+
+/** One sentence. `pos` is only passed to the sentence being played, so the rest never re-render while audio runs. */
+const Line = memo(function Line({ s, dom, active, pos, selected, marked, onSeek, onPick }: {
+  s: Sentence; dom: string; active: boolean; pos: number; selected: boolean; marked: boolean;
+  onSeek: (ms: number) => void; onPick: (idx: number, extend: boolean) => void;
+}) {
+  return (
+    <div id={dom} className={cx('group flex items-start gap-2 px-2 py-1 rounded-md border-l-2', marked ? 'border-yellow-500' : 'border-transparent',
+      selected ? 'bg-red-900/30' : active ? 'bg-gray-700/70' : 'hover:bg-gray-700/30')}>
+      <button type="button" onClick={() => onSeek(s.startMs)} title="Prehrať od tejto vety"
+        className="w-14 flex-shrink-0 pt-0.5 text-left text-[11px] tabular-nums text-gray-500 hover:text-red-400">{clockMs(s.startMs)}</button>
+      <div className={cx('flex-1 min-w-0 text-sm leading-relaxed', active ? 'text-gray-400' : 'text-gray-200')}>
+        {active && s.words.length ? s.words.map((w, i) => (
+          <span key={i} onClick={() => onSeek(w[1])}
+            className={cx('cursor-pointer rounded px-0.5 -mx-0.5', pos >= w[1] && pos < w[2] ? 'bg-red-600 text-white' : pos >= w[2] ? 'text-white' : '')}>{w[0]}{' '}</span>
+        )) : s.text}
+      </div>
+      <button type="button" onClick={(e) => onPick(s.idx, e.shiftKey)} title="Označiť ako highlight (Shift = až po túto vetu)"
+        className={cx('flex-shrink-0 w-6 h-6 rounded text-[11px] transition', selected ? 'text-red-400' : 'text-gray-600 opacity-0 group-hover:opacity-100 hover:text-yellow-400')}>
+        <FontAwesomeIcon icon={faStar} />
+      </button>
+    </div>
+  );
+});
+
+export function TranscriptPanel({ episodeId, atMs, inDrawer, onLoaded, onLeave }: {
+  episodeId: string; atMs?: number; inDrawer?: boolean; onLoaded?: (d: TranscriptData) => void; onLeave?: () => void;
+}) {
+  const nav = useNav();
+  const [data, setData] = useState<TranscriptData | null>(null);
+  const [err, setErr] = useState('');
+  const [q, setQ] = useState('');
+  const audio = useRef<HTMLAudioElement>(null);
+  const [pos, setPos] = useState(atMs ?? 0);
+  const [len, setLen] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [sel, setSel] = useState<{ from: number; to: number } | null>(null);
+  const [kind, setKind] = useState<HighlightKind>('quote');
+  const [note, setNote] = useState('');
+  const dom = `tr-${episodeId}`;
+  const loaded = useRef(onLoaded);
+  loaded.current = onLoaded;
+  const jumped = useRef(false);
+
+  const load = useCallback(() => api<TranscriptData>(`/api/transcribe/${encodeURIComponent(episodeId)}`)
+    .then((d) => { setData(d); setErr(''); loaded.current?.(d); }).catch((e) => setErr((e as Error).message)), [episodeId]);
+  useEffect(() => { load(); }, [load]);
+  // while it is being transcribed the text keeps growing
+  const running = data?.transcript?.status === 'running';
+  useEffect(() => { if (!running) return; const id = setInterval(load, 10_000); return () => clearInterval(id); }, [running, load]);
+
+  const sentences = useMemo(() => data?.sentences ?? [], [data]);
+  const seek = useCallback((ms: number) => {
+    const a = audio.current;
+    if (!a) return;
+    a.currentTime = Math.max(0, ms / 1000);
+    setPos(ms);
+    a.play().catch(() => {});
+  }, []);
+  const pick = useCallback((idx: number, extend: boolean) => {
+    setSel((cur) => (cur && extend ? { from: Math.min(cur.from, idx), to: Math.max(cur.to, idx) } : cur && cur.from === idx && cur.to === idx ? null : { from: idx, to: idx }));
+  }, []);
+
+  // opened at a time (a search hit, a highlight): show that sentence
+  useEffect(() => {
+    if (jumped.current || atMs == null || !sentences.length) return;
+    jumped.current = true;
+    const s = sentences.find((x) => x.endMs >= atMs) ?? sentences[sentences.length - 1];
+    setTimeout(() => document.getElementById(`${dom}-${s.idx}`)?.scrollIntoView({ block: 'center' }), 50);
+  }, [atMs, sentences, dom]);
+
+  const activeIdx = useMemo(() => {
+    if (!playing && pos === 0) return -1;
+    let lo = 0, hi = sentences.length - 1, at = -1;
+    while (lo <= hi) { const mid = (lo + hi) >> 1; if (sentences[mid].startMs <= pos) { at = mid; lo = mid + 1; } else hi = mid - 1; }
+    return at >= 0 && pos <= sentences[at].endMs + 800 ? sentences[at].idx : -1;
+  }, [sentences, pos, playing]);
+
+  const highlights = data?.highlights ?? [];
+  const isMarked = useCallback((s: Sentence) => highlights.some((h) => s.endMs > h.startMs && s.startMs < h.endMs), [highlights]);
+  const shown = useMemo(() => {
+    const terms = norm(q).split(/\s+/).filter(Boolean);
+    return terms.length ? sentences.filter((s) => { const n = norm(s.text); return terms.every((t) => n.includes(t)); }) : sentences;
+  }, [sentences, q]);
+
+  const selRange = sel ? sentences.filter((s) => s.idx >= sel.from && s.idx <= sel.to) : [];
+  const save = async () => {
+    if (!selRange.length) return;
+    try {
+      await api('/api/transcribe/highlights', { method: 'POST', json: { episodeId, startMs: selRange[0].startMs, endMs: selRange[selRange.length - 1].endMs, kind, note: note.trim() || undefined } });
+      setSel(null); setNote(''); toast('Highlight uložený'); load();
+    } catch (e) { toast((e as Error).message, 'err'); }
+  };
+  const markExtracted = async (done: boolean) => {
+    try { await api('/api/transcribe/highlights', { method: 'POST', json: { episodeId, extracted: done } }); load(); } catch (e) { toast((e as Error).message, 'err'); }
+  };
+  const enqueue = async () => {
+    try { await api('/api/transcribe', { method: 'POST', json: { action: 'add', episodeId } }); toast('Pridané do fronty'); load(); } catch (e) { toast((e as Error).message, 'err'); }
+  };
+  const exportAs = (f: string) => downloadTranscript(episodeId, f).catch((e) => toast((e as Error).message, 'err'));
+  const go = (r: Parameters<typeof nav.go>[0]) => { onLeave?.(); nav.go(r); };
+
+  if (err && !data) return <ErrorBox>{err}</ErrorBox>;
+  if (!data) return <Loading text="Načítavam prepis…" />;
+  const t = data.transcript, e = data.episode;
+  const src = asset(e.audioId);
+  const total = len || e.durationSec;
+
+  return (
+    <div className="space-y-3">
+      <div className="flex items-start gap-3 flex-wrap">
+        <div className="min-w-0 flex-1">
+          <div className="text-sm font-semibold text-white">{e.title}</div>
+          <div className="text-xs text-gray-400">{[e.show, dayOf(e.date), hms(e.durationSec)].filter(Boolean).join(' · ')}</div>
+        </div>
+        <div className="flex items-center gap-1.5 flex-wrap">
+          {e.showSlug && <button className="btn" onClick={() => go({ view: 'episode', slug: e.showSlug!, id: e.id })} title="Štatistiky epizódy"><FontAwesomeIcon icon={faChartLine} />Detail epizódy</button>}
+          {inDrawer && <button className="btn" onClick={() => go({ view: 'transcript', id: e.id })} title="Otvoriť prepis ako stránku"><FontAwesomeIcon icon={faArrowUpRightFromSquare} />Na stránku</button>}
+          {sentences.length > 0 && (
+            <Select small align="right" label="Export" icon={faDownload} value={null} onChange={exportAs}
+              options={EXPORTS.map((x) => ({ value: x.value, label: x.label, hint: x.hint }))} />
+          )}
+        </div>
+      </div>
+
+      {!t ? (
+        <Empty>
+          Táto epizóda ešte nemá prepis.{' '}
+          {data.queued ? 'Čaká vo fronte.' : <button className="btn ml-2" onClick={enqueue}><FontAwesomeIcon icon={faPlus} />Pridať do fronty</button>}
+        </Empty>
+      ) : (
+        <>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+            <Tile label="Stav" value={t.status === 'done' ? 'Hotovo' : t.status === 'failed' ? 'Chyba' : t.stalled ? 'Worker neodpovedá' : `Prepisuje sa · ${pct(t.progressSec, t.durationSec)} %`}
+              tone={t.status === 'done' ? 'green' : t.status === 'failed' || t.stalled ? 'red' : 'yellow'} sub={t.model} />
+            <Tile label="Trvalo" value={t.workSec ? hms(t.workSec) : '—'} sub={`na ${hms(t.status === 'done' ? t.durationSec : t.progressSec)} audia · ${speedText(speedOf(t))}`} />
+            <Tile label="Reč" value={`${pct(t.speechSec, t.durationSec)} %`} sub={`${hms(t.speechSec)} z ${hms(t.durationSec)}, zvyšok hudba a ticho`} />
+            <Tile label="Slová" value={t.words.toLocaleString('sk-SK')} sub={`${sentences.length} viet · ${highlights.length} highlightov`} />
+          </div>
+          {t.status === 'running' && <Meter pct={pct(t.progressSec, t.durationSec)} tone="yellow" />}
+          {t.status === 'failed' && <div className="text-xs text-red-300 bg-red-900/30 rounded-md px-3 py-2 break-words">{t.error}</div>}
+        </>
+      )}
+
+      {src && (
+        <div className={cx('sticky z-10 bg-gray-800 py-2', inDrawer ? '-top-4' : 'top-[45px]')}>
+          <div className="flex items-center gap-3 p-2.5 bg-gray-900/60 rounded-lg">
+            <audio ref={audio} src={src} preload="metadata" onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)}
+              onTimeUpdate={(ev) => setPos(Math.round(ev.currentTarget.currentTime * 1000))}
+              onLoadedMetadata={(ev) => { const a = ev.currentTarget; if (isFinite(a.duration)) setLen(a.duration); if (atMs != null) a.currentTime = atMs / 1000; }} />
+            <button type="button" title={playing ? 'Pauza' : 'Prehrať'} onClick={() => { const a = audio.current; if (!a) return; if (a.paused) a.play().catch(() => {}); else a.pause(); }}
+              className="w-9 h-9 flex-shrink-0 rounded-full flex items-center justify-center bg-red-600 hover:bg-red-700 text-white text-xs">
+              <FontAwesomeIcon icon={playing ? faPause : faPlay} className={playing ? '' : 'ml-0.5'} />
+            </button>
+            <div className="flex-1 min-w-0">
+              <div className="flex justify-between text-xs text-gray-400 mb-1.5 tabular-nums">
+                <span className="text-white font-medium">{clockMs(pos)}</span><span>{total ? hms(total) : '—'}</span>
+              </div>
+              <div className="relative h-1.5 bg-gray-700 rounded cursor-pointer" onClick={(ev) => {
+                const b = ev.currentTarget.getBoundingClientRect();
+                if (total) seek(((ev.clientX - b.left) / b.width) * total * 1000);
+              }}>
+                <div className="h-1.5 bg-red-500 rounded" style={{ width: `${total ? Math.min(100, (pos / 1000 / total) * 100) : 0}%` }} />
+                {total > 0 && highlights.map((h) => (
+                  <span key={h.id} title={h.text} className="absolute top-0 h-1.5 bg-yellow-400/90 rounded-sm"
+                    style={{ left: `${(h.startMs / 1000 / total) * 100}%`, width: `max(3px, ${((h.endMs - h.startMs) / 1000 / total) * 100}%)` }} />
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {(highlights.length > 0 || t?.status === 'done') && (
+        <div>
+          <div className="flex items-center gap-2 mb-1.5">
+            <div className="text-xs font-semibold text-white">Highlighty ({highlights.length})</div>
+            {/* so nobody (person or agent) goes through the same episode twice looking for the good lines */}
+            <button type="button" className="ml-auto btn-ghost" onClick={() => markExtracted(!e.extractedAt)}
+              title={e.extractedAt ? `Prešiel ${e.extractedBy ?? '?'} ${new Date(e.extractedAt).toLocaleDateString('sk-SK')}. Klik vráti späť.` : 'Označ, keď sú z tejto epizódy highlighty vybraté'}>
+              <FontAwesomeIcon icon={faCheck} className={e.extractedAt ? 'text-green-400' : ''} />
+              {e.extractedAt ? 'Highlighty sú vybraté' : 'Označiť ako prejdené'}
+            </button>
+          </div>
+          <div className="space-y-1.5">
+            {highlights.map((h) => <HighlightItem key={h.id} h={h} onOpen={() => seek(h.startMs)} onChanged={load} />)}
+          </div>
+        </div>
+      )}
+
+      {sentences.length > 0 && (
+        <div>
+          <div className="flex items-center gap-2 mb-1.5">
+            <div className="text-xs font-semibold text-white">Prepis</div>
+            <SearchBox value={q} onChange={setQ} placeholder="Hľadať v prepise" className="ml-auto !py-1 w-56 max-w-full text-xs" />
+          </div>
+          {shown.length ? shown.map((s) => (
+            <Line key={s.idx} s={s} dom={`${dom}-${s.idx}`} active={s.idx === activeIdx} pos={s.idx === activeIdx ? pos : 0}
+              selected={!!sel && s.idx >= sel.from && s.idx <= sel.to} marked={isMarked(s)} onSeek={seek} onPick={pick} />
+          )) : <Empty>Nič sa nenašlo.</Empty>}
+        </div>
+      )}
+      {t?.status === 'done' && !sentences.length && <Empty>V nahrávke sa nenašla žiadna reč (samá hudba alebo ticho).</Empty>}
+
+      {sel && selRange.length > 0 && (
+        <div className="sticky bottom-0 z-10 bg-gray-900 border border-gray-700 rounded-lg p-3 space-y-2 shadow-2xl">
+          <div className="flex items-center gap-2 text-xs text-gray-400 flex-wrap">
+            <span className="font-semibold text-white">Nový highlight</span>
+            <span className="tabular-nums">{clockMs(selRange[0].startMs)} – {clockMs(selRange[selRange.length - 1].endMs)} ({Math.round((selRange[selRange.length - 1].endMs - selRange[0].startMs) / 1000)} s)</span>
+            <button className="btn-ghost" onClick={() => seek(selRange[0].startMs)}><FontAwesomeIcon icon={faPlay} />Vypočuť</button>
+            <span className="ml-auto flex items-center gap-1">
+              <button className="btn-ghost" disabled={sel.to <= sel.from} onClick={() => setSel({ from: sel.from, to: Math.max(sel.from, sel.to - 1) })}><FontAwesomeIcon icon={faMinus} />veta</button>
+              <button className="btn-ghost" onClick={() => setSel({ from: sel.from, to: Math.min(sentences[sentences.length - 1].idx, sel.to + 1) })}><FontAwesomeIcon icon={faPlus} />veta</button>
+            </span>
+          </div>
+          <div className="text-sm text-white line-clamp-3">{selRange.map((s) => s.text).join(' ')}</div>
+          <div className="flex items-center gap-2 flex-wrap">
+            <Segmented value={kind} onChange={setKind} options={KINDS.map((k) => ({ value: k.value, label: k.label }))} />
+            <input className="field flex-1 min-w-[10rem] !py-1.5" placeholder="Poznámka: prečo je to dobré" value={note} onChange={(ev) => setNote(ev.target.value)} />
+            <button className="btn" onClick={() => setSel(null)}>Zrušiť</button>
+            <button className="btn-primary !py-1.5" onClick={save}>Uložiť</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The transcript as a panel from the right, over whatever screen asked for it. */
+export function TranscriptDrawer({ episodeId, atMs, onClose }: { episodeId: string; atMs?: number; onClose: () => void }) {
+  return (
+    <Drawer title="Prepis" subtitle="Klik na čas prehrá od vety, hviezdička označí highlight" onClose={onClose} width={760}>
+      <TranscriptPanel episodeId={episodeId} atMs={atMs} inDrawer onLeave={onClose} />
+    </Drawer>
+  );
+}
+
+/** The transcript as its own page: #/transcripts/<episode>?t=<ms> */
+export function TranscriptPage({ episodeId, atMs }: { episodeId: string; atMs?: number }) {
+  const nav = useNav();
+  const [title, setTitle] = useState('…');
+  return (
+    <>
+      <PageBar crumbs={[{ label: 'Prepisovňa', go: () => nav.go({ view: 'transcripts' }) }, { label: title }]} />
+      <Card><TranscriptPanel episodeId={episodeId} atMs={atMs} onLoaded={(d) => setTitle(d.episode.title)} /></Card>
+    </>
+  );
+}

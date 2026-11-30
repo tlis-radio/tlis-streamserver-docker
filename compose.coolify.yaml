@@ -9,6 +9,8 @@
 #   ICECAST_SOURCE_PASSWORD, ICECAST_RELAY_PASSWORD, ICECAST_ADMIN_USERNAME, ICECAST_ADMIN_PASSWORD,
 #   HARBOR_SOURCE_PASSWORD, SCHEDULER_TOKEN
 #   optional: IMAGE_TAG (default latest), HARBOR_PORT (default 8100)
+#   optional, Prepisovňa worker: TRANSCRIBE_THREADS (3), TRANSCRIBE_CPUS (3), TRANSCRIBE_MEMORY (3500m), TRANSCRIBE_NAME (vs03),
+#             TRANSCRIBE_TOKEN (only for workers on other machines; the one in this stack uses SCHEDULER_TOKEN)
 # Mountpoints are created in the curator UI; /tlis.mp3 is the main one.
 services:
   icecast:
@@ -83,9 +85,33 @@ services:
       COOLIFY_API_TOKEN: ${COOLIFY_API_TOKEN:-}
       # optional, read-only Directus token: lets agents (MCP) read the website statistics
       CMS_STATS_TOKEN: ${CMS_STATS_TOKEN:-}
+      # optional: a token for transcription workers that run outside this stack (they call /api/transcribe/worker/*)
+      TRANSCRIBE_TOKEN: ${TRANSCRIBE_TOKEN:-}
     volumes:
       - scheduler-data:/data
       - replay:/replay
+    labels:
+      com.pctracker.project: tlis-streamserver
+
+  # Prepisovňa worker: transcribes the archive, one episode at a time (faster-whisper on CPU, see transcribe/worker.py).
+  # It only talks to the curator (asks for a job, sends the text back), so the same image can run on another machine
+  # with CURATOR_URL=https://curator.tlis.sk and TRANSCRIBE_TOKEN. It starts paused: press Spustiť in Prepisovňa.
+  # Limited and low priority on purpose: the live stream on this host always goes first.
+  transcribe:
+    image: ghcr.io/tlis-radio/streamserver-transcribe:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    environment:
+      CURATOR_URL: http://scheduler:3000
+      WORKER_TOKEN: ${SCHEDULER_TOKEN}
+      WORKER_NAME: ${TRANSCRIBE_NAME:-vs03}
+      CPU_THREADS: ${TRANSCRIBE_THREADS:-3}
+    cpus: ${TRANSCRIBE_CPUS:-3}
+    cpu_shares: 256
+    mem_limit: ${TRANSCRIBE_MEMORY:-3500m}
+    volumes:
+      - transcribe-models:/models # downloaded whisper models (1.6 GB turbo, 3 GB large-v3)
+    depends_on:
+      - scheduler
     labels:
       com.pctracker.project: tlis-streamserver
 
@@ -94,5 +120,8 @@ volumes:
     labels:
       com.pctracker.project: tlis-streamserver
   scheduler-data:
+    labels:
+      com.pctracker.project: tlis-streamserver
+  transcribe-models:
     labels:
       com.pctracker.project: tlis-streamserver

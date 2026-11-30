@@ -4,7 +4,7 @@
 // Screens (views) live in the URL hash so links and refresh work:
 //   #/my  #/stats  #/shows  #/shows/<slug>  #/shows/<slug>/<episode>  #/audience?show=&episode=&session=  #/shares
 //   #/webstream  #/mounts  #/m/<mount>/calendar  #/m/<mount>/segments  #/library  #/replay  #/listeners  #/studio
-//   #/diag  #/agents  #/settings
+//   #/diag  #/agents  #/transcripts  #/transcripts/<episode>?t=<ms>  #/settings
 //
 // Roles are what a person is doing right now (moderating a show, programming the stream, PR, web, studio), not
 // permissions: everyone sees every screen. A role only picks the landing screen and which screens come first in the
@@ -12,7 +12,7 @@
 import { createContext, useContext } from 'react';
 import type { IconDefinition } from '@fortawesome/fontawesome-svg-core';
 import {
-  faBullhorn, faChartLine, faClipboardList, faClockRotateLeft, faGauge, faGear, faGlobe, faHeadphones, faHeartPulse, faMicrophone,
+  faBullhorn, faChartLine, faClipboardList, faClockRotateLeft, faClosedCaptioning, faGauge, faGear, faGlobe, faHeadphones, faHeartPulse, faMicrophone,
   faMicrophoneLines, faMusic, faRobot, faSatelliteDish, faShareNodes, faSliders, faTowerBroadcast, faUser, faUsers,
 } from '@fortawesome/free-solid-svg-icons';
 import type { Crumb } from './kit';
@@ -20,7 +20,7 @@ import type { Me, StreamInfo } from './api';
 
 export type View =
   | 'my' | 'stats' | 'shows' | 'show' | 'episode' | 'audience' | 'shares' | 'webstream'
-  | 'mounts' | 'calendar' | 'segments' | 'library' | 'replay' | 'listeners' | 'studio' | 'diag' | 'agents' | 'settings';
+  | 'mounts' | 'calendar' | 'segments' | 'library' | 'replay' | 'listeners' | 'studio' | 'diag' | 'agents' | 'transcripts' | 'transcript' | 'settings';
 export type Route = { view: View; stream?: string; slug?: string; id?: string; params?: Record<string, string> };
 
 /** Screens that have a menu entry (the rest are reached from one of these). */
@@ -38,6 +38,7 @@ export const VIEWS: Partial<Record<View, { label: string; icon: IconDefinition; 
   studio: { label: 'Štúdio', icon: faGauge },
   diag: { label: 'Stav systému', icon: faHeartPulse },
   agents: { label: 'Agenti (MCP)', icon: faRobot },
+  transcripts: { label: 'Prepisovňa', icon: faClosedCaptioning },
   settings: { label: 'Nastavenia', icon: faGear, admin: true },
 };
 const MENU = Object.keys(VIEWS) as View[];
@@ -47,8 +48,8 @@ export type Role = 'moderator' | 'dramaturg' | 'pr' | 'web' | 'technik';
 export const ROLES: { id: Role; label: string; hint: string; icon: IconDefinition; views: View[] }[] = [
   { id: 'moderator', label: 'Moderátor', hint: 'Moje relácie a ich čísla', icon: faMicrophoneLines, views: ['my', 'shows', 'audience', 'replay'] },
   { id: 'dramaturg', label: 'Dramaturg', hint: 'Segmenty, playlisty, program', icon: faClipboardList, views: ['mounts', 'library', 'replay'] },
-  { id: 'pr', label: 'PR', hint: 'Čo sa počúva a čo propagovať', icon: faBullhorn, views: ['stats', 'shows', 'audience', 'shares', 'webstream', 'mounts'] },
-  { id: 'web', label: 'Web', hint: 'Čo beží a čo nie', icon: faGlobe, views: ['diag', 'agents', 'settings', 'listeners'] },
+  { id: 'pr', label: 'PR', hint: 'Čo sa počúva a čo propagovať', icon: faBullhorn, views: ['stats', 'shows', 'audience', 'shares', 'transcripts', 'webstream', 'mounts'] },
+  { id: 'web', label: 'Web', hint: 'Čo beží a čo nie', icon: faGlobe, views: ['diag', 'agents', 'transcripts', 'settings', 'listeners'] },
   { id: 'technik', label: 'Technik', hint: 'Štúdio, stream, živé čísla', icon: faSliders, views: ['studio', 'listeners', 'webstream', 'replay', 'mounts'] },
 ];
 export const roleOf = (id: Role) => ROLES.find((r) => r.id === id)!;
@@ -72,7 +73,7 @@ export function initialRole(me: Me): Role {
 export const saveRole = (r: Role) => { try { localStorage.setItem(ROLE_KEY, r); } catch { /* private mode */ } };
 
 /** Menu entry a screen belongs under (a show's page lights up "Relácie"). */
-export const menuOf = (v: View): View => (v === 'show' || v === 'episode' ? 'shows' : v === 'calendar' || v === 'segments' ? 'mounts' : v);
+export const menuOf = (v: View): View => (v === 'show' || v === 'episode' ? 'shows' : v === 'transcript' ? 'transcripts' : v === 'calendar' || v === 'segments' ? 'mounts' : v);
 
 export function parseHash(hash: string, landing: View): Route {
   const [path, query = ''] = hash.replace(/^#\/?/, '').split('?');
@@ -82,6 +83,7 @@ export function parseHash(hash: string, landing: View): Route {
   if (p[0] === 'shows' && p[1]) return p[2] ? { view: 'episode', slug: p[1], id: p[2] } : { view: 'show', slug: p[1] };
   if (p[0] === 'settings' && p[1] === 'diag') return { view: 'diag' };
   if (p[0] === 'overview') return { view: 'studio' };
+  if (p[0] === 'transcripts' && p[1]) return { view: 'transcript', id: p[1], params };
   return { view: (MENU as string[]).includes(p[0]) ? (p[0] as View) : landing, params };
 }
 
@@ -90,6 +92,7 @@ export function formatHash(r: Route) {
   if (r.view === 'show' && r.slug) return `#/shows/${encodeURIComponent(r.slug)}`;
   if (r.view === 'episode' && r.slug && r.id) return `#/shows/${encodeURIComponent(r.slug)}/${encodeURIComponent(r.id)}`;
   const q = new URLSearchParams(Object.entries(r.params ?? {}).filter(([, v]) => v)).toString();
+  if (r.view === 'transcript' && r.id) return `#/transcripts/${encodeURIComponent(r.id)}${q ? `?${q}` : ''}`;
   return `#/${r.view}${q ? `?${q}` : ''}`;
 }
 

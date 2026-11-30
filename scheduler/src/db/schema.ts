@@ -13,6 +13,7 @@
 //                    (shuffle only) but kept so a "play in order" mode can be added without a migration of the data
 //   rules            when a segment plays: days + start time + length + repeat (weekly | once) + priority
 //   play_log         every item the scheduler handed to liquidsoap, and when it actually started
+//   (transcripts of the archive: see the Prepisovňa block at the end)
 import { sqliteTable, text, integer, primaryKey, index, uniqueIndex } from 'drizzle-orm/sqlite-core';
 
 export const users = sqliteTable('users', {
@@ -253,4 +254,85 @@ export const diagHeartbeats = sqliteTable('diag_heartbeats', {
   cpuPct: integer('cpu_pct').notNull(),
   lagMs: integer('lag_ms').notNull(), // event-loop delay p99 over the last interval: >100 ms = the process is choking
   lastCall: text('last_call').notNull().default('{}'), // JSON { link: ms } of the last incoming/outgoing call per link
+});
+
+// ---------- Prepisovňa (transcripts of the archive, see lib/transcribe.ts) ----------
+//   archive_episodes     every CMS episode that has audio (a mirror of the list only: id, title, show, length)
+//   transcribe_queue     what the worker does next, in `position` order; the row stays while its episode is being worked on
+//   transcripts          one per episode: state, model, how long the audio is, how much of it is speech, how long it took
+//   transcript_sentences the text: one row per sentence with start/end, and every word with its own start/end
+//   highlights           the best lines (jokes, punch lines, quotes) picked by people or agents, by time range
+//   settings             small key/value store (paused, model, the workers seen)
+
+export const archiveEpisodes = sqliteTable('archive_episodes', {
+  id: text('id').primaryKey(), // CMS episode id
+  title: text('title').notNull(),
+  showTitle: text('show_title'),
+  showSlug: text('show_slug'),
+  date: text('date'), // as the CMS has it (ISO)
+  audioId: text('audio_id').notNull(), // Directus file id
+  durationSec: integer('duration_sec').notNull().default(0), // from the CMS, or estimated from the file size
+  bytes: integer('bytes').notNull().default(0),
+  highlightsAt: integer('highlights_at'), // when someone (a person or an agent) finished looking for highlights in it; null = not yet
+  highlightsBy: text('highlights_by'), // display name
+  syncedAt: integer('synced_at').notNull(),
+});
+
+export const transcribeQueue = sqliteTable('transcribe_queue', {
+  episodeId: text('episode_id').primaryKey(),
+  position: integer('position').notNull(),
+  auto: integer('auto', { mode: 'boolean' }).notNull().default(false), // added by the curator itself to keep one waiting
+  addedBy: text('added_by'), // display name
+  addedAt: integer('added_at').notNull(),
+});
+
+export const transcripts = sqliteTable('transcripts', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  episodeId: text('episode_id').notNull().unique(),
+  status: text('status', { enum: ['running', 'done', 'failed'] }).notNull(),
+  model: text('model').notNull(),
+  language: text('language').notNull().default('sk'),
+  durationSec: integer('duration_sec').notNull().default(0), // length of the audio
+  speechSec: integer('speech_sec').notNull().default(0), // what was left after voice detection (the rest is music / silence)
+  progressSec: integer('progress_sec').notNull().default(0), // how far into the audio the worker is
+  workSec: integer('work_sec').notNull().default(0), // time spent transcribing (pauses not counted)
+  words: integer('words').notNull().default(0),
+  worker: text('worker'),
+  error: text('error'),
+  startedAt: integer('started_at').notNull(),
+  updatedAt: integer('updated_at').notNull(), // last sign of life from the worker (its lease)
+  finishedAt: integer('finished_at'),
+});
+
+export const transcriptSentences = sqliteTable('transcript_sentences', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  transcriptId: integer('transcript_id').notNull().references(() => transcripts.id, { onDelete: 'cascade' }),
+  idx: integer('idx').notNull(),
+  startMs: integer('start_ms').notNull(),
+  endMs: integer('end_ms').notNull(),
+  text: text('text').notNull(),
+  norm: text('norm').notNull(), // lowercase without diacritics, for search
+  words: text('words').notNull(), // JSON [[word, startMs, endMs, confidence 0..100], …]
+  speaker: text('speaker'), // not filled yet (speaker detection)
+}, (t) => [uniqueIndex('transcript_sentences_key').on(t.transcriptId, t.idx)]);
+
+export const highlights = sqliteTable('highlights', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  episodeId: text('episode_id').notNull(),
+  startMs: integer('start_ms').notNull(),
+  endMs: integer('end_ms').notNull(),
+  text: text('text').notNull(),
+  kind: text('kind', { enum: ['joke', 'punchline', 'quote', 'moment'] }).notNull().default('quote'),
+  // new = just found, approved = worth a clip, used = a clip was made / published, rejected = not good after all
+  status: text('status', { enum: ['new', 'approved', 'used', 'rejected'] }).notNull().default('new'),
+  tags: text('tags').notNull().default('[]'), // JSON array of lowercase tags
+  note: text('note'),
+  createdBy: text('created_by'),
+  createdByName: text('created_by_name'),
+  createdAt: integer('created_at').notNull(),
+}, (t) => [index('highlights_episode').on(t.episodeId)]);
+
+export const settings = sqliteTable('settings', {
+  key: text('key').primaryKey(),
+  value: text('value').notNull(),
 });

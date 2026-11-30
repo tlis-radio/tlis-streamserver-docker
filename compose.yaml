@@ -76,6 +76,28 @@ services:
     labels:
       com.pctracker.project: tlis-streamserver
 
+  # Prepisovňa worker: transcribes the archive one episode at a time (see transcribe/worker.py). Starts paused.
+  transcribe:
+    build: ./transcribe
+    image: tlis-streamserver-transcribe:dev
+    container_name: tlis-streamserver-transcribe
+    restart: unless-stopped
+    env_file:
+      - ./auth.env
+      - ./.env
+    environment:
+      CURATOR_URL: http://scheduler:3000
+      WORKER_NAME: local
+      CPU_THREADS: 3
+    cpus: 3
+    mem_limit: 3500m
+    volumes:
+      - transcribe-models:/models
+    depends_on:
+      - scheduler
+    labels:
+      com.pctracker.project: tlis-streamserver
+
 volumes:
   replay:
     name: tlis-streamserver-replay
@@ -83,6 +105,11 @@ volumes:
       com.pctracker.project: tlis-streamserver
   scheduler-data:
     name: tlis-streamserver-scheduler-data
+    labels:
+      com.pctracker.project: tlis-streamserver
+
+  transcribe-models:
+    name: tlis-streamserver-transcribe-models
     labels:
       com.pctracker.project: tlis-streamserver
 

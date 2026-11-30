@@ -1,6 +1,8 @@
 'use client';
 // One episode: listens, engagement over time, where listeners drop off, and each listener.
 import { useEffect, useMemo, useState } from 'react';
+import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
+import { faClosedCaptioning } from '@fortawesome/free-solid-svg-icons';
 import { CartesianGrid, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { AudioPlayer, Badge, Card, Cover, Empty, Loading, Meter, PageBar, Stat, Stats, chart } from '../kit';
 import { useNav } from '../nav';
@@ -10,6 +12,7 @@ import { countQualifiedListensForEpisode } from './metrics';
 import { useDashboardPeriod } from './period';
 import type { Episode, EpisodeAnalytics, ListenerSessionDisplay } from './types';
 import UserModal from './UserModal';
+import { TranscriptDrawer } from '../TranscriptPanel';
 
 type Point = { time: string; retention: number };
 const clockOf = (sec: number) => `${String(Math.floor(sec / 3600)).padStart(2, '0')}:${String(Math.floor((sec % 3600) / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
@@ -27,6 +30,7 @@ export default function EpisodeView({ slug, episodeId }: { slug: string; episode
   const [open, setOpen] = useState<string | null>(null);
   const [others, setOthers] = useState(new Map<string, { otherEpisodes: number; meanProgress: number }>());
   const [shown, setShown] = useState(40);
+  const [transcript, setTranscript] = useState(false);
 
   useEffect(() => { service.getShowBySlug(slug).then((s) => { if (s) setShowTitle(s.Title); }); }, [slug]);
 
@@ -127,6 +131,7 @@ export default function EpisodeView({ slug, episodeId }: { slug: string; episode
   return (
     <>
       <PageBar crumbs={[{ label: 'Relácie', go: () => nav.go({ view: 'shows' }) }, { label: showTitle, go: () => nav.go({ view: 'show', slug }) }, { label: episode?.Title ?? '…' }]}>
+        {episode?.Audio && <button className="pill" onClick={() => setTranscript(true)} title="Prepis reči na text, highlighty a titulky"><FontAwesomeIcon icon={faClosedCaptioning} className="mr-1.5" />Prepis</button>}
         <PeriodPills value={period} onChange={setPeriod} />
       </PageBar>
       {episode === undefined ? <Loading text="Načítavam analytiku…" /> : !episode || !analytics ? <Card><Empty>Epizóda nebola nájdená.</Empty></Card> : (
@@ -203,6 +208,7 @@ export default function EpisodeView({ slug, episodeId }: { slug: string; episode
         </>
       )}
       {open && <UserModal sessionId={open} onClose={() => setOpen(null)} />}
+      {transcript && <TranscriptDrawer episodeId={String(episodeId)} onClose={() => setTranscript(false)} />}
     </>
   );
 }

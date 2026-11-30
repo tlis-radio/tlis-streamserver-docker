@@ -11,6 +11,7 @@ import { listStreams, streamNames, streamOf, streamsFor, assertCanProgram } from
 import { listFolders, cleanPath, cleanTags, parseTags } from './folders';
 import { loadTrack, patchTrack, type TrackPatch } from './tracks';
 import { STAT_TOOLS } from './mcpStats';
+import { TRANSCRIPT_TOOLS } from './mcpTranscripts';
 
 type Json = Record<string, unknown>;
 interface Tool { name: string; description: string; inputSchema: Json; run: (u: User, a: Json) => unknown | Promise<unknown> }
@@ -313,6 +314,8 @@ type "zostava" instead makes a Zostava: ${ZOSTAVA_HINT}`,
   },
   // one read tool per screen: studio, system status, play history, website statistics (mcpStats.ts)
   ...STAT_TOOLS,
+  // Prepisovňa: transcripts of the archive and highlights (mcpTranscripts.ts)
+  ...TRANSCRIPT_TOOLS,
 ];
 
 export const INSTRUCTIONS = `TLIS Kurátor: plans what the TLIS radio stream plays.
@@ -324,6 +327,9 @@ Everything a person sees on any screen can be read: get_studio (live now), get_s
 get_show_stats, list_shows, get_show, get_episode_stats, get_web_listeners, get_listener_history, get_shares, get_web_live_stats.
 In those: a START is someone pressing play; a LISTEN is a start that lasted 5 minutes (or a third of a shorter episode).
 "Web" means the public site tlis.sk, never the curator.
+The archive is being transcribed (Prepisovňa): list_transcripts, get_transcript and search_transcripts read the text with times;
+list_highlights / add_highlight / update_highlight keep the best lines (jokes, punch lines, quotes) for clips, each with a status and tags;
+mark_highlights_extracted records that an episode has been gone through.
 To upload audio, POST the raw file to /api/tracks?kind=song|jingle|recording&name=<file name> with the same Bearer key.`;
 
 export async function callTool(u: User, name: string, args: Json) {

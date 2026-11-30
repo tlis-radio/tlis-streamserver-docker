@@ -90,6 +90,35 @@ Liquidsoap records the main stream to `/replay` (a volume shared with the curato
 curator handed out that really went on air (`play_log.started_at`) plus the live studio sessions. Clicking a row plays
 the recording from that moment. Audio is kept `REPLAY_KEEP_DAYS` (hourly cleanup); the history is kept for good.
 
+## Prepisovňa (transcripts of the archive)
+
+Every CMS episode with audio, and how far its processing is: *Transcript* (speech to text) and *Embedding* (not stored
+yet). The work is done by a separate container, `transcribe` (`../transcribe`, faster-whisper on CPU), that only talks
+to the curator:
+
+- `POST /api/transcribe/worker/claim` → the next episode from the queue, or 204 (paused, nothing queued, or another
+  worker has it: one episode at a time, setting `transcribe.parallel`).
+- `GET /api/transcribe/worker/audio/<episode>` → the audio, proxied from the CMS.
+- `POST /api/transcribe/worker/report` → progress with the new sentences, then done / failed. The answer tells the
+  worker to pause (it keeps its place) or to drop the job.
+
+Workers pull, with a shared token (`SCHEDULER_TOKEN` inside the stack, `TRANSCRIBE_TOKEN` for a worker elsewhere), so
+the same image can later run on another machine with `CURATOR_URL=https://curator.tlis.sk`.
+
+- **Queue**: always the episode being worked on plus at least one waiting. When only the one being worked on is left,
+  the newest episode without a transcript is added. Episodes added by hand make the queue longer; nothing is added
+  automatically until it is short again. Starts **paused**.
+- **Text**: one row per sentence (start, end) and every word with its own start/end and confidence. Music and silence
+  are skipped by voice detection; *Reč* shows how much of the audio was speech.
+- **Exports** (`/api/transcribe/<episode>?format=`): `json` (everything), `srt-words` (one cue per word),
+  `srt-sentences`, `vtt`, `txt`.
+- **Highlights**: a time range with a kind (joke, punch line, quote, moment), a state (new → approved → used, or
+  rejected: kept, so the same line is not picked twice) and tags. An episode can be marked as *gone through*.
+- The transcript opens as a drawer (from Prepisovňa and from an episode's detail) and as its own page
+  `#/transcripts/<episode>?t=<ms>`.
+- MCP: `list_transcripts`, `get_transcript`, `search_transcripts`, `list_highlights`, `add_highlight`,
+  `update_highlight`, `mark_highlights_extracted`, `get_transcription_status`.
+
 ## Listener statistics
 
 Polled from Icecast `/admin/listclients` (needs `ICECAST_ADMIN_PASSWORD`) for every mountpoint.
