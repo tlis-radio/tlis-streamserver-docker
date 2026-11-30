@@ -143,6 +143,11 @@ class Sentences:
             return
         if self.cur and (start - self.cur[-1][2] > SENTENCE_GAP or len(self.cur) >= SENTENCE_MAX_WORDS):
             self.flush()
+        # Text without any punctuation (whisper leaves it out on short stretches listened to again) would run on for
+        # sixty words: there a capital letter after a breath is taken as the start of a sentence.
+        elif (len(self.cur) >= 6 and text[:1].isupper() and start - self.cur[-1][2] >= 0.25
+              and not any(c in w[0] for w in self.cur for c in ",.?!…")):
+            self.flush()
         self.cur.append((text, start, end, prob))
         if text.endswith(ENDINGS):
             self.flush()
@@ -436,6 +441,7 @@ def run(job):
             # skipped 25 seconds of a host talking over music, although the same seconds on their own came out
             # complete. So every silence in the text that is long enough is listened to once more, by itself.
             tried = set()
+            breaks = []
             for _ in range(GAP_PASSES):
                 words.sort(key=lambda w: w[1])
                 marks = [p0] + [t for w in words for t in (w[1], w[2])] + [p1]
@@ -451,14 +457,21 @@ def run(job):
                     if len(more) < GAP_MIN_WORDS:  # a word or two out of a long silence is whisper making things up
                         more = []
                     found += len(more)
+                    if more:
+                        breaks.extend((g0, g1))  # a stretch listened to separately starts and ends a sentence
                     words.extend(more)
                 if found:
                     log(f"filled {found} words into {len(gaps)} gap(s) of {p0 / 60:.0f}-{p1 / 60:.0f} min")
                 else:
                     break
             words.sort(key=lambda w: w[1])
+            breaks.sort()
+            before = p0
             for w in without_ghosts(words):
+                if any(before <= t <= w[1] + 0.05 for t in breaks):
+                    sentences.flush()
                 sentences.add(*w)
+                before = w[2]
             state["progress"] = p1
             t1 = time.time()
             batch = take()
