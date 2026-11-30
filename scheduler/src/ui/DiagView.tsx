@@ -7,7 +7,8 @@ import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faArrowsRotate, faExpand, faPause, faPlay, faTerminal, faTrash, faXmark } from '@fortawesome/free-solid-svg-icons';
 import { api, clock, type Occurrence } from './api';
 import InfraCanvas, { type CanvasApi, type GEdge, type GNode, type Health, type Picked } from './InfraCanvas';
-import { EDGES, HOSTS, NODES, OTHERS, address, type InfraEdge, type InfraNode, type LinkId } from './infra';
+import { EDGES, HOSTS, NODES, OTHERS, UNKNOWN_SLOT, address, type InfraEdge, type InfraNode, type LinkId } from './infra';
+import { hms, pct, speedOf, speedText, type Overview } from './transcripts';
 import { Badge, Card, DataTable, PageBar, Row, Rows, Tile, TitleCell, cx, type Column, type Tone } from './kit';
 
 type Container = { name: string; ok: boolean; startedAt: number | null; lastSeen: number | null; rssMb: number | null; cpuPct: number | null; lagMs: number | null };
@@ -22,7 +23,10 @@ type LogEntry = { seq: number; at: number; container: string; link: LinkId; out:
 type Resource = { name: string; kind: string; status: string; url: string | null; uuid: string | null; source: string | null; updatedAt: string | null };
 const sameName = (a?: string, b?: string) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
 const resourceHealth = (status: string): Health => (status.startsWith('running') ? (status.includes('unhealthy') ? 'bad' : 'ok') : status.startsWith('exited') || status.startsWith('degraded') ? 'bad' : 'unknown');
-type Infra = { configured: boolean; error: string | null; resources: Resource[] };
+type Backup = { okAt: number | null; ok: boolean; problem: string | null; note: string | null };
+type Infra = { configured: boolean; error: string | null; resources: Resource[]; backup?: Backup | null };
+/** a backup older than this is a problem worth a red line */
+const BACKUP_OLD = 8 * 86_400_000;
 interface Status {
   now: number; icecastError: string | null;
   mounts: { mount: string; listeners: number; title: string | null }[];
@@ -109,6 +113,8 @@ export default function DiagView() {
   const { r, err } = useDiag();
   const status = usePoll<Status>('/api/status', 10_000);
   const infra = usePoll<Infra>('/api/diag/infra', 60_000);
+  // the transcription queue (light = without the list of episodes): the Prepisovač box shows how far it is
+  const tr = usePoll<Overview>('/api/transcribe?light=1', 10_000);
   const [picked, setPicked] = useState<Picked>(null);
   const [term, setTerm] = useState(() => stored('tlis-diag-term', { open: true, height: 240 }));
   const canvas = useRef<CanvasApi>(null);
@@ -123,7 +129,12 @@ export default function DiagView() {
   const model = useMemo(() => {
     const beat = (name: string) => r?.containers.find((c) => CONTAINER[c.name]?.node === name);
     const recently = (id: LinkId, ms = 10 * 60_000) => { const l = linkRow(id); return !!l?.last && now - l.last < ms; };
+    const resources = infra?.resources ?? [];
+    const resourceOf = (nd: InfraNode) => resources.find((x) => sameName(x.name, nd.coolify));
+    const job = tr?.active[0];
+    const worker = tr?.workers.find((w) => w.online);
     const health = (nd: InfraNode): Health => {
+      if (nd.planned) return 'unknown';
       switch (nd.id) {
         case 'playout': case 'web': { const b = beat(nd.id); return !r ? 'unknown' : b ? (b.ok ? 'ok' : 'bad') : nd.id === 'playout' && r.containers.some((c) => c.name === 'all') ? 'ok' : 'bad'; }
         case 'icecast': return !status ? 'unknown' : status.icecastError ? 'bad' : 'ok';
@@ -134,7 +145,11 @@ export default function DiagView() {
         case 'listeners': return listeners ? 'ok' : 'idle';
         case 'browser': return recently('ui') ? 'ok' : 'idle';
         case 'agents': return recently('agent') ? 'ok' : 'idle';
-        default: return 'unknown';
+        // paused or nothing to do is quiet, not broken; a job nobody is working on is
+        case 'transcribe': return !tr ? 'unknown' : worker ? (tr.paused && !job ? 'idle' : 'ok') : tr.paused ? 'idle' : 'bad';
+        case 'backup': { const res = resourceOf(nd); const b = infra?.backup; return res && resourceHealth(res.status) === 'bad' ? 'bad' : !b ? (res ? resourceHealth(res.status) : 'unknown') : b.problem || (b.okAt && now - b.okAt > BACKUP_OLD) || !b.ok ? 'bad' : 'ok'; }
+        case 'backup-store': { const b = infra?.backup; return !b?.okAt ? 'unknown' : now - b.okAt > BACKUP_OLD ? 'bad' : 'ok'; }
+        default: { const res = resourceOf(nd); return res ? resourceHealth(res.status) : 'unknown'; }
       }
     };
     const tag = (nd: InfraNode) => {
@@ -144,43 +159,64 @@ export default function DiagView() {
       if (nd.id === 'icecast' && status && !status.icecastError) return `${status.mounts.length} zdr.`;
       if (nd.id === 'website' && status?.site.ok) return `${status.site.ms} ms`;
       if (nd.id === 'studio' && status?.live) return 'naživo';
+      if (nd.id === 'transcribe' && tr) return job ? `${pct(job.progressSec, job.durationSec)} %` : tr.paused ? 'pauza' : worker ? 'čaká' : 'offline';
+      if (nd.id === 'data' && tr?.stats.episodes) return `${tr.stats.done}/${tr.stats.episodes} prepisov`;
+      if ((nd.id === 'backup' || nd.id === 'backup-store') && infra?.backup?.okAt) return new Date(infra.backup.okAt).toLocaleDateString('sk-SK', { day: 'numeric', month: 'numeric', year: now - infra.backup.okAt > 300 * 86_400_000 ? 'numeric' : undefined });
       return undefined;
     };
-    const nodes: GNode[] = NODES.map((nd) => ({ id: nd.id, x: nd.x, y: nd.y, w: nd.kind === 'volume' ? 150 : 200, h: 58, label: nd.label, sub: nd.role, kind: nd.planned ? 'volume' : nd.kind, group: nd.host, health: health(nd), tag: tag(nd) }));
+    const nodes: GNode[] = NODES.map((nd) => ({
+      id: nd.id, x: nd.x, y: nd.y, w: 200, h: 58, label: nd.label, sub: nd.role, kind: nd.kind, planned: nd.planned, group: nd.host, health: health(nd), tag: tag(nd),
+      progress: nd.id === 'transcribe' && job ? job.progressSec / Math.max(1, job.durationSec) : undefined,
+    }));
     // a Coolify resource that is one of our own boxes (infra.ts: coolify) is that box; when Coolify says it is down, so do we
-    const resources = infra?.resources ?? [];
     for (const g of nodes) {
-      const res = resources.find((x) => sameName(x.name, NODES.find((nd) => nd.id === g.id)?.coolify));
+      const nd = NODES.find((x) => x.id === g.id)!;
+      const res = resourceOf(nd);
       if (res && resourceHealth(res.status) === 'bad') g.health = 'bad';
     }
-    // everything else Coolify runs on the host, in rows under our own services, with the lines we expect from them
+    // data is as alive as whoever owns it
+    for (const g of nodes) {
+      const owner = NODES.find((x) => x.id === g.id)?.owner;
+      if (owner && g.health === 'unknown') g.health = nodes.find((x) => x.id === owner)?.health ?? 'unknown';
+    }
+    // anything else Coolify runs on the host that the map does not know yet: a row under everything, no lines
     const others = resources.filter((x) => !NODES.some((nd) => sameName(nd.coolify, x.name)));
     const extraEdges: InfraEdge[] = [];
     others.forEach((x, i) => {
       const known = OTHERS[x.name];
-      nodes.push({ id: `x:${x.name}`, x: 300 + (i % 4) * 215, y: 640 + Math.floor(i / 4) * 76, w: 200, h: 58, label: x.name, sub: known?.role ?? `${x.kind} · ${x.status}`, kind: 'container', group: 'vs03', health: resourceHealth(x.status) });
+      nodes.push({ id: `x:${x.name}`, ...UNKNOWN_SLOT(i), w: 200, h: 58, label: x.name, sub: known?.role ?? `${x.kind} · ${x.status}`, kind: 'container', group: 'vs03', health: resourceHealth(x.status) });
       known?.talksTo.forEach((t) => extraEdges.push({ id: `x:${x.name}>${t.to}`, from: `x:${x.name}`, to: t.to, kind: 'static', label: t.label, about: t.about }));
     });
     const infraEdges = [...EDGES, ...extraEdges];
 
     const minutesToday = Math.max(1, (now - new Date(now).setHours(0, 0, 0, 0)) / 60_000);
     const edges: GEdge[] = infraEdges.map((e) => {
+      const base = { id: e.id, from: e.from, to: e.to, kind: e.kind, route: e.route, a: e.a, b: e.b, lane: e.lane, at: e.at, planned: e.planned };
+      if (e.id === 'tr-web') {
+        // not counted by diagnostics: it is busy exactly while an episode is being transcribed
+        const h: Health = !tr ? 'unknown' : job && !job.stalled ? 'ok' : worker ? 'idle' : tr.paused ? 'idle' : 'bad';
+        return { ...base, health: h, rate: h === 'ok' ? 6 : 0, label: job ? `prepisuje · ${pct(job.progressSec, job.durationSec)} %` : e.label };
+      }
       if (e.kind === 'requests') {
         const l = linkRow(e.link);
         const h: Health = !l ? 'unknown' : l.quiet || l.errors24h ? 'bad' : l.last && now - l.last < 10 * 60_000 ? 'ok' : 'idle';
-        return { id: e.id, from: e.from, to: e.to, kind: e.kind, health: h, rate: h === 'ok' ? (l!.today / minutesToday) : 0, label: l?.today ? `${e.label} · ${n(l.today)}× dnes` : e.label };
+        return { ...base, health: h, rate: h === 'ok' ? (l!.today / minutesToday) : 0, label: l?.today ? `${e.label} · ${n(l.today)}× dnes` : e.label };
       }
       if (e.kind === 'audio') {
         const h: Health = e.id === 'studio-ls' ? (status?.live ? 'ok' : 'idle')
           : e.id === 'ls-ice' ? (!status ? 'unknown' : status.mounts.length ? 'ok' : 'bad')
             : listeners ? 'ok' : 'idle';
-        return { id: e.id, from: e.from, to: e.to, kind: e.kind, health: h, rate: 0, label: e.id === 'ice-listeners' && status ? `${listeners} počúva` : e.label };
+        return { ...base, health: h, rate: 0, label: e.id === 'ice-listeners' && status ? `${listeners} počúva` : e.label };
       }
-      return { id: e.id, from: e.from, to: e.to, kind: e.kind, health: 'unknown', rate: 0, label: e.label };
+      if (e.id === 'backup-store' && infra?.backup) {
+        const b = infra.backup;
+        return { ...base, health: b.okAt && now - b.okAt > BACKUP_OLD ? 'bad' : 'unknown', rate: 0, label: b.okAt ? `záloha ${ago(b.okAt, now)}` : e.label };
+      }
+      return { ...base, health: 'unknown', rate: 0, label: e.label };
     });
     return { nodes, edges, infraEdges };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [r, status, infra]);
+  }, [r, status, infra, tr]);
 
   const groups = HOSTS.map((h) => ({ id: h.id, label: h.label, sub: `${h.address} · ${h.note}` }));
   const issues = r?.issues.length ?? 0;
@@ -200,17 +236,18 @@ export default function DiagView() {
       <div className="flex flex-col min-h-0 h-[calc(100dvh-93px)] md:h-[calc(100dvh-45px)]">
         <div className="flex flex-1 min-h-0">
           <div className="relative flex-1 min-w-0">
-            <InfraCanvas ref={canvas} nodes={model.nodes} edges={model.edges} groups={groups} picked={picked} onPick={setPicked} storageKey="tlis-diag-layout" />
+            <InfraCanvas ref={canvas} nodes={model.nodes} edges={model.edges} groups={groups} picked={picked} onPick={setPicked} storageKey="tlis-diag-layout-2" />
             <div className="absolute left-3 bottom-2 flex items-center gap-3 text-[11px] text-gray-500 pointer-events-none select-none">
               <span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-blue-500" />požiadavky</span>
               <span className="flex items-center gap-1.5"><span className="w-4 border-t-2 border-dashed border-amber-500" />zvuk</span>
               <span className="flex items-center gap-1.5"><span className="w-4 border-t border-dotted border-gray-500" />nemerané / ticho</span>
               <span className="flex items-center gap-1.5"><span className="w-4 border-t-2 border-dotted border-red-500" />problém</span>
+              <span className="flex items-center gap-1.5"><span className="w-3 h-2.5 rounded-sm border border-dashed border-gray-500" />plánované</span>
               <span className="hidden xl:inline">ťahaj = posun · koliesko = zoom · krabice sa dajú presúvať</span>
             </div>
           </div>
           <aside className="hidden md:block w-80 flex-shrink-0 border-l border-gray-700 bg-gray-800 overflow-y-auto">
-            <Side picked={picked} setPicked={setPicked} r={r} status={status} infra={infra} now={now} origin={origin} listeners={listeners} model={model} />
+            <Side picked={picked} setPicked={setPicked} r={r} status={status} infra={infra} tr={tr} now={now} origin={origin} listeners={listeners} model={model} />
           </aside>
         </div>
         {term.open && <Terminal height={term.height} setHeight={(height) => setTerm({ ...term, height })} onClose={() => setTerm({ ...term, open: false })} problems={r?.problems ?? []} now={now} />}
@@ -234,8 +271,8 @@ const Fact = ({ label, children }: { label: string; children: React.ReactNode })
   </div>
 );
 
-function Side({ picked, setPicked, r, status, infra, now, origin, listeners, model }: {
-  picked: Picked; setPicked: (p: Picked) => void; r: DiagReport | null; status: Status | null; infra: Infra | null; now: number; origin: string; listeners: number;
+function Side({ picked, setPicked, r, status, infra, tr, now, origin, listeners, model }: {
+  picked: Picked; setPicked: (p: Picked) => void; r: DiagReport | null; status: Status | null; infra: Infra | null; tr: Overview | null; now: number; origin: string; listeners: number;
   model: { nodes: GNode[]; edges: GEdge[]; infraEdges: InfraEdge[] };
 }) {
   const head = (title: string, sub: string, h?: Health) => (
@@ -287,7 +324,7 @@ function Side({ picked, setPicked, r, status, infra, now, origin, listeners, mod
       );
     }
     const beat = r?.containers.find((c) => CONTAINER[c.name]?.node === nd.id);
-    const kind = nd.planned ? 'zatiaľ neexistuje' : nd.host && nd.host !== 'vs03' ? 'mimo vs03' : nd.kind === 'container' ? 'kontajner' : nd.kind === 'volume' ? 'Docker volume' : 'mimo našich serverov';
+    const kind = nd.planned ? 'zatiaľ neexistuje' : nd.host && nd.host !== 'vs03' ? 'mimo vs03' : nd.kind === 'container' ? 'kontajner' : nd.kind === 'volume' ? 'Docker volume' : nd.kind === 'db' ? 'databáza' : 'mimo našich serverov';
     return (
       <>
         {head(nd.label, `${nd.role} · ${kind}`, g?.health)}
@@ -316,6 +353,46 @@ function Side({ picked, setPicked, r, status, infra, now, origin, listeners, mod
         )}
         {nd.id === 'studio' && status && <Section title="Práve teraz"><div className="text-xs text-gray-300">{status.live ? `Vysiela ${status.live.input === 'extra' ? 'mimo štúdia' : 'zo štúdia'} od ${clock(status.live.since)}.` : 'Nie je pripojené, hrá automat.'}</div></Section>}
         {nd.id === 'listeners' && status && <Section title="Práve teraz"><div className="text-xs text-gray-300">{listeners} pripojených na Icecast.</div></Section>}
+        {nd.id === 'transcribe' && tr && (
+          <Section title="Práve teraz">
+            {tr.active.length ? tr.active.map((a) => (
+              <div key={a.episodeId} className="space-y-2">
+                <div className="text-xs text-gray-200">{a.title}</div>
+                <div className="w-full bg-gray-900/70 h-1 rounded-full overflow-hidden"><div className="h-full bg-blue-500" style={{ width: `${pct(a.progressSec, a.durationSec)}%` }} /></div>
+                <div className="grid grid-cols-2 gap-2">
+                  <Tile label="Prepis" value={`${pct(a.progressSec, a.durationSec)} %`} sub={`${hms(a.progressSec)} z ${hms(a.durationSec)}`} tone="blue" />
+                  <Tile label="Rýchlosť" value={speedText(speedOf(a))} sub={`pracuje ${hms(a.workSec)}`} />
+                </div>
+              </div>
+            )) : <div className="text-xs text-gray-300">{tr.paused ? 'Pozastavené.' : tr.workers.some((w) => w.online) ? 'Čaká na ďalšiu epizódu.' : 'Worker sa neozýva.'}</div>}
+            <div className="grid grid-cols-2 gap-2 mt-2">
+              <Tile label="Hotové epizódy" value={`${tr.stats.done} / ${tr.stats.episodes}`} sub={`${pct(tr.stats.doneSec, tr.stats.totalSec)} % archívu`} tone="green" />
+              <Tile label="Vo fronte" value={tr.queue.filter((q) => !q.running).length} sub={tr.stats.failed ? `${tr.stats.failed} s chybou` : undefined} />
+            </div>
+          </Section>
+        )}
+        {nd.id === 'data' && tr && (
+          <Section title="Čo v nej je z archívu">
+            <div className="grid grid-cols-2 gap-2">
+              <Tile label="Prepisy" value={`${tr.stats.done} / ${tr.stats.episodes}`} tone="green" />
+              <Tile label="Highlighty" value={tr.stats.highlights} />
+            </div>
+          </Section>
+        )}
+        {(nd.id === 'backup' || nd.id === 'backup-store') && (
+          <Section title="Posledná záloha">
+            {!infra?.backup ? <div className="text-xs text-gray-500">Nevieme: kurátor nemá prístup k logu zálohovania (Coolify API).</div> : (
+              <>
+                <div className={cx('text-xs', infra.backup.okAt && now - infra.backup.okAt > BACKUP_OLD ? 'text-red-300' : 'text-gray-200')}>
+                  {infra.backup.okAt ? `${new Date(infra.backup.okAt).toLocaleString('sk-SK')} (${ago(infra.backup.okAt, now)})` : infra.backup.ok ? 'Posledný beh skončil bez chyby, čas log neuvádza.' : 'V logu nie je žiadna dokončená záloha.'}
+                </div>
+                {infra.backup.okAt && now - infra.backup.okAt > BACKUP_OLD && <div className="text-xs text-red-300 mt-1">Je staršia ako týždeň.</div>}
+                {infra.backup.problem && <div className="text-xs text-red-300 mt-1">Po nej chyba: {infra.backup.problem}</div>}
+                {infra.backup.note && <div className="text-xs text-gray-500 mt-1">{infra.backup.note}</div>}
+              </>
+            )}
+          </Section>
+        )}
         {nd.id === 'website' && status && (
           <Section title="Práve teraz">
             <div className={cx('text-xs', status.site.ok ? 'text-gray-300' : 'text-red-300')}>

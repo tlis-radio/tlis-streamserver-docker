@@ -3,10 +3,22 @@
 // browser), click a box or a line to select it, double-click the background to fit everything. Lines carry dots while
 // requests flow and a moving dash while sound flows, so the picture shows what is happening right now.
 import { useEffect, useImperativeHandle, useRef } from 'react';
+import { lengthOf, longest, pointAt, routePoints, type RouteSpec } from './infraRoute';
 
 export type Health = 'ok' | 'bad' | 'idle' | 'unknown';
-export interface GNode { id: string; x: number; y: number; w: number; h: number; label: string; sub: string; kind: 'container' | 'volume' | 'actor'; group?: string; health: Health; tag?: string }
-export interface GEdge { id: string; from: string; to: string; kind: 'requests' | 'audio' | 'static'; health: Health; label: string; /** requests per minute right now-ish; drives how many dots travel */ rate: number }
+export interface GNode {
+  id: string; x: number; y: number; w: number; h: number; label: string; sub: string; kind: 'container' | 'volume' | 'db' | 'actor'; group?: string; health: Health; tag?: string;
+  /** not built yet: dashed and dim */
+  planned?: boolean;
+  /** 0..1: a bar along the bottom (how far a long job is) */
+  progress?: number;
+}
+export interface GEdge extends RouteSpec {
+  id: string; from: string; to: string; kind: 'requests' | 'audio' | 'static'; health: Health; label: string;
+  /** requests per minute right now-ish; drives how many dots travel */
+  rate: number;
+  planned?: boolean;
+}
 export interface GGroup { id: string; label: string; sub: string }
 export type Picked = { type: 'node' | 'edge'; id: string } | null;
 export interface CanvasApi { fit: () => void; resetLayout: () => void }
@@ -72,17 +84,10 @@ export default function InfraCanvas(props: Props) {
       const r = cv.getBoundingClientRect();
       return { x: (e.clientX - r.left - st.view.x) / st.view.k, y: (e.clientY - r.top - st.view.y) / st.view.k };
     };
-    const center = (n: GNode): P => ({ x: at(n).x + n.w / 2, y: at(n).y + n.h / 2 });
-    /** where the line from this node's centre towards `to` leaves its box */
-    const edgePoint = (n: GNode, to: P): P => {
-      const c = center(n), dx = to.x - c.x, dy = to.y - c.y;
-      if (!dx && !dy) return c;
-      const t = Math.min(dx ? (n.w / 2 + 4) / Math.abs(dx) : Infinity, dy ? (n.h / 2 + 4) / Math.abs(dy) : Infinity);
-      return { x: c.x + dx * t, y: c.y + dy * t };
-    };
-    const ends = (e: GEdge) => {
+    /** the corners of a line, from its first box to its last (see infraRoute.ts) */
+    const path = (e: GEdge): P[] | null => {
       const a = latest.current.nodes.find((n) => n.id === e.from), b = latest.current.nodes.find((n) => n.id === e.to);
-      return a && b ? { a: edgePoint(a, center(b)), b: edgePoint(b, center(a)) } : null;
+      return a && b ? routePoints({ ...at(a), w: a.w, h: a.h }, { ...at(b), w: b.w, h: b.h }, e) : null;
     };
     const hit = (p: P): Picked => {
       const { nodes, edges } = latest.current;
@@ -92,11 +97,13 @@ export default function InfraCanvas(props: Props) {
       }
       const tol = 8 / st.view.k;
       for (const e of edges) {
-        const z = ends(e);
-        if (!z) continue;
-        const dx = z.b.x - z.a.x, dy = z.b.y - z.a.y, len2 = dx * dx + dy * dy || 1;
-        const t = Math.max(0, Math.min(1, ((p.x - z.a.x) * dx + (p.y - z.a.y) * dy) / len2));
-        if (Math.hypot(p.x - (z.a.x + dx * t), p.y - (z.a.y + dy * t)) < tol) return { type: 'edge', id: e.id };
+        const pts = path(e);
+        if (!pts) continue;
+        for (let i = 1; i < pts.length; i++) {
+          const a = pts[i - 1], b = pts[i], dx = b.x - a.x, dy = b.y - a.y, len2 = dx * dx + dy * dy || 1;
+          const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2));
+          if (Math.hypot(p.x - (a.x + dx * t), p.y - (a.y + dy * t)) < tol) return { type: 'edge', id: e.id };
+        }
       }
       return null;
     };
@@ -139,40 +146,48 @@ export default function InfraCanvas(props: Props) {
         ctx.fillText(clip(g.sub, x1 - x0 - lw - 40), x0 + 24 + lw, y0 + 21);
       }
 
-      // lines
+      // lines: right angles only, rounded a little at the corners
       for (const e of edges) {
-        const z = ends(e);
-        if (!z) continue;
+        const pts = path(e);
+        if (!pts) continue;
         const on = same(picked, 'edge', e.id), over = same(st.hover, 'edge', e.id);
-        const dx = z.b.x - z.a.x, dy = z.b.y - z.a.y, len = Math.hypot(dx, dy) || 1, ux = dx / len, uy = dy / len;
+        const len = lengthOf(pts) || 1;
+        const last = pts[pts.length - 1], prev = pts[pts.length - 2];
+        const ll = Math.hypot(last.x - prev.x, last.y - prev.y) || 1, ux = (last.x - prev.x) / ll, uy = (last.y - prev.y) / ll;
         const bad = e.health === 'bad';
-        const color = on ? C.select : bad ? C.bad : e.kind === 'audio' && e.health === 'ok' ? C.audio : over ? C.sub : e.kind === 'static' ? C.unknown : C.dim;
-        ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = on || over ? 2 : 1.25;
+        const color = on ? C.select : bad ? C.bad : e.kind === 'audio' && e.health === 'ok' ? C.audio : over ? C.sub : e.kind === 'static' || e.planned ? C.unknown : C.dim;
+        ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = on || over ? 2 : 1.25; ctx.lineJoin = 'round';
         // sound that is flowing is a moving dash; a dependency we do not measure is a still, dotted one
         if (e.kind === 'audio' && e.health === 'ok') { ctx.setLineDash([8, 6]); ctx.lineDashOffset = -t * 28; }
-        else if (e.kind === 'static' || e.health === 'idle' || bad) { ctx.setLineDash([3, 5]); ctx.lineDashOffset = 0; }
+        else if (e.kind === 'static' || e.planned || e.health === 'idle' || bad) { ctx.setLineDash(e.planned ? [2, 6] : [3, 5]); ctx.lineDashOffset = 0; }
         else ctx.setLineDash([]);
-        ctx.beginPath(); ctx.moveTo(z.a.x, z.a.y); ctx.lineTo(z.b.x - ux * 6, z.b.y - uy * 6); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(pts[0].x, pts[0].y);
+        for (let i = 1; i < pts.length - 1; i++) ctx.arcTo(pts[i].x, pts[i].y, pts[i + 1].x, pts[i + 1].y, 7);
+        ctx.lineTo(last.x - ux * 6, last.y - uy * 6); ctx.stroke();
         ctx.setLineDash([]);
-        ctx.beginPath(); ctx.moveTo(z.b.x, z.b.y); ctx.lineTo(z.b.x - ux * 9 - uy * 4.5, z.b.y - uy * 9 + ux * 4.5); ctx.lineTo(z.b.x - ux * 9 + uy * 4.5, z.b.y - uy * 9 - ux * 4.5); ctx.closePath(); ctx.fill();
+        ctx.beginPath(); ctx.moveTo(last.x, last.y); ctx.lineTo(last.x - ux * 9 - uy * 4.5, last.y - uy * 9 + ux * 4.5); ctx.lineTo(last.x - ux * 9 + uy * 4.5, last.y - uy * 9 - ux * 4.5); ctx.closePath(); ctx.fill();
 
         // requests: more of them, more dots on the way
         if (e.kind === 'requests' && e.rate > 0 && !bad) {
           const dots = Math.max(1, Math.min(7, Math.round(Math.log2(e.rate + 1))));
           ctx.fillStyle = C.req;
           for (let i = 0; i < dots; i++) {
-            const f = (t * (70 / len) + i / dots) % 1;
-            ctx.beginPath(); ctx.arc(z.a.x + dx * f, z.a.y + dy * f, 2.6, 0, Math.PI * 2); ctx.fill();
+            const q = pointAt(pts, ((t * (70 / len) + i / dots) % 1) * len);
+            ctx.beginPath(); ctx.arc(q.x, q.y, 2.6, 0, Math.PI * 2); ctx.fill();
           }
         }
 
+        // the label sits on the longest piece, so it never lands on a corner
         if (e.label) {
           ctx.font = `${on ? 600 : 400} 10.5px ${FONT}`;
-          const w = ctx.measureText(e.label).width + 10, mx = (z.a.x + z.b.x) / 2, my = (z.a.y + z.b.y) / 2;
+          const piece = longest(pts), room = Math.abs(piece.b.x - piece.a.x) + Math.abs(piece.b.y - piece.a.y);
+          const flat = piece.a.y === piece.b.y;
+          const text = flat ? clip(e.label, Math.max(30, room - 26)) : e.label;
+          const w = ctx.measureText(text).width + 10, f = e.at ?? 0.5, mx = piece.a.x + (piece.b.x - piece.a.x) * f, my = piece.a.y + (piece.b.y - piece.a.y) * f;
           box(mx - w / 2, my - 8, w, 16, 4);
           ctx.fillStyle = C.bg; ctx.fill();
-          ctx.fillStyle = on ? C.text : bad ? '#fca5a5' : C.sub; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-          ctx.fillText(e.label, mx, my + 0.5);
+          ctx.fillStyle = on ? C.text : bad ? '#fca5a5' : e.planned ? C.dim : C.sub; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillText(text, mx, my + 0.5);
         }
       }
 
@@ -181,22 +196,34 @@ export default function InfraCanvas(props: Props) {
         const p = at(n), on = same(picked, 'node', n.id), over = same(st.hover, 'node', n.id);
         const r = n.kind === 'actor' ? n.h / 2 : 8;
         box(p.x, p.y, n.w, n.h, r);
-        ctx.fillStyle = n.kind === 'volume' ? C.bg : C.node; ctx.fill();
+        ctx.fillStyle = n.kind === 'volume' || n.kind === 'db' || n.planned ? C.bg : C.node; ctx.fill();
         ctx.lineWidth = on ? 2 : 1; ctx.strokeStyle = on ? C.select : over ? C.sub : C.line;
-        ctx.setLineDash(n.kind === 'volume' ? [4, 4] : []); ctx.stroke(); ctx.setLineDash([]);
-        // health: a bar on the left edge
+        ctx.setLineDash(n.planned ? [4, 4] : []); ctx.stroke(); ctx.setLineDash([]);
+        // health: a bar on the left edge; progress (a transcription, later a render): a bar along the bottom
         ctx.save(); box(p.x, p.y, n.w, n.h, r); ctx.clip();
         ctx.fillStyle = HEALTH[n.health]; ctx.fillRect(p.x, p.y, 4, n.h);
+        if (n.progress != null) {
+          ctx.fillStyle = C.line; ctx.fillRect(p.x + 4, p.y + n.h - 3, n.w - 4, 3);
+          ctx.fillStyle = C.req; ctx.fillRect(p.x + 4, p.y + n.h - 3, (n.w - 4) * Math.max(0, Math.min(1, n.progress)), 3);
+        }
         ctx.restore();
 
-        const left = p.x + (n.kind === 'actor' ? 20 : 14);
+        let left = p.x + (n.kind === 'actor' ? 20 : 14);
+        if (n.kind === 'db') {
+          // a database: a small cylinder in front of the name
+          const cx = left + 7, top = p.y + 13, rx = 7, ry = 2.6, body = 13;
+          ctx.strokeStyle = n.planned ? C.dim : C.sub; ctx.lineWidth = 1.1;
+          ctx.beginPath(); ctx.ellipse(cx, top, rx, ry, 0, 0, Math.PI * 2); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(cx - rx, top); ctx.lineTo(cx - rx, top + body); ctx.ellipse(cx, top + body, rx, ry, 0, Math.PI, 0, true); ctx.lineTo(cx + rx, top); ctx.stroke();
+          left += 22;
+        }
         ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
         let tagW = 0;
         if (n.tag) { ctx.font = `600 11px ${FONT}`; ctx.fillStyle = n.health === 'bad' ? '#fca5a5' : '#93c5fd'; ctx.fillText(n.tag, p.x + n.w - 12, p.y + 20); tagW = ctx.measureText(n.tag).width + 8; }
         ctx.textAlign = 'left';
-        ctx.font = `600 13px ${FONT}`; ctx.fillStyle = C.text;
+        ctx.font = `600 13px ${FONT}`; ctx.fillStyle = n.planned ? C.sub : C.text;
         ctx.fillText(clip(n.label, n.w - (left - p.x) - 12 - tagW), left, p.y + 20);
-        ctx.font = `400 11px ${FONT}`; ctx.fillStyle = C.sub;
+        ctx.font = `400 11px ${FONT}`; ctx.fillStyle = n.planned ? C.dim : C.sub;
         ctx.fillText(clip(n.sub, n.w - (left - p.x) - 12), left, p.y + 39);
       }
     };
