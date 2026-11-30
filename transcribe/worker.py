@@ -17,7 +17,9 @@ Environment:
     CPU_THREADS    default 3
     BEAM_SIZE      default 5
     MODEL_DIR      where whisper models are cached (default /models, a volume)
-    DIAR_THRESHOLD how alike two voices must be (cosine, 0..1) to count as one speaker (default 0.45; higher = more speakers)
+    DIAR_THRESHOLD how alike two groups of sentences must be to be merged while sorting out the voices (default 0.15, on
+                   embeddings with the recording's mean taken away; higher = more speakers)
+    DIAR_SAME      two voices whose raw embeddings are this alike are one person after all (default 0.95; lower = fewer speakers)
 
 The job says how to work (set in the curator's UI, or per episode):
     vad       sensitive (default) | strict | off: how eagerly music and silence are skipped. Speech over a music bed
@@ -51,7 +53,8 @@ THREADS = int(os.environ.get("CPU_THREADS", "3"))
 BEAM = int(os.environ.get("BEAM_SIZE", "5"))
 MODEL_DIR = os.environ.get("MODEL_DIR", "/models")
 DIAR_EMBEDDING = os.environ.get("DIAR_EMBEDDING", "/opt/diar/embedding.onnx")
-DIAR_THRESHOLD = float(os.environ.get("DIAR_THRESHOLD", "0.45"))
+DIAR_THRESHOLD = float(os.environ.get("DIAR_THRESHOLD", "0.15"))
+DIAR_SAME = float(os.environ.get("DIAR_SAME", "0.95"))
 
 SAMPLE_RATE = 16000
 IDLE_POLL = 15  # seconds between "anything to do?" when idle
@@ -186,16 +189,31 @@ class Voices:
         self.items.append((dur, emb))
 
     def labels(self):
-        """A label (S1, S2 …, in order of first appearance) per sentence, or None where nothing can be said."""
+        """A label (S1, S2 …, in order of first appearance) per sentence, or None where nothing can be said.
+
+        Measured on a real interview: raw voice embeddings of one recording are all alike (cosine 0.7–0.95 between any
+        two sentences: same room, same microphones), so nothing separates on them. With the recording's mean taken
+        away, the two people of an interview sit on opposite sides (cosine −0.9 between them) and one person's
+        sentences keep merging down to about 0.2. So: cluster on the centred embeddings, then use the raw ones only to
+        ask "are these two the same voice after all" (which also keeps a monologue from being split in two).
+        """
         n = len(self.items)
         seeds = [i for i, (d, e) in enumerate(self.items) if e is not None and d >= VOICE_SEED_SEC]
-        if not seeds:
-            seeds = [i for i, (_, e) in enumerate(self.items) if e is not None]
-        if not seeds:
-            return [None] * n
-        # agglomerative clustering on centroids: keep merging the two most alike voices until none are alike enough
-        sums = np.stack([self.items[i][1] * self.items[i][0] for i in seeds])  # weighted by length
+        if len(seeds) < 4:
+            return [("S1" if e is not None else None) for _, e in self.items] if n else []
+        raw = np.stack([self.items[i][1] for i in seeds])
         weight = np.array([self.items[i][0] for i in seeds], dtype=np.float32)
+        mean = raw.mean(axis=0)
+
+        def centred(v):
+            x = v - mean
+            return x / max(float(np.linalg.norm(x)), 1e-9)
+
+        x = np.stack([centred(v) for v in raw])
+        # agglomerative clustering on centroids: keep merging the two most alike groups until none are alike enough
+        sums = x * weight[:, None]  # weighted by length
+        total = weight.copy()
+        group = np.arange(len(seeds))
         cent = sums / np.linalg.norm(sums, axis=1, keepdims=True)
         sim = cent @ cent.T
         np.fill_diagonal(sim, -2)
@@ -205,8 +223,9 @@ class Voices:
             if sim[i, j] < DIAR_THRESHOLD:
                 break
             sums[i] += sums[j]
-            weight[i] += weight[j]
+            total[i] += total[j]
             alive[j] = False
+            group[group == j] = i
             cent[i] = sums[i] / np.linalg.norm(sums[i])
             row = cent @ cent[i]
             row[~alive] = -2
@@ -215,21 +234,39 @@ class Voices:
             sim[:, i] = row
             sim[j, :] = -2
             sim[:, j] = -2
-        keep = np.where(alive)[0]
-        # voices that barely speak are noise (a laugh, a jingle): only the real ones stay
-        real = [k for k in keep if weight[k] >= VOICE_MIN_TOTAL] or [keep[int(np.argmax(weight[keep]))]]
-        voices = cent[real]
-        raw = [int(np.argmax(voices @ e)) if e is not None else None for _, e in self.items]
+        keep = [int(k) for k in np.where(alive)[0]]
+        # groups that barely speak are noise (a laugh, a jingle): only the real ones stay
+        real = [k for k in keep if total[k] >= VOICE_MIN_TOTAL] or [keep[int(np.argmax(total[keep]))]]
+        # two groups whose raw voices are practically identical are one person
+        rawc = {}
+        for k in real:
+            c = (raw[group == k] * weight[group == k][:, None]).sum(axis=0)
+            rawc[k] = c / np.linalg.norm(c)
+        same = {k: k for k in real}
+        for a in real:
+            for b in real:
+                if a < b and float(rawc[a] @ rawc[b]) >= DIAR_SAME:
+                    ra, rb = same[a], same[b]
+                    for k in real:
+                        if same[k] == rb:
+                            same[k] = ra
+        people = sorted(set(same.values()))
+        voices = []
+        for p in people:
+            c = sum(sums[k] for k in real if same[k] == p)
+            voices.append(c / np.linalg.norm(c))
+        voices = np.stack(voices)
+        labels = [int(np.argmax(voices @ centred(e))) if e is not None else None for _, e in self.items]
         # a sentence too short to recognise takes the speaker of the sentence before it (or after, at the start)
-        for i in range(n):
-            if raw[i] is None and i > 0:
-                raw[i] = raw[i - 1]
+        for i in range(1, n):
+            if labels[i] is None:
+                labels[i] = labels[i - 1]
         for i in range(n - 2, -1, -1):
-            if raw[i] is None:
-                raw[i] = raw[i + 1]
+            if labels[i] is None:
+                labels[i] = labels[i + 1]
         names = {}
         out = []
-        for r in raw:
+        for r in labels:
             if r is not None and r not in names:
                 names[r] = f"S{len(names) + 1}"
             out.append(names.get(r))

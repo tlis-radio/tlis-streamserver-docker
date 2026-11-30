@@ -76,6 +76,15 @@ export function TranscriptPanel({ episodeId, atMs, inDrawer, onLoaded, onLeave }
   useEffect(() => { if (!running) return; const id = setInterval(load, 10_000); return () => clearInterval(id); }, [running, load]);
 
   const sentences = useMemo(() => data?.sentences ?? [], [data]);
+  // While it plays the position is read on every frame. The audio element itself only reports it about four times
+  // a second, and a word lasts a quarter of a second: with that alone the lit word is always one behind the voice.
+  useEffect(() => {
+    if (!playing) return;
+    let id = 0;
+    const tick = () => { const a = audio.current; if (a) setPos(Math.round(a.currentTime * 1000)); id = requestAnimationFrame(tick); };
+    id = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(id);
+  }, [playing]);
   const seek = useCallback((ms: number) => {
     const a = audio.current;
     if (!a) return;
@@ -203,7 +212,7 @@ export function TranscriptPanel({ episodeId, atMs, inDrawer, onLoaded, onLeave }
         <div className={cx('sticky z-10 bg-gray-800 py-2', inDrawer ? '-top-4' : 'top-[45px]')}>
           <div className="flex items-center gap-3 p-2.5 bg-gray-900/60 rounded-lg">
             <audio ref={audio} src={src} preload="metadata" onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)}
-              onTimeUpdate={(ev) => setPos(Math.round(ev.currentTarget.currentTime * 1000))}
+              onTimeUpdate={(ev) => { if (ev.currentTarget.paused) setPos(Math.round(ev.currentTarget.currentTime * 1000)); }}
               onLoadedMetadata={(ev) => { const a = ev.currentTarget; if (isFinite(a.duration)) setLen(a.duration); if (atMs != null) a.currentTime = atMs / 1000; }} />
             <button type="button" title={playing ? 'Pauza' : 'Prehrať'} onClick={() => { const a = audio.current; if (!a) return; if (a.paused) a.play().catch(() => {}); else a.pause(); }}
               className="w-9 h-9 flex-shrink-0 rounded-full flex items-center justify-center bg-red-600 hover:bg-red-700 text-white text-xs">
