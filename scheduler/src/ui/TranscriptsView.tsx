@@ -141,7 +141,7 @@ export default function TranscriptsView() {
             ? e.transcript?.status === 'running' ? null : <button className="btn-ghost" title="Odobrať z fronty" onClick={() => act({ action: 'remove', episodeId: e.id })}><FontAwesomeIcon icon={faXmark} />z fronty</button>
             : <button className="btn-ghost" title={e.transcript ? 'Prepísať znova (starý prepis sa nahradí)' : 'Pridať do fronty'}
               onClick={async () => {
-                if (e.transcript?.status === 'done' && !await confirmDialog({ title: 'Prepísať znova?', text: 'Keď na epizódu príde rad, starý prepis sa nahradí novým. Highlighty ostanú.', confirmLabel: 'Do fronty' })) return;
+                if (e.transcript?.status === 'done' && !await confirmDialog({ title: 'Prepísať znova?', text: `Keď na epizódu príde rad, starý prepis sa nahradí novým. Highlighty ostanú.${e.edits ? ` Stratí sa ${e.edits} ručne opravených viet.` : ''}`, confirmLabel: 'Do fronty' })) return;
                 act({ action: 'add', episodeId: e.id }, 'Pridané do fronty');
               }}>
               <FontAwesomeIcon icon={e.transcript ? faRotateRight : faPlus} />{e.transcript ? 'znova' : 'do fronty'}

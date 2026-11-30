@@ -9,7 +9,7 @@ export interface TSummary {
 }
 export interface ArchiveRow {
   id: string; title: string; show: string | null; showSlug: string | null; date: string | null; durationSec: number; audioId: string;
-  transcript: TSummary | null; queued: number | null; highlights: number; extractedAt: number | null; extractedBy: string | null;
+  transcript: TSummary | null; queued: number | null; highlights: number; edits: number; extractedAt: number | null; extractedBy: string | null;
 }
 export interface QueueItem { episodeId: string; title: string; show: string | null; durationSec: number; auto: boolean; addedBy: string | null; running: boolean }
 export interface ActiveJob extends TSummary { episodeId: string; title: string; show: string | null; last: { text: string; startMs: number }[] }

@@ -175,7 +175,11 @@ export function TranscriptPanel({ episodeId, atMs, inDrawer, onLoaded, onLeave }
   const exportAs = (f: string) => downloadTranscript(episodeId, f).catch((e) => toast((e as Error).message, 'err'));
   // the rarely used and the destructive: run it again, throw the transcript away, throw the episode's highlights away
   const more = async (v: string) => {
-    if (v === 'again') return enqueue();
+    if (v === 'again') {
+      const edited = sentences.filter((x) => x.editedAt).length;
+      if (edited && !await confirmDialog({ title: 'Prepísať znova?', text: `Nový prepis nahradí starý a stratí sa ${edited} ručne opravených viet.`, confirmLabel: 'Prepísať', danger: true })) return;
+      return enqueue();
+    }
     const what = v === 'delT' ? { action: 'delete', title: 'Zmazať prepis?', text: 'Text tejto epizódy sa zmaže. Highlighty ostanú a epizódu môžeš prepísať znova.' }
       : { action: 'deleteHighlights', title: 'Zmazať všetky highlighty epizódy?', text: 'Zmažú sa všetky highlighty tejto epizódy, vrátane použitých a zamietnutých.' };
     if (!await confirmDialog({ title: what.title, text: what.text, confirmLabel: 'Zmazať', danger: true })) return;

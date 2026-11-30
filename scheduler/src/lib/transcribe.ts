@@ -323,6 +323,8 @@ export function overview() {
   const queue = d.select().from(Q).orderBy(asc(Q.position)).all();
   const qPos = new Map(queue.map((x, i) => [x.episodeId, i]));
   const hl = new Map(d.select({ e: H.episodeId, n: sql<number>`count(*)` }).from(H).groupBy(H.episodeId).all().map((x) => [x.e, x.n]));
+  // sentences someone corrected by hand: transcribing the episode again would throw them away, so the screen warns
+  const edits = new Map(d.select({ t: S.transcriptId, n: sql<number>`count(*)` }).from(S).where(sql`${S.editedAt} is not null`).groupBy(S.transcriptId).all().map((x) => [x.t, x.n]));
 
   const done = [...ts.values()].filter((t) => t.status === 'done');
   const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
@@ -358,7 +360,7 @@ export function overview() {
       const t = ts.get(e.id);
       return {
         id: e.id, title: e.title, show: e.showTitle, showSlug: e.showSlug, date: e.date, durationSec: t?.durationSec || e.durationSec, audioId: e.audioId,
-        transcript: t ? summary(t) : null, queued: qPos.get(e.id) ?? null, highlights: hl.get(e.id) ?? 0, extractedAt: e.highlightsAt, extractedBy: e.highlightsBy,
+        transcript: t ? summary(t) : null, queued: qPos.get(e.id) ?? null, highlights: hl.get(e.id) ?? 0, edits: t ? edits.get(t.id) ?? 0 : 0, extractedAt: e.highlightsAt, extractedBy: e.highlightsBy,
       };
     }),
   };
