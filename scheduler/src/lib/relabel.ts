@@ -27,14 +27,16 @@ function entries(): RelabelEntry[] {
   try { const v = JSON.parse(getSetting(KEY, '[]')); return Array.isArray(v) ? v as RelabelEntry[] : []; } catch { return []; }
 }
 const save = (q: RelabelEntry[]) => setSetting(KEY, JSON.stringify(q));
-const notJingle = sql`${S.speaker} is not ${JINGLE}`; // "is not": sentences without a speaker count too
+// "is not": sentences without a speaker count too. A function, because this file and transcriptEdit.ts import each other:
+// JINGLE may not exist yet while the modules are being loaded.
+const notJingle = () => sql`${S.speaker} is not ${JINGLE}`;
 
 /** Names people gave to S1, S2 … belong to the old voices. */
 const forgetNames = (episodeId: string) => db().delete(schema.settings).where(eq(schema.settings.key, `transcribe.speakers.${episodeId}`)).run();
 
 /** S1, S2 … in the order the voices first speak (taking the jingles out can leave a hole or change who is first). */
 function renumber(tx: Tx, transcriptId: number) {
-  const rows = tx.select({ id: S.id, speaker: S.speaker }).from(S).where(and(eq(S.transcriptId, transcriptId), notJingle)).orderBy(asc(S.idx)).all();
+  const rows = tx.select({ id: S.id, speaker: S.speaker }).from(S).where(and(eq(S.transcriptId, transcriptId), notJingle())).orderBy(asc(S.idx)).all();
   const now = new Map<string, string>();
   for (const r of rows) if (r.speaker && !now.has(r.speaker)) now.set(r.speaker, `S${now.size + 1}`);
   if ([...now].every(([a, b]) => a === b)) return;
@@ -63,7 +65,7 @@ export function requestRelabel(u: User, episodeIds: string[], speakers?: unknown
     if (!t || t.status !== 'done') { skipped.push({ episodeId: id, why: t ? `the transcript is ${t.status}` : 'no transcript' }); continue; }
     db().transaction((tx) => {
       isolateJingles(tx, t.id);
-      if (n === 1) tx.update(S).set({ speaker: 'S1' }).where(and(eq(S.transcriptId, t.id), notJingle)).run();
+      if (n === 1) tx.update(S).set({ speaker: 'S1' }).where(and(eq(S.transcriptId, t.id), notJingle())).run();
       settle(tx, t.id);
     });
     if (n === 1) { forgetNames(id); save(entries().filter((x) => x.episodeId !== id)); done.push(id); } else { queueRelabel(id, n, u.name); queued.push(id); }
@@ -85,7 +87,7 @@ export function claimRelabel(worker: string, info: { device?: string; threads?: 
     if (x.claimedBy && x.claimedBy !== worker && now - (x.claimedAt ?? 0) < LEASE_MS) continue;
     const t = db().select().from(T).where(eq(T.episodeId, x.episodeId)).get();
     if (!t || t.status !== 'done') { q = q.filter((y) => y !== x); save(q); continue; } // gone, or being transcribed again
-    const segments = db().select({ idx: S.idx, s: S.startMs, e: S.endMs }).from(S).where(and(eq(S.transcriptId, t.id), notJingle)).orderBy(asc(S.idx)).all()
+    const segments = db().select({ idx: S.idx, s: S.startMs, e: S.endMs }).from(S).where(and(eq(S.transcriptId, t.id), notJingle())).orderBy(asc(S.idx)).all()
       .map((r): [number, number, number] => [r.idx, r.s, r.e]);
     if (!segments.length) { q = q.filter((y) => y !== x); save(q); continue; }
     x.claimedBy = worker; x.claimedAt = now;
@@ -124,7 +126,7 @@ export function relabelReport(b: RelabelReport): { cancel: boolean; pause: boole
   }
   db().transaction((tx) => {
     for (const [idx, speaker] of b.labels ?? []) {
-      if (speaker && /^S\d{1,3}$/.test(speaker) && speaker !== JINGLE) tx.update(S).set({ speaker }).where(and(eq(S.transcriptId, t.id), eq(S.idx, Math.round(Number(idx))), notJingle)).run();
+      if (speaker && /^S\d{1,3}$/.test(speaker) && speaker !== JINGLE) tx.update(S).set({ speaker }).where(and(eq(S.transcriptId, t.id), eq(S.idx, Math.round(Number(idx))), notJingle())).run();
     }
     renumber(tx, t.id);
     settle(tx, t.id);
