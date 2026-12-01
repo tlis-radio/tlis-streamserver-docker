@@ -49,8 +49,58 @@ const speakerOf = (v: unknown): string | null => {
   return s;
 };
 
+// ---------- the station's jingles ----------
+// Every podcast starts with "Počúvaš podcast Rádia TLIS, www.tlis.sk" and ends with "Ďalšie informácie a podcasty nájdeš
+// na www.tlis.sk". That recorded voice is nobody of the episode: it gets the speaker S0 ("Jingel"), is left out when
+// the voices are sorted, and is not counted when someone says how many people speak.
+export const JINGLE = 'S0';
+const bare = (w: string) => normalize(w).replace(/[^a-z0-9]/g, '');
+const SITE = ['www', 'tlis', 'tliz', 'sk', 'tlissk', 'wwwtlis', 'wwwtlissk'];
+const JINGLES: { head: string[]; name: boolean; tail: Set<string> }[] = [
+  // name: the next word is the station's name, however whisper spelt it
+  { head: ['pocuvas', 'podcast', 'radia'], name: true, tail: new Set(SITE) },
+  { head: ['dalsie', 'informacie', 'a', 'podcasty'], name: false, tail: new Set(['najdes', 'na', ...SITE]) },
+];
+
+/** Where the jingles are in a run of words: [from, to) positions. */
+export function jingleSpans(words: string[]): [number, number][] {
+  const c = words.map(bare), out: [number, number][] = [];
+  for (let i = 0; i < c.length; i++) {
+    const j = JINGLES.find((x) => x.head.every((h, k) => c[i + k] === h));
+    if (!j) continue;
+    let end = Math.min(c.length, i + j.head.length + (j.name ? 1 : 0));
+    while (end < c.length && j.tail.has(c[end])) end++;
+    out.push([i, end]);
+    i = end - 1;
+  }
+  return out;
+}
+
+/**
+ * Makes every jingle a sentence of its own with the speaker S0 (whisper often glues it to the host's first words).
+ * Returns how many there are. The caller settles the transcript afterwards.
+ */
+export function isolateJingles(tx: Tx, transcriptId: number): number {
+  const rows = tx.select().from(S).where(eq(S.transcriptId, transcriptId)).orderBy(asc(S.idx)).all();
+  let top = Math.max(-1, ...rows.map((r) => r.idx)), found = 0;
+  for (const s of rows) {
+    const words = wordsOf(s);
+    const spans = jingleSpans(words.map((w) => w[0]));
+    if (!spans.length) continue;
+    const cuts = [...new Set([0, ...spans.flat(), words.length])].sort((a, b) => a - b);
+    const parts = cuts.slice(0, -1).map((a, k) => ({ words: words.slice(a, cuts[k + 1]), jingle: spans.some(([from]) => from === a) })).filter((p) => p.words.length);
+    found += parts.filter((p) => p.jingle).length;
+    parts.forEach((p, k) => {
+      const speaker = p.jingle ? JINGLE : s.speaker === JINGLE ? null : s.speaker;
+      if (k === 0) tx.update(S).set({ ...(parts.length > 1 && fromWords(p.words)), speaker }).where(eq(S.id, s.id)).run();
+      else tx.insert(S).values({ transcriptId, idx: ++top, ...fromWords(p.words), speaker, editedAt: s.editedAt, editedBy: s.editedBy }).run();
+    });
+  }
+  return found;
+}
+
 /** Sentences in time order get idx 0, 1, 2 … again, and the transcript's counters and revision follow. */
-function settle(tx: Tx, transcriptId: number) {
+export function settle(tx: Tx, transcriptId: number) {
   const rows = tx.select({ id: S.id, idx: S.idx, startMs: S.startMs }).from(S).where(eq(S.transcriptId, transcriptId)).orderBy(asc(S.startMs), asc(S.idx)).all();
   if (rows.some((r, i) => r.idx !== i)) {
     // (transcript, idx) is unique: move everything out of the way first

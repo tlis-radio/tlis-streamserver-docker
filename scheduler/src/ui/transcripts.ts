@@ -59,7 +59,8 @@ export const MODEL_LABEL: Record<string, string> = { 'large-v3-turbo': 'large-v3
 export const VAD_LABEL: Record<string, string> = { sensitive: 'Reč: citlivo (aj cez hudbu)', strict: 'Reč: prísne (len čistá reč)', off: 'Reč: všetko (bez preskakovania)' };
 /** One colour per voice, so a dialogue reads at a glance. */
 export const SPEAKER_TONES = ['text-sky-300', 'text-amber-300', 'text-emerald-300', 'text-fuchsia-300', 'text-orange-300', 'text-teal-300', 'text-rose-300', 'text-indigo-300'];
-export const speakerTone = (s: string) => SPEAKER_TONES[(Math.max(1, Number(s.slice(1)) || 1) - 1) % SPEAKER_TONES.length];
+/** S0 is the station's jingle: grey, it is nobody of the episode */
+export const speakerTone = (s: string) => s === 'S0' ? 'text-gray-500' : SPEAKER_TONES[(Math.max(1, Number(s.slice(1)) || 1) - 1) % SPEAKER_TONES.length];
 
 /** 3725 → "1:02:05", 185 → "3:05" */
 export const hms = (sec: number) => {

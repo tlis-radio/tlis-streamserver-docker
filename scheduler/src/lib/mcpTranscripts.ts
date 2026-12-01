@@ -3,6 +3,7 @@
 import { HttpError } from './auth';
 import type { Tool } from './mcpStats';
 import { bumpRevision, deleteSentences, insertSentence, mergeSentences, replaceWords, setSpeaker, splitSentence, updateSentence } from './transcriptEdit';
+import { MAX_SPEAKERS, relabelQueue, requestRelabel } from './relabel';
 import { HIGHLIGHT_KINDS, HIGHLIGHT_STATES, MODELS, VAD_MODES, enqueueMany, sentenceShapes, addHighlight, deleteHighlight, listHighlights, loadTranscript, markExtracted, nameSpeaker, overview, searchSentences, updateHighlight } from './transcribe';
 
 const num = { type: 'integer' };
@@ -16,7 +17,7 @@ export const TRANSCRIPT_TOOLS: Tool[] = [
     name: 'get_transcription_status',
     description: 'Prepisovňa: how much of the archive is transcribed, the speed (audio seconds per second of work), what is being transcribed now, the queue and the workers.',
     inputSchema: { type: 'object', properties: {} },
-    run: () => { const { episodes: _e, ...rest } = overview(); return rest; },
+    run: () => { const { episodes: _e, ...rest } = overview(); return { ...rest, relabelQueue: relabelQueue() }; },
   },
   {
     name: 'list_transcripts',
@@ -49,16 +50,32 @@ export const TRANSCRIPT_TOOLS: Tool[] = [
   {
     name: 'retranscribe',
     description: `Put episodes into the transcription queue (again), optionally with their own settings instead of the ones set on the screen: model (${MODELS.join(' | ')}), vad (${VAD_MODES.join(' | ')}: `
-      + 'sensitive keeps a voice over a music bed, strict keeps only clean speech, off transcribes everything and is slowest), speakers (true | false). The new transcript replaces the old one when its turn comes; highlights stay. '
+      + 'sensitive keeps a voice over a music bed, strict keeps only clean speech, off transcribes everything and is slowest), speakers (true | false), speakerCount (how many people speak, jingles not counted: the voices are then sorted into exactly that many). The new transcript replaces the old one when its turn comes; highlights stay. '
       + 'Needs "manage all". Up to 200 episodes per call; the worker does one at a time, so a long list takes hours.',
     inputSchema: {
       type: 'object', required: ['episodeIds'],
-      properties: { episodeIds: { type: 'array', items: str }, model: { type: 'string', enum: [...MODELS] }, vad: { type: 'string', enum: [...VAD_MODES] }, speakers: { type: 'boolean' } },
+      properties: { episodeIds: { type: 'array', items: str }, model: { type: 'string', enum: [...MODELS] }, vad: { type: 'string', enum: [...VAD_MODES] }, speakers: { type: 'boolean' }, speakerCount: num },
     },
     run: (u, a) => {
       if (!u.manageAll) throw new HttpError(403, 'Only someone who may manage everything can queue transcriptions.');
       if (!Array.isArray(a.episodeIds) || !a.episodeIds.length) throw new HttpError(400, 'episodeIds: a list of episode ids');
-      return enqueueMany(u, a.episodeIds.map(String), { model: a.model, vad: a.vad, speakers: a.speakers });
+      return enqueueMany(u, a.episodeIds.map(String), { model: a.model, vad: a.vad, speakers: a.speakers, speakerCount: a.speakerCount });
+    },
+  },
+  {
+    name: 'relabel_speakers',
+    description: 'Decide again who says which sentence of finished transcripts, WITHOUT transcribing them again (text and word times stay). '
+      + `speakers = how many people speak in the episode, 1..${MAX_SPEAKERS}; the station's jingles ("Počúvaš podcast Rádia TLIS …", "Ďalšie informácie a podcasty nájdeš na …") are NOT counted: `
+      + 'they are found by their text, cut into sentences of their own and get the speaker S0 (shown as "Jingel"). Guessing the number of voices is what goes wrong, so give it whenever you know it '
+      + '(hosts + guests, from the title and the text). speakers=1 is done at once (everything that is not a jingle becomes S1). 2 or more is a short job for the worker, which listens to each sentence once; '
+      + 'it runs between transcriptions (get_transcription_status shows relabelQueue). Left out: the worker guesses the number, only without the jingles in the way. '
+      + 'The same count applies to every episode in the call, so group episodes by their number of people. Speaker labels set by hand and speaker names of these episodes are replaced. '
+      + 'One sentence holding two people still gets one speaker: split it first. Needs "manage all".',
+    inputSchema: { type: 'object', required: ['episodeIds'], properties: { episodeIds: { type: 'array', items: str }, speakers: num } },
+    run: (u, a) => {
+      if (!u.manageAll) throw new HttpError(403, 'Only someone who may manage everything can sort the speakers again.');
+      if (!Array.isArray(a.episodeIds) || !a.episodeIds.length) throw new HttpError(400, 'episodeIds: a list of episode ids');
+      return requestRelabel(u, a.episodeIds.map(String), a.speakers);
     },
   },
   {
@@ -136,7 +153,7 @@ export const TRANSCRIPT_TOOLS: Tool[] = [
   },
   {
     name: 'set_transcript_speaker',
-    description: 'Set who says a run of sentences: fromIdx..toIdx (both included; toIdx left out = one sentence). speaker: S1, S2 … as in the transcript (a new label like S3 makes a new speaker), or null. '
+    description: 'Set who says a run of sentences: fromIdx..toIdx (both included; toIdx left out = one sentence). speaker: S1, S2 … as in the transcript (a new label like S3 makes a new speaker), S0 for a station jingle, or null. '
       + 'When one sentence holds two people, split it first with split_transcript_sentence.',
     inputSchema: { type: 'object', required: ['episodeId', 'fromIdx', 'speaker'], properties: { episodeId: str, fromIdx: num, toIdx: num, speaker: { type: ['string', 'null'] } } },
     run: (u, a) => setSpeaker(u, a as unknown as Parameters<typeof setSpeaker>[1]),

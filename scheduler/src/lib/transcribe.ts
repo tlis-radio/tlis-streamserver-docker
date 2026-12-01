@@ -14,6 +14,7 @@ import { and, asc, desc, eq, gte, inArray, like, lte, sql } from 'drizzle-orm';
 import { db, schema } from '@/db';
 import { CMS_URL, HttpError, canEdit, type User } from './auth';
 import { diagFetch } from './diag';
+import { queueRelabel, tidySpeakers } from './relabel';
 
 const E = schema.archiveEpisodes, Q = schema.transcribeQueue, T = schema.transcripts, S = schema.transcriptSentences, H = schema.highlights;
 
@@ -44,7 +45,7 @@ export const currentModel = () => { const m = getSetting('transcribe.model', MOD
 
 /** state: idle | working (text) | speakers (finding who speaks when, pct = how far) | paused */
 export interface WorkerInfo { name: string; lastSeen: number; device: string; threads: number; state: string; pct?: number }
-function noteWorker(name: string, patch: Partial<WorkerInfo>) {
+export function noteWorker(name: string, patch: Partial<WorkerInfo>) {
   let all: Record<string, WorkerInfo> = {};
   try { all = JSON.parse(getSetting('transcribe.workers', '{}')); } catch { /* start over */ }
   const now = Date.now();
@@ -131,7 +132,8 @@ export function topUp() {
   });
 }
 
-export interface JobOptions { model?: string; vad?: string; speakers?: boolean }
+/** speakerCount: how many people speak (jingles not counted). When given, the voices are sorted again into exactly that many once the text is done. */
+export interface JobOptions { model?: string; vad?: string; speakers?: boolean; speakerCount?: number }
 const parseJson = (s: string | null | undefined): unknown => { try { return s ? JSON.parse(s) : {}; } catch { return {}; } };
 /** Only known options with valid values survive. */
 export function cleanOptions(v: unknown): JobOptions {
@@ -140,6 +142,7 @@ export function cleanOptions(v: unknown): JobOptions {
     ...((MODELS as readonly string[]).includes(String(a.model)) && { model: String(a.model) }),
     ...((VAD_MODES as readonly string[]).includes(String(a.vad)) && { vad: String(a.vad) }),
     ...(typeof a.speakers === 'boolean' && { speakers: a.speakers }),
+    ...(Number.isInteger(Number(a.speakerCount)) && Number(a.speakerCount) >= 1 && Number(a.speakerCount) <= 12 && { speakerCount: Number(a.speakerCount) }),
   };
 }
 /** How a transcript was made, for the screens (older ones did not record it). */
@@ -225,7 +228,7 @@ export function claim(worker: string, info: { device?: string; threads?: number 
     tx.delete(T).where(eq(T.episodeId, ep)).run(); // an older transcript of it (or a half-done one) is replaced
     // this episode's own options (a re-run asked for with other settings) win over the settings of the screen
     const o = { model, vad: currentVad(), speakers: speakersOn(), ...cleanOptions(parseJson(tx.select().from(Q).where(eq(Q.episodeId, ep)).get()?.options)) };
-    const t = tx.insert(T).values({ episodeId: ep, status: 'running', model: o.model, language: 'sk', options: JSON.stringify({ vad: o.vad, speakers: o.speakers }), durationSec: e.durationSec, worker, startedAt: now, updatedAt: now })
+    const t = tx.insert(T).values({ episodeId: ep, status: 'running', model: o.model, language: 'sk', options: JSON.stringify({ vad: o.vad, speakers: o.speakers, ...(o.speakerCount && { speakerCount: o.speakerCount }) }), durationSec: e.durationSec, worker, startedAt: now, updatedAt: now })
       .returning({ id: T.id }).get();
     return { jobId: t.id, episodeId: ep, title: e.title, model: o.model, language: 'sk', vad: o.vad, speakers: o.speakers, audio: `/api/transcribe/worker/audio/${encodeURIComponent(ep)}` };
   });
@@ -279,6 +282,7 @@ export function report(b: Report): { cancel: boolean; pause: boolean } {
     if (b.state === 'done' && Array.isArray(b.speakers)) {
       b.speakers.forEach((sp, idx) => { if (sp) tx.update(S).set({ speaker: String(sp).slice(0, 16) }).where(and(eq(S.transcriptId, t.id), eq(S.idx, idx))).run(); });
     }
+    if (b.state === 'done') tidySpeakers(tx, t.id); // the station's jingles are nobody of the episode: S0, and the people are numbered without them
     if (b.state === 'progress') { tx.update(T).set(set).where(eq(T.id, t.id)).run(); return { cancel: false, pause: paused }; }
     tx.update(T).set(b.state === 'done'
       ? { ...set, status: 'done', progressSec: durationSec, finishedAt: now, error: null }
@@ -288,7 +292,13 @@ export function report(b: Report): { cancel: boolean; pause: boolean } {
   });
   noteWorker(b.worker, { state: b.state !== 'progress' ? 'idle' : out.pause ? 'paused' : b.phase === 'prepare' ? 'prepare' : 'working', pct: 0 });
   if (b.state === 'failed') pauseIfBroken();
-  if (b.state === 'done') { const t = db().select({ e: T.episodeId }).from(T).where(eq(T.id, Number(b.jobId))).get(); if (t) setSetting(`transcribe.crashes.${t.e}`, '0'); }
+  if (b.state === 'done') {
+    const t = db().select({ e: T.episodeId, options: T.options }).from(T).where(eq(T.id, Number(b.jobId))).get();
+    if (t) setSetting(`transcribe.crashes.${t.e}`, '0');
+    // someone said how many people speak in it: the voices are sorted once more, into exactly that many
+    const count = t && cleanOptions(parseJson(t.options)).speakerCount;
+    if (t && count) queueRelabel(t.e, count, 'auto');
+  }
   if (b.state !== 'progress') topUp();
   return out;
 }
@@ -481,7 +491,8 @@ export function retryFailed() {
 // The worker only knows voices as S1, S2 … (per episode, in the order they first speak). People give them names here.
 
 export function speakerNames(episodeId: string): Record<string, string> {
-  try { return JSON.parse(getSetting(`transcribe.speakers.${episodeId}`, '{}')) as Record<string, string>; } catch { return {}; }
+  // S0 is the station's jingle (see transcriptEdit.ts), in every episode
+  try { return { S0: 'Jingel', ...JSON.parse(getSetting(`transcribe.speakers.${episodeId}`, '{}')) as Record<string, string> }; } catch { return { S0: 'Jingel' }; }
 }
 
 /** An empty name takes the name away again. */

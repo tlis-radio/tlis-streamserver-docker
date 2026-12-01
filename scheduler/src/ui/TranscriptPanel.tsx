@@ -180,6 +180,15 @@ export function TranscriptPanel({ episodeId, atMs, inDrawer, onLoaded, onLeave }
       if (edited && !await confirmDialog({ title: 'Prepísať znova?', text: `Nový prepis nahradí starý a stratí sa ${edited} ručne opravených viet.`, confirmLabel: 'Prepísať', danger: true })) return;
       return enqueue();
     }
+    if (v === 'relabel') {
+      const n = await promptDialog({ title: 'Roztriediť rečníkov znova', text: 'Koľko ľudí v epizóde hovorí? Zvučky rádia sa nerátajú. Jeden človek je hotový hneď, viacerých prejde worker medzi prepismi. Prázdne = worker počet odhadne.', label: 'Počet ľudí', value: '', confirmLabel: 'Roztriediť' });
+      if (n === null) return;
+      try {
+        const r = await api<{ done: string[] }>(`/api/transcribe/${encodeURIComponent(episodeId)}`, { method: 'POST', json: { relabel: true, speakers: n.trim() ? Number(n) : null } });
+        toast(r.done.length ? 'Rečníci upravení' : 'Čaká na worker'); load();
+      } catch (e) { toast((e as Error).message, 'err'); }
+      return;
+    }
     const what = v === 'delT' ? { action: 'delete', title: 'Zmazať prepis?', text: 'Text tejto epizódy sa zmaže. Highlighty ostanú a epizódu môžeš prepísať znova.' }
       : { action: 'deleteHighlights', title: 'Zmazať všetky highlighty epizódy?', text: 'Zmažú sa všetky highlighty tejto epizódy, vrátane použitých a zamietnutých.' };
     if (!await confirmDialog({ title: what.title, text: what.text, confirmLabel: 'Zmazať', danger: true })) return;
@@ -209,6 +218,7 @@ export function TranscriptPanel({ episodeId, atMs, inDrawer, onLoaded, onLeave }
           )}
           <Select small align="right" label="Viac" value={null} onChange={more} options={[
             ...(data.queued ? [] : [{ value: 'again', label: t ? 'Prepísať znova' : 'Pridať do fronty', hint: 'podľa nastavení v hlavičke Prepisovne' }]),
+            ...(t?.status === 'done' ? [{ value: 'relabel', label: 'Roztriediť rečníkov znova', hint: 'zadáš počet ľudí, text ostáva' }] : []),
             ...(t ? [{ value: 'delT', label: 'Zmazať prepis', hint: 'highlighty ostanú' }] : []),
             ...(highlights.length ? [{ value: 'delH', label: 'Zmazať highlighty epizódy', hint: `všetkých ${highlights.length}` }] : []),
           ]} />

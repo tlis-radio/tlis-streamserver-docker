@@ -156,7 +156,7 @@ export default function TranscriptsView() {
       <PageBar title="Prepisovňa">
         <span className="flex items-center gap-1.5 text-xs text-gray-400" title={worker ? `${worker.name} · ${worker.device} · ${worker.threads} vlákna` : 'Kontajner transcribe sa ešte neozval'}>
           <span className={cx('w-2 h-2 rounded-full', worker?.online ? 'bg-green-500' : 'bg-gray-600')} />
-          {worker?.online ? `worker ${worker.state === 'working' ? 'prepisuje' : worker.state === 'prepare' ? 'sa pripravuje' : worker.state === 'paused' ? 'stojí' : 'čaká'}` : 'worker offline'}
+          {worker?.online ? `worker ${worker.state === 'working' ? 'prepisuje' : worker.state === 'prepare' ? 'sa pripravuje' : worker.state === 'speakers' ? 'triedi hlasy' : worker.state === 'paused' ? 'stojí' : 'čaká'}` : 'worker offline'}
         </span>
         <Select small align="right" value={data.model} disabled={!can || busy} onChange={(m) => act({ action: 'model', model: m }, 'Model platí od ďalšej epizódy')}
           options={data.models.map((m) => ({ value: m, label: MODEL_LABEL[m] ?? m }))} />

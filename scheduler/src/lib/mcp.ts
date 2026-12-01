@@ -328,7 +328,8 @@ get_show_stats, list_shows, get_show, get_episode_stats, get_web_listeners, get_
 In those: a START is someone pressing play; a LISTEN is a start that lasted 5 minutes (or a third of a shorter episode).
 "Web" means the public site tlis.sk, never the curator.
 The archive is being transcribed (Prepisovňa): list_transcripts, get_transcript and search_transcripts read the text with times;
-retranscribe queues episodes again with other settings (list_transcripts shows which transcripts look wrong).
+retranscribe queues episodes again with other settings (list_transcripts shows which transcripts look wrong);
+relabel_speakers only decides again who says what, for a given number of people (cheap: the text stays). S0 is the station's jingle, never a person.
 A finished transcript can be corrected. Every word has its own start and end and corrections must keep that true: update_transcript_sentence fixes
 spelling or the speaker, replace_transcript_words adds / removes / changes words inside the time of the words they replace (nothing around them moves),
 set_transcript_speaker, split_transcript_sentence, merge_transcript_sentences, insert_transcript_sentence, delete_transcript_sentences fix the rest.

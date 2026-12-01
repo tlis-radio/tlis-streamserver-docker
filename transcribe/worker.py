@@ -21,6 +21,10 @@ Environment:
                    embeddings with the recording's mean taken away; higher = more speakers)
     DIAR_SAME      two voices whose raw embeddings are this alike are one person after all (default 0.955; lower = fewer speakers)
 
+A job with kind "relabel" is not a transcription: the text is already there and only "who says it" is decided again.
+It brings the sentences' times (the station's jingles already taken out) and, when someone knows it, how many people
+speak: the voices are then sorted into exactly that many, instead of guessing the number.
+
 The job says how to work (set in the curator's UI, or per episode):
     vad       sensitive (default) | strict | off: how eagerly music and silence are skipped. Speech over a music bed
               is easy to mistake for music: "strict" drops it, "sensitive" mostly keeps it, "off" transcribes everything
@@ -65,6 +69,8 @@ PIECE_SEC = 300  # how much audio whisper gets at a time (bounds memory; cut at 
 GAP_FILL_SEC = 6  # a silence in the text this long, inside a piece, is listened to again on its own
 GAP_PASSES = 2  # ...and what that leaves, once more
 GAP_MIN_WORDS = 4  # fewer words than this from a second listen are not kept
+LISTEN_RETRIES = 3  # how often a stretch is taken up again after whisper died in the middle of it
+LISTEN_SKIP_SEC = 2.0  # ...starting this far behind the last thing it heard
 GHOST_GAP_SEC = 3.0  # words this far from any other words stand alone
 # What whisper says when there is nothing to hear (music, silence): the closing lines of the subtitles it learnt from.
 GHOSTS = {"ďakujem", "ďakujem za pozornosť", "ďakujem za pozretie", "ďakujeme", "titulky", "ďakujem ďakujem"}
@@ -201,8 +207,11 @@ class Voices:
                     emb = v / n
         self.items.append((dur, emb))
 
-    def labels(self):
+    def labels(self, count=None):
         """A label (S1, S2 …, in order of first appearance) per sentence, or None where nothing can be said.
+
+        count = how many people speak, when someone knows: the voices are then merged down to exactly that many
+        (guessing the number is what goes wrong: one host reading over a music bed came out as three people).
 
         Measured on a real interview: raw voice embeddings of one recording are all alike (cosine 0.7–0.95 between any
         two sentences: same room, same microphones), so nothing separates on them. With the recording's mean taken
@@ -212,7 +221,7 @@ class Voices:
         """
         n = len(self.items)
         seeds = [i for i, (d, e) in enumerate(self.items) if e is not None and d >= VOICE_SEED_SEC]
-        if len(seeds) < 4:
+        if len(seeds) < 4 or count == 1:
             return [("S1" if e is not None else None) for _, e in self.items] if n else []
         raw = np.stack([self.items[i][1] for i in seeds])
         weight = np.array([self.items[i][0] for i in seeds], dtype=np.float32)
@@ -231,9 +240,21 @@ class Voices:
         sim = cent @ cent.T
         np.fill_diagonal(sim, -2)
         alive = np.ones(len(seeds), dtype=bool)
+        # With a known count the merging goes all the way down, and the state to keep is the last one that still had
+        # `count` real voices (groups that speak long enough): by then the crumbs have joined the voice they belong to.
+        best = plain = None
+
+        def snapshot():
+            return group.copy(), alive.copy(), sums.copy(), total.copy()
+
         while alive.sum() > 1:
+            if count:
+                if int((total[alive] >= VOICE_MIN_TOTAL).sum()) == count:
+                    best = snapshot()
+                if int(alive.sum()) == count:
+                    plain = snapshot()
             i, j = np.unravel_index(int(np.argmax(sim)), sim.shape)
-            if sim[i, j] < DIAR_THRESHOLD:
+            if not count and sim[i, j] < DIAR_THRESHOLD:
                 break
             sums[i] += sums[j]
             total[i] += total[j]
@@ -247,9 +268,13 @@ class Voices:
             sim[:, i] = row
             sim[j, :] = -2
             sim[:, j] = -2
+        if count and (best or plain):
+            group, alive, sums, total = best or plain
         keep = [int(k) for k in np.where(alive)[0]]
         # groups that barely speak are noise (a laugh, a jingle): only the real ones stay
         real = [k for k in keep if total[k] >= VOICE_MIN_TOTAL] or [keep[int(np.argmax(total[keep]))]]
+        if count and not best and plain:
+            real = keep  # someone says only a few words: no state had `count` real voices, so simply the last `count` groups
         # two groups whose raw voices are practically identical are one person
         rawc = {}
         for k in real:
@@ -258,7 +283,7 @@ class Voices:
         same = {k: k for k in real}
         for a in real:
             for b in real:
-                if a < b and float(rawc[a] @ rawc[b]) >= DIAR_SAME:
+                if not count and a < b and float(rawc[a] @ rawc[b]) >= DIAR_SAME:
                     ra, rb = same[a], same[b]
                     for k in real:
                         if same[k] == rb:
@@ -428,27 +453,43 @@ def run(job):
             """The words spoken in audio[start:end] (seconds), in the recording's own time, and how much of it was speech."""
             nonlocal work, tick, last, language
             words = []
-            segments, info = model.transcribe(audio[int(start * SAMPLE_RATE):int(end * SAMPLE_RATE)], **options)
-            language = info.language or language
-            for seg in segments:  # a generator: the work happens here, one segment at a time
-                now = time.time()
-                work += now - tick
-                tick = now
-                if seg.words:
-                    words.extend((w.word, w.start + start, w.end + start, w.probability) for w in seg.words)
-                elif seg.text.strip():
-                    words.append((seg.text, seg.start + start, seg.end + start, 0))
-                state["progress"] = max(state["progress"], seg.end + start)
-                if now - last >= REPORT_EVERY:
-                    ans = report("progress", phase="text")
-                    while ans.get("pause"):  # paused in the UI: hold here, keep the job, keep saying we are alive
-                        time.sleep(REPORT_EVERY)
-                        ans = report("progress", phase="paused")
-                    last = time.time()
-                    tick = time.time()
+            speech = 0.0
+            at = start  # how far this stretch has been heard
+            # faster-whisper cannot time the words of a crumb of sound (a breath the voice detection left over) and dies
+            # on it with an IndexError, which used to take the whole episode along. What was heard up to there is kept
+            # and the rest is listened to again from just behind it: a few seconds are lost at worst, not the episode.
+            for attempt in range(LISTEN_RETRIES + 1):
+                if end - at < 1:
+                    break
+                begin = at
+                try:
+                    segments, info = model.transcribe(audio[int(begin * SAMPLE_RATE):int(end * SAMPLE_RATE)], **options)
+                    language = info.language or language
+                    speech += getattr(info, "duration_after_vad", info.duration)
+                    for seg in segments:  # a generator: the work happens here, one segment at a time
+                        now = time.time()
+                        work += now - tick
+                        tick = now
+                        if seg.words:
+                            words.extend((w.word, w.start + begin, w.end + begin, w.probability) for w in seg.words)
+                        elif seg.text.strip():
+                            words.append((seg.text, seg.start + begin, seg.end + begin, 0))
+                        at = max(at, seg.end + begin)
+                        state["progress"] = max(state["progress"], at)
+                        if now - last >= REPORT_EVERY:
+                            ans = report("progress", phase="text")
+                            while ans.get("pause"):  # paused in the UI: hold here, keep the job, keep saying we are alive
+                                time.sleep(REPORT_EVERY)
+                                ans = report("progress", phase="paused")
+                            last = time.time()
+                            tick = time.time()
+                    break
+                except (IndexError, ValueError) as e:
+                    log(f"whisper gave up at {at / 60:.1f} min ({e!r}); going on behind it (attempt {attempt + 1})")
+                    at += LISTEN_SKIP_SEC
             work += time.time() - tick  # a stretch without speech still took time (voice detection)
             tick = time.time()
-            return words, getattr(info, "duration_after_vad", info.duration)
+            return words, speech
 
         for a, b in pieces(audio):
             p0, p1 = a / SAMPLE_RATE, b / SAMPLE_RATE
@@ -513,6 +554,31 @@ def run(job):
         log(f"job {job_id} done: {state['duration'] / 60:.0f} min of audio in {work / 60:.0f} min ({speed:.2f}x), speech {state['speech'] / 60:.0f} min")
 
 
+def relabel(job):
+    """Decides again who says which sentence of a finished transcript. No whisper: one pass over the speech."""
+    job_id = job["jobId"]
+    count = int(job.get("speakers") or 0) or None
+    segments = job.get("segments") or []  # [[idx, startMs, endMs], …] in order, the station's jingles left out
+    log(f"relabel {job_id}: {job['title']} ({len(segments)} sentences, {count or 'unknown number of'} speakers)")
+    base = {"relabel": True, "jobId": job_id, "worker": NAME, "revision": job.get("revision")}
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "audio")
+        download(job["audio"], path)
+        audio = decode_audio(path, sampling_rate=SAMPLE_RATE)
+        voices = Voices(audio)
+        last = time.time()
+        for n, (_idx, s, e) in enumerate(segments):
+            voices.add(s, e)
+            if time.time() - last >= REPORT_EVERY:
+                ans = call_retry("/api/transcribe/worker/report", {**base, "state": "progress", "phasePct": int(100 * n / len(segments))}) or {}
+                if ans.get("cancel"):
+                    raise Cancelled()
+                last = time.time()
+        found = voices.labels(count)
+    call_retry("/api/transcribe/worker/report", {**base, "state": "done", "labels": [[seg[0], sp] for seg, sp in zip(segments, found)]})
+    log(f"relabel {job_id} done: {len({x for x in found if x})} voices in {len(found)} sentences")
+
+
 def main():
     if not TOKEN:
         sys.exit("WORKER_TOKEN is not set")
@@ -523,21 +589,22 @@ def main():
     log(f"worker {NAME} -> {BASE} ({DEVICE}, {THREADS} threads)")
     while True:
         try:
-            job = call("/api/transcribe/worker/claim", {"worker": NAME, "device": DEVICE, "threads": THREADS})
+            job = call("/api/transcribe/worker/claim", {"worker": NAME, "device": DEVICE, "threads": THREADS, "caps": ["relabel"]})
         except Exception as e:  # noqa: BLE001
             log("claim failed:", e)
             job = None
         if not job:
             time.sleep(IDLE_POLL)
             continue
+        again = job.get("kind") == "relabel"
         try:
-            run(job)
+            relabel(job) if again else run(job)
         except Cancelled:
             log(f"job {job['jobId']} was taken away (removed from the queue or given to someone else)")
         except Exception as e:  # noqa: BLE001
             log(f"job {job['jobId']} failed:", repr(e))
             try:
-                call("/api/transcribe/worker/report", {"jobId": job["jobId"], "worker": NAME, "state": "failed", "error": repr(e)})
+                call("/api/transcribe/worker/report", {"jobId": job["jobId"], "worker": NAME, "state": "failed", "error": repr(e), **({"relabel": True, "revision": job.get("revision")} if again else {})})
             except Exception as e2:  # noqa: BLE001
                 log("could not report the failure:", e2)
             time.sleep(IDLE_POLL)
