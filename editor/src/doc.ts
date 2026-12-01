@@ -30,15 +30,25 @@ export const SAFE_W = SAFE.right - SAFE.left;
 export type Word = [string, number, number];
 export interface Caption { id: string; start: number; end: number; text: string; speaker: string | null; words: Word[] }
 
-export const ITEM_TYPES = ['background', 'visualizer', 'header', 'text', 'progress', 'image', 'video', 'audio'] as const;
+export const ITEM_TYPES = ['background', 'visualizer', 'header', 'text', 'progress', 'image', 'video', 'audio', 'shape', 'effect'] as const;
 export type ItemType = typeof ITEM_TYPES[number];
 export type Props = Record<string, string | number | boolean>;
-/** One thing on a track. `p` = its settings (which ones depends on the type, see app/fields.ts). */
-export interface Item { id: string; type: ItemType; start: number; end: number; p: Props }
+/** A keyframe: [ms from the item's start, value, how it moves on to the next one]. */
+export type Ease = 'linear' | 'smooth' | 'in' | 'out' | 'hold';
+export type Key = [number, number, Ease?];
+/** One thing on a track. `p` = its settings (which ones depends on the type, see app/fields.ts). `kf` = settings
+ *  that change over time: for such a key the value comes from its keyframes, not from `p` (see propsAt). */
+export interface Item { id: string; type: ItemType; start: number; end: number; p: Props; kf?: Record<string, Key[]> }
 /** kind 'captions': the items are the project's captions and `p` is how they look. */
 export interface Track { id: string; name: string; kind: 'items' | 'captions'; hidden?: boolean; p: Props; items: Item[] }
 
 export interface Episode { id: string; title: string; show: string | null }
+
+/** The episode's audio: how loud, fading in and out (ms), and noise taken out on the server. */
+export interface EpisodeAudio { volume: number; in: number; out: number; denoise: boolean }
+export const AUDIO0: EpisodeAudio = { volume: 1, in: 0, out: 0, denoise: false };
+/** A marker on the ruler (key M), in clip time. */
+export interface Marker { id: string; ms: number }
 
 export interface ClipDoc {
   v: 3;
@@ -54,17 +64,20 @@ export interface ClipDoc {
   speakers: Record<string, string>;
   captions: Caption[];
   tracks: Track[];
+  /** missing in projects saved before it existed: AUDIO0 */
+  audio?: EpisodeAudio;
+  markers?: Marker[];
 }
 
 export const durationMs = (d: Pick<ClipDoc, 'source'>) => Math.max(1, d.source.to - d.source.from);
-export const durationFrames = (d: Pick<ClipDoc, 'source'>) => Math.max(1, Math.round((durationMs(d) / 1000) * FPS));
+export const durationFrames = (d: Pick<ClipDoc, 'source'>, fps = FPS) => Math.max(1, Math.round((durationMs(d) / 1000) * fps));
 
 let seq = 0;
 export const uid = () => `c${Date.now().toString(36)}${(seq++).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
 // ---------- items, tracks, templates ----------
 
-export const ITEM_LABEL: Record<ItemType, string> = { background: 'Pozadie', visualizer: 'Vizualizér', header: 'Hlavička', text: 'Text', progress: 'Priebeh', image: 'Obrázok', video: 'Video', audio: 'Zvuk' };
+export const ITEM_LABEL: Record<ItemType, string> = { background: 'Pozadie', visualizer: 'Vizualizér', header: 'Hlavička', text: 'Text', progress: 'Priebeh', image: 'Obrázok', video: 'Video', audio: 'Zvuk', shape: 'Tvar', effect: 'Efekt' };
 
 const DEFAULTS: Record<ItemType, Props> = {
   background: { style: 'solid', color: '#000000' },
@@ -75,6 +88,8 @@ const DEFAULTS: Record<ItemType, Props> = {
   image: { asset: '', fit: 'contain', x: WIDTH / 2, y: HEIGHT / 2, w: 720, h: 720 },
   video: { asset: '', fit: 'cover', x: WIDTH / 2, y: HEIGHT / 2, w: WIDTH, h: HEIGHT, from: 0, volume: 1 },
   audio: { asset: '', from: 0, volume: 1 },
+  shape: { shape: 'rect', fill: '#E5261C', stroke: '#FFFFFF', strokeW: 0, radius: 0, x: WIDTH / 2, y: HEIGHT / 2, w: 400, h: 400 },
+  effect: { style: 'vignette', amount: 0.6 },
 };
 export const CAPTION_STYLE: Props = { style: 'bold', x: SAFE_CX, y: 1215, scale: 1, size: 88, color: '#FFFFFF', names: true, upper: true };
 
@@ -157,8 +172,57 @@ export function splitItem(i: Item, at: number): [Item, Item] | null {
   const cut = Math.round(at);
   if (cut < i.start + MIN_MS || cut > i.end - MIN_MS) return null;
   const from = typeof i.p.from === 'number' ? i.p.from : 0;
+  const speed = typeof i.p.speed === 'number' && i.p.speed > 0 ? i.p.speed : 1;
   const media = i.type === 'video' || i.type === 'audio';
-  return [{ ...i, end: cut }, { ...i, id: uid(), start: cut, p: media ? { ...i.p, from: from + (cut - i.start) / 1000 } : { ...i.p } }];
+  const rel = cut - i.start;
+  // keyframes go with the part they are in; both parts keep the value there was at the cut
+  let kfA: Record<string, Key[]> | undefined, kfB: Record<string, Key[]> | undefined;
+  if (i.kf) {
+    kfA = {}; kfB = {};
+    for (const [k, keys] of Object.entries(i.kf)) {
+      if (!keys.length) continue;
+      const v = keyValue(keys, rel);
+      kfA[k] = [...keys.filter((x) => x[0] < rel), [rel, v]];
+      kfB[k] = [[0, v], ...keys.filter((x) => x[0] > rel).map((x) => [x[0] - rel, x[1], x[2]] as Key)];
+    }
+  }
+  // the first part keeps the way in, the second the way out: a cut has neither
+  const a: Item = { ...i, end: cut, p: { ...i.p, outT: '', outMs: 0 }, kf: kfA };
+  const b: Item = { ...i, id: uid(), start: cut, p: { ...i.p, inT: '', inMs: 0 }, kf: kfB };
+  if (media) {
+    // a curve or a reversed video maps the whole item onto its source: each part keeps its share of it
+    const len = i.end - i.start;
+    if (i.p.curve || i.p.reverse) {
+      const s0 = typeof i.p.seg0 === 'number' ? i.p.seg0 : 0, s1 = typeof i.p.seg1 === 'number' ? i.p.seg1 : 1;
+      const mid = s0 + (s1 - s0) * (rel / len);
+      a.p = { ...a.p, seg0: s0, seg1: mid, segLen: typeof i.p.segLen === 'number' ? i.p.segLen : len };
+      b.p = { ...b.p, seg0: mid, seg1: s1, segLen: typeof i.p.segLen === 'number' ? i.p.segLen : len };
+    } else b.p = { ...b.p, from: from + (rel / 1000) * speed };
+  }
+  return [a, b];
+}
+
+/** The value keyframes give at `t` (ms from the item's start). */
+export function keyValue(keys: Key[], t: number): number {
+  if (!keys.length) return 0;
+  if (t <= keys[0][0]) return keys[0][1];
+  for (let n = 0; n < keys.length - 1; n++) {
+    const [t0, v0, e] = keys[n], [t1, v1] = keys[n + 1];
+    if (t < t1) {
+      const x = (t - t0) / Math.max(1, t1 - t0);
+      const k = e === 'hold' ? 0 : e === 'smooth' ? (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2) : e === 'in' ? x * x * x : e === 'out' ? 1 - Math.pow(1 - x, 3) : x;
+      return v0 + (v1 - v0) * k;
+    }
+  }
+  return keys[keys.length - 1][1];
+}
+
+/** The settings at `t` ms from the item's start: the keyframed ones from their keyframes. */
+export function propsAt(i: Pick<Item, 'p' | 'kf'>, t: number): Props {
+  if (!i.kf) return i.p;
+  const out: Props = { ...i.p };
+  for (const [k, keys] of Object.entries(i.kf)) if (keys.length) out[k] = Math.round(keyValue(keys, t) * 1000) / 1000;
+  return out;
 }
 
 /** Is [start, end) free on this track (optionally ignoring one item)? */
@@ -174,8 +238,8 @@ const num = (p: Props, k: string, d: number) => (typeof p[k] === 'number' ? (p[k
 export function boxOf(type: ItemType | 'captions', p: Props): Box | null {
   const x = num(p, 'x', SAFE_CX), y = num(p, 'y', HEIGHT / 2), k = num(p, 'scale', 1);
   switch (type) {
-    case 'background': case 'audio': return null;
-    case 'image': case 'video': return { x, y, w: num(p, 'w', WIDTH), h: num(p, 'h', HEIGHT) };
+    case 'background': case 'audio': case 'effect': return null;
+    case 'image': case 'video': case 'shape': return { x, y, w: num(p, 'w', WIDTH), h: num(p, 'h', HEIGHT) };
     case 'visualizer': {
       const s = num(p, 'size', 1);
       return p.style === 'ring' ? { x, y, w: 700 * s, h: 700 * s } : p.style === 'line' ? { x, y, w: SAFE_W - 80, h: 110 * s } : { x, y, w: SAFE_W - 60, h: 500 * s };
@@ -196,7 +260,7 @@ export function boxOf(type: ItemType | 'captions', p: Props): Box | null {
 /** The settings after the item was made `f` times bigger (dragging a corner of its frame). */
 export function scaled(type: ItemType | 'captions', p: Props, f: number): Props {
   const mul = (k: string, d: number, lo: number, hi: number) => ({ [k]: Math.round(Math.min(hi, Math.max(lo, num(p, k, d) * f)) * 100) / 100 });
-  if (type === 'image' || type === 'video') return { ...p, ...mul('w', WIDTH, 20, 6000), ...mul('h', HEIGHT, 20, 6000) };
+  if (type === 'image' || type === 'video' || type === 'shape') return { ...p, ...mul('w', WIDTH, 20, 6000), ...mul('h', HEIGHT, 20, 6000) };
   if (type === 'visualizer') return { ...p, ...mul('size', 1, 0.1, 5) };
   if (type === 'text') return { ...p, ...mul('size', 74, 10, 900) };
   return { ...p, ...mul('scale', 1, 0.1, 5) };

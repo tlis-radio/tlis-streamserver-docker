@@ -102,8 +102,9 @@ export const loadTranscript = (episodeId: string) => api<TranscriptData>(`/api/t
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** The clip's audio as a local (blob) address. The first time for an episode the server fetches the whole of it, so this can take a while. */
-export async function loadAudio(episodeId: string, from: number, to: number, alive: () => boolean): Promise<string | null> {
+export async function loadAudio(episodeId: string, from: number, to: number, alive: () => boolean, denoise = false): Promise<string | null> {
   const q = new URLSearchParams({ episode: episodeId, from: String(from), to: String(to) });
+  if (denoise) q.set('denoise', '1');
   for (let i = 0; i < 400 && alive(); i++) {
     const r = await authFetch(`/editor/api/audio?${q}`);
     if (r.status === 200) return URL.createObjectURL(await r.blob());
@@ -113,7 +114,15 @@ export async function loadAudio(episodeId: string, from: number, to: number, ali
   return null;
 }
 
-export interface RenderJob { id: string; state: 'queued' | 'rendering' | 'done' | 'error'; progress: number; error: string | null; name: string; waiting: number }
+export interface RenderJob {
+  id: string; state: 'queued' | 'rendering' | 'done' | 'error'; progress: number; error: string | null; name: string; waiting: number;
+  /** older servers do not send these */
+  by?: string; createdAt?: number; project?: number | null; label?: string; size?: number | null; expiresAt?: number;
+}
+/** What the export dialog asks for (server.mjs cleanOpts). */
+export interface ExportOpts { res: 540 | 720 | 1080 | 1440; fps: 24 | 25 | 30 | 50 | 60; codec: 'h264' | 'h265' | 'prores' | 'mp3' | 'wav'; quality: 'low' | 'rec' | 'high' | 'custom'; mbps: number; abr: 128 | 192 | 256 | 320; range: [number, number] | null }
+export const listRenders = (project: number) => api<RenderJob[]>(`/editor/api/render?project=${project}`);
+export const deleteRender = (id: string) => api(`/editor/api/render/${id}`, { method: 'DELETE' });
 
 export async function downloadRender(job: RenderJob) {
   const r = await authFetch(`/editor/api/render/${job.id}/file`);

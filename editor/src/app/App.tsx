@@ -6,18 +6,18 @@
 //   the editor of one project
 // The address says which: /editor?project=7, or /editor?episode=396&from=61000&to=95000 (sent from Prepisovňa:
 // the part is already chosen, so picking what to start from makes the project).
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Player, Thumbnail } from '@remotion/player';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faArrowLeft, faMagnifyingGlass, faPlus, faScissors, faTrash } from '@fortawesome/free-solid-svg-icons';
 import {
-  BLANK, FPS, HEIGHT, MAX_MS, PRESETS, WIDTH, blankDoc, captionsFromSentences, durationFrames, presetName, presetTracks, sampleDoc, withPreset,
+  BLANK, FPS, HEIGHT, MAX_MS, PRESETS, WIDTH, blankDoc, captionsFromSentences, durationFrames, durationMs, migrate, presetName, presetTracks, sampleDoc, withPreset,
   type ClipDoc, type Episode,
 } from '../doc';
 import { Clip } from '../remotion/Clip';
-import { api, clock, embedded, loadTranscript, onLoginChange, tokens, type ArchiveRow, type Me, type Project, type ProjectRow, type TranscriptData } from './api';
+import { api, clock, embedded, loadTranscript, onLoginChange, tokens, type ArchiveRow, type LibTrack, type Me, type Project, type ProjectRow, type TranscriptData } from './api';
 import { Editor } from './Editor';
-import { DialogHost, ModeSwitch, confirmBox } from './ui';
+import { DialogHost, Help, ModeSwitch, confirmBox } from './ui';
 
 type Given = { episode: string; from?: number; to?: number };
 type Screen = { at: 'home' } | { at: 'new'; given?: Given } | { at: 'project'; id: number };
@@ -75,6 +75,9 @@ function Home({ me, onOpen, onNew }: { me: Me; onOpen: (id: number) => void; onN
   const [err, setErr] = useState('');
   const load = useCallback(() => api<ProjectRow[]>('/api/clips').then(setRows, (e: Error) => setErr(e.message)), []);
   useEffect(() => { load(); }, [load]);
+  // the library's addresses, so pictures and videos show in the thumbnails
+  const [assets, setAssets] = useState<Record<string, string>>({});
+  useEffect(() => { api<LibTrack[]>('/api/tracks?all=1').then((t) => setAssets(Object.fromEntries(t.map((x) => [`lib:${x.id}`, x.previewUrl]))), () => {}); }, []);
   const remove = async (p: ProjectRow) => {
     if (!await confirmBox({ title: `Zmazať projekt „${p.name}“?`, text: 'Nedá sa to vrátiť.', ok: 'Zmazať', danger: true })) return;
     try { await api(`/api/clips/${p.id}`, { method: 'DELETE' }); load(); } catch (e) { setErr((e as Error).message); }
@@ -96,7 +99,7 @@ function Home({ me, onOpen, onNew }: { me: Me; onOpen: (id: number) => void; onN
       <div className="projects">
         {rows?.map((p) => (
           <div key={p.id} className="project" onClick={() => onOpen(p.id)}>
-            <div className="project-thumb" data-template={p.template}>{presetName(p.template)}</div>
+            <ProjectThumb row={p} assets={assets} cms={(me.cmsUrl ?? 'https://cms.tlis.sk').replace(/\/$/, '')} />
             <div className="project-body">
               <div className="project-name">{p.name}</div>
               <div className="dim small">{p.episodeTitle ?? 'bez epizódy'}</div>
@@ -106,6 +109,44 @@ function Home({ me, onOpen, onNew }: { me: Me; onOpen: (id: number) => void; onN
           </div>
         ))}
       </div>
+    </div>
+  );
+}
+
+/** projects already loaded for their thumbnail: id → [updatedAt, doc] */
+const thumbDocs = new Map<number, [number, ClipDoc]>();
+
+/** A real frame of the project, a little after its first caption (or a third of the way in), loaded when the
+ *  row comes into view. */
+function ProjectThumb({ row, assets, cms }: { row: ProjectRow; assets: Record<string, string>; cms: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const cached = thumbDocs.get(row.id);
+  const [doc, setDoc] = useState<ClipDoc | null>(cached && cached[0] === row.updatedAt ? cached[1] : null);
+  useEffect(() => {
+    if (doc || !ref.current) return;
+    let alive = true;
+    const io = new IntersectionObserver((e) => {
+      if (!e.some((x) => x.isIntersecting)) return;
+      io.disconnect();
+      api<Project>(`/api/clips/${row.id}`).then((p) => { const d = migrate(p.doc); thumbDocs.set(row.id, [row.updatedAt, d]); if (alive) setDoc(d); }, () => {});
+    });
+    io.observe(ref.current);
+    return () => { alive = false; io.disconnect(); };
+  }, [row.id, row.updatedAt, doc]);
+  const urls = useMemo(() => {
+    if (!doc) return assets;
+    const out: Record<string, string> = { ...assets };
+    for (const t of doc.tracks) for (const i of t.items) { const a = String(i.p.asset ?? ''); if (a.startsWith('cms:')) out[a] = `${cms}/assets/${a.slice(4)}`; }
+    return out;
+  }, [doc, assets, cms]);
+  const frames = doc ? Math.max(2, durationFrames(doc)) : 2;
+  const first = doc ? [...doc.captions].sort((a, b) => a.start - b.start)[0] : undefined;
+  const at = doc ? Math.min(frames - 1, Math.round(((first ? first.start + 600 : durationMs(doc) / 3) / 1000) * FPS)) : 0;
+  return (
+    <div className="project-thumb real" ref={ref}>
+      {doc && (doc.tracks.length
+        ? <Thumbnail component={Clip} inputProps={{ doc, audioUrl: null, assets: urls }} compositionWidth={WIDTH} compositionHeight={HEIGHT} fps={FPS} durationInFrames={frames} frameToDisplay={at} style={{ width: '100%', height: '100%' }} />
+        : <span className="dim small">prázdny</span>)}
     </div>
   );
 }
@@ -182,8 +223,7 @@ function NewProject({ given, onCancel, onCreated }: { given?: Given; onCancel: (
       {err && <div className="error">{err}</div>}
       <div className="gallery">
         <div className="gallery-head">
-          <h1>Z čoho začneš?</h1>
-          <p>Prázdny projekt je naozaj prázdny: epizódu, titulky, médiá aj všetko ostatné si pridáš sám. Šablóna je hotová sada stôp pre úsek epizódy a dá sa potom celá prerobiť.</p>
+          <h1>Z čoho začneš? <Help>Prázdny projekt je naozaj prázdny: epizódu, titulky, médiá aj všetko ostatné si pridáš sám. Šablóna je hotová sada stôp pre úsek epizódy a dá sa potom celá prerobiť.</Help></h1>
         </div>
         <div className="gallery-grid">
           <button type="button" className="template blank" onClick={() => (given ? setBlankGiven(given, create, setErr, setBusy) : pick(BLANK))}>
@@ -287,7 +327,7 @@ export function SourcePicker({ title, ok, busy, error, init, onCancel, onDone }:
               <div><b>{data?.episode.title ?? `Epizóda ${episodeId}`}</b> <span className="dim small">{data?.episode.show ?? ''}</span></div>
               <button className="btn" onClick={() => { setEpisodeId(''); setData(null); setRange(null); }}>Iná epizóda</button>
             </div>
-            <div className="hint">Klikni na vetu, kde má klip začať, potom na vetu, kde má skončiť. Najviac 2 minúty.</div>
+            <div className="dim small">Klikni na prvú a poslednú vetu. <Help>Klikni na vetu, kde má klip začať, potom na vetu, kde má skončiť. Najviac 2 minúty.</Help></div>
             <div className="list sentences">
               {!data && <div className="dim pad">Načítavam prepis…</div>}
               {data && !data.sentences.length && <div className="dim pad">Táto epizóda ešte nemá prepis.</div>}

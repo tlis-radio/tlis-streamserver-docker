@@ -5,11 +5,31 @@ import { spring } from 'remotion';
 import { useAudioData, visualizeAudio } from '@remotion/media-utils';
 import { loadFont as loadInter } from '@remotion/google-fonts/Inter';
 import { loadFont as loadAnton } from '@remotion/google-fonts/Anton';
+import { loadFont as loadBebas } from '@remotion/google-fonts/BebasNeue';
+import { loadFont as loadMontserrat } from '@remotion/google-fonts/Montserrat';
+import { loadFont as loadOswald } from '@remotion/google-fonts/Oswald';
+import { loadFont as loadPoppins } from '@remotion/google-fonts/Poppins';
+import { loadFont as loadPlayfair } from '@remotion/google-fonts/PlayfairDisplay';
+import { loadFont as loadCaveat } from '@remotion/google-fonts/Caveat';
+import { loadFont as loadMono } from '@remotion/google-fonts/RobotoMono';
 import { FPS, SAFE, SAFE_CX, SAFE_W, speakerName, speakerOrder, type Caption, type ClipDoc } from '../doc';
 
 // latin-ext: ľščťžýáíéúäôň
 export const INTER = loadInter('normal', { weights: ['500', '700', '800', '900'], subsets: ['latin', 'latin-ext'] }).fontFamily;
 export const ANTON = loadAnton('normal', { weights: ['400'], subsets: ['latin', 'latin-ext'] }).fontFamily;
+const LL: ('latin' | 'latin-ext')[] = ['latin', 'latin-ext'];
+/** Fonts a text can have: id → family and the weight it is drawn in. All of them have the Slovak letters. */
+export const FONTS: Record<string, { family: string; weight: number }> = {
+  anton: { family: ANTON, weight: 400 },
+  inter: { family: INTER, weight: 800 },
+  bebas: { family: loadBebas('normal', { weights: ['400'], subsets: LL }).fontFamily, weight: 400 },
+  montserrat: { family: loadMontserrat('normal', { weights: ['800'], subsets: LL }).fontFamily, weight: 800 },
+  oswald: { family: loadOswald('normal', { weights: ['600'], subsets: LL }).fontFamily, weight: 600 },
+  poppins: { family: loadPoppins('normal', { weights: ['700'], subsets: LL }).fontFamily, weight: 700 },
+  playfair: { family: loadPlayfair('normal', { weights: ['700'], subsets: LL }).fontFamily, weight: 700 },
+  caveat: { family: loadCaveat('normal', { weights: ['700'], subsets: LL }).fontFamily, weight: 700 },
+  mono: { family: loadMono('normal', { weights: ['500'], subsets: LL }).fontFamily, weight: 500 },
+};
 
 export const RED = '#96120F';
 export const RED_HOT = '#E5261C';
@@ -23,6 +43,8 @@ export interface SceneProps {
   /** time in the clip */
   ms: number;
   frame: number;
+  /** frames per second of what is drawn (30 in the editor, the export's own in a render) */
+  fps: number;
   /** 0..1 through the clip */
   progress: number;
   /** how loud each band is right now, low to high, 0..1 */
@@ -58,10 +80,10 @@ export function fakeSpectrum(doc: ClipDoc, ms: number) {
 }
 
 /** The real thing, from the clip's own audio. Speech sits low and quiet in a spectrum, so the top is lifted. */
-export function useSpectrum(audioUrl: string, doc: ClipDoc, frame: number, ms: number) {
+export function useSpectrum(audioUrl: string, doc: ClipDoc, frame: number, ms: number, fps = FPS) {
   const data = useAudioData(audioUrl);
   if (!data) return finish(fakeBands(doc, ms));
-  const raw = visualizeAudio({ fps: FPS, frame, audioData: data, numberOfSamples: SAMPLES });
+  const raw = visualizeAudio({ fps, frame, audioData: data, numberOfSamples: SAMPLES });
   return finish(Array.from({ length: BANDS }, (_, i) => clamp(Math.pow(raw[i] ?? 0, 0.5) * (1.15 + (2.6 * i) / BANDS))));
 }
 

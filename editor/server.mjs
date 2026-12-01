@@ -80,7 +80,8 @@ function cleanRange(from, to) {
   if (b - a > MAX_MS) throw new HttpError(400, 'Klip môže mať najviac 2 minúty.');
   return [a, b];
 }
-const cutName = (ep, from, to) => `${ep}-${from}-${to}.mp3`;
+/** nr = with the noise taken out (ffmpeg afftdn) */
+const cutName = (ep, from, to, nr = false) => `${ep}-${from}-${to}${nr ? '-nr' : ''}.mp3`;
 
 const downloads = new Map(); // episode id -> promise
 function episodeFile(ep) {
@@ -111,8 +112,8 @@ function ffmpeg(args) {
 
 const cuts = new Map(); // file name -> { state: 'working' | 'error', error?, promise }
 /** Makes the cut if it is not there yet. Resolves with the file path. */
-function prepareCut(ep, from, to) {
-  const name = cutName(ep, from, to);
+function prepareCut(ep, from, to, nr = false) {
+  const name = cutName(ep, from, to, nr);
   const out = path.join(DIRS.cuts, name);
   if (fs.existsSync(out)) return Promise.resolve(out);
   const running = cuts.get(name);
@@ -122,7 +123,7 @@ function prepareCut(ep, from, to) {
     const src = await episodeFile(ep);
     const tmp = `${out}.part.mp3`;
     // -ss before -i with a re-encode is exact to the sample, and a two-minute mp3 takes about a second
-    await ffmpeg(['-y', '-ss', (from / 1000).toFixed(3), '-t', ((to - from) / 1000).toFixed(3), '-i', src, '-vn', '-ac', '2', '-ar', '44100', '-c:a', 'libmp3lame', '-b:a', '192k', tmp]);
+    await ffmpeg(['-y', '-ss', (from / 1000).toFixed(3), '-t', ((to - from) / 1000).toFixed(3), '-i', src, '-vn', ...(nr ? ['-af', 'afftdn=nf=-25:tn=1'] : []), '-ac', '2', '-ar', '44100', '-c:a', 'libmp3lame', '-b:a', '192k', tmp]);
     fs.renameSync(tmp, out);
     cuts.delete(name);
     return out;
@@ -154,10 +155,51 @@ function sendFile(req, res, file, type, download) {
 }
 
 // ---------- renders: one at a time ----------
+// Every export is remembered next to its file (renders/<id>.json), so the list of exports and their downloads
+// outlive a restart of this server for as long as the files are kept (KEEP_HOURS).
 
-const renders = new Map(); // id -> { id, state, progress, error, file, name, by, createdAt }
+const renders = new Map(); // id -> { id, state, progress, error, file, name, by, createdAt, project, opts, label, size }
 const queue = [];
 let rendering = false;
+
+const RES = { 540: 0.5, 720: 2 / 3, 1080: 1, 1440: 4 / 3 };
+const FPS_OK = [24, 25, 30, 50, 60];
+const CODECS = { h264: 'mp4', h265: 'mp4', prores: 'mov', mp3: 'mp3', wav: 'wav' };
+const CRF = { h264: { low: 26, rec: 19, high: 15 }, h265: { low: 30, rec: 24, high: 20 } };
+const MIME_OUT = { mp4: 'video/mp4', mov: 'video/quicktime', mp3: 'audio/mpeg', wav: 'audio/wav' };
+
+/** What the export dialog sent, made safe. Old editors sent only quality: '720' | '1080'. */
+function cleanOpts(b) {
+  const o = b?.opts && typeof b.opts === 'object' ? b.opts : {};
+  const res = RES[o.res] ? Number(o.res) : b?.quality === '720' ? 720 : 1080;
+  const fps = FPS_OK.includes(Number(o.fps)) ? Number(o.fps) : 30;
+  const codec = CODECS[o.codec] ? o.codec : 'h264';
+  const quality = ['low', 'rec', 'high', 'custom'].includes(o.quality) ? o.quality : 'rec';
+  const mbps = Math.min(80, Math.max(1, Number(o.mbps) || 12));
+  const abr = [128, 192, 256, 320].includes(Number(o.abr)) ? Number(o.abr) : 192;
+  const range = Array.isArray(o.range) && o.range.length === 2 && o.range.every((v) => Number.isFinite(Number(v))) && Number(o.range[1]) - Number(o.range[0]) >= 200 ? [Math.max(0, Math.round(o.range[0])), Math.round(o.range[1])] : null;
+  return { res, fps, codec, quality, mbps, abr, range };
+}
+const audioOnly = (o) => o.codec === 'mp3' || o.codec === 'wav';
+const labelOf = (o) => [
+  audioOnly(o) ? `${o.codec.toUpperCase()}${o.codec === 'mp3' ? ` ${o.abr} kb/s` : ''}` : `${o.res}×${Math.round(o.res * 16 / 9)} · ${o.fps} fps · ${o.codec === 'prores' ? 'ProRes' : o.codec.toUpperCase()}`,
+  !audioOnly(o) && o.codec !== 'prores' ? (o.quality === 'custom' ? `${o.mbps} Mb/s` : { low: 'nižšia kvalita', rec: 'odporúčaná kvalita', high: 'vyššia kvalita' }[o.quality]) : '',
+  o.range ? 'úsek' : '',
+].filter(Boolean).join(' · ');
+
+const metaFile = (j) => path.join(DIRS.renders, `${j.id}.json`);
+function remember(j) {
+  const { doc: _d, assets: _a, ...keep } = j;
+  try { fs.writeFileSync(metaFile(j), JSON.stringify(keep)); } catch (e) { console.error('render meta', j.id, e.message); }
+}
+// what was being rendered when the server stopped is gone; what was done is still there
+for (const f of fs.readdirSync(DIRS.renders).filter((x) => x.endsWith('.json'))) {
+  try {
+    const j = JSON.parse(fs.readFileSync(path.join(DIRS.renders, f), 'utf8'));
+    if (j.state !== 'done' || !fs.existsSync(j.file)) { j.state = 'error'; j.error = j.error || 'Server sa medzitým reštartoval. Spusti export znova.'; j.progress = 0; }
+    renders.set(j.id, j);
+  } catch { /* a broken one is skipped */ }
+}
 
 async function runNext() {
   if (rendering) return;
@@ -165,35 +207,50 @@ async function runNext() {
   if (!job) return;
   rendering = true;
   job.state = 'rendering';
+  remember(job);
   try {
-    const { doc } = job;
+    const { doc, opts } = job;
     const [from, to] = cleanRange(doc.source.from, doc.source.to);
     // a project without an episode is a silent clip
     let audioUrl = null;
     if (doc.episode) {
       const ep = cleanId(doc.episode.id);
-      await prepareCut(ep, from, to);
-      audioUrl = `http://127.0.0.1:${PORT}${BASE}/internal/cut/${cutName(ep, from, to)}?k=${KEY}`;
+      const nr = doc.audio?.denoise === true;
+      await prepareCut(ep, from, to, nr);
+      audioUrl = `http://127.0.0.1:${PORT}${BASE}/internal/cut/${cutName(ep, from, to, nr)}?k=${KEY}`;
     }
-    const inputProps = { doc, audioUrl, assets: job.assets };
+    const inputProps = { doc, audioUrl, assets: job.assets, fps: opts.fps };
     const composition = await selectComposition({ serveUrl: BUNDLE, id: 'Clip', inputProps });
+    const last = composition.durationInFrames - 1;
+    const frameRange = opts.range ? [Math.min(last, Math.round(opts.range[0] / 1000 * opts.fps)), Math.min(last, Math.max(0, Math.round(opts.range[1] / 1000 * opts.fps) - 1))] : null;
+    const video = !audioOnly(opts);
+    const custom = video && opts.codec !== 'prores' && opts.quality === 'custom';
     await renderMedia({
-      composition, serveUrl: BUNDLE, codec: 'h264', inputProps, outputLocation: job.file,
-      concurrency: CONCURRENCY, scale: job.scale, crf: 19,
+      composition, serveUrl: BUNDLE, codec: opts.codec, inputProps, outputLocation: job.file, concurrency: CONCURRENCY,
+      ...(video ? { scale: RES[opts.res] } : {}),
+      ...(frameRange && frameRange[1] > frameRange[0] ? { frameRange } : {}),
+      ...(video && opts.codec !== 'prores' ? (custom ? { videoBitrate: `${opts.mbps}M` } : { crf: CRF[opts.codec][opts.quality] }) : {}),
+      ...(opts.codec === 'prores' ? { proResProfile: 'hq' } : {}),
+      ...(opts.codec !== 'wav' && opts.codec !== 'prores' ? { audioBitrate: `${opts.abr}k` } : {}),
       onProgress: ({ progress }) => { job.progress = progress; },
     });
     job.state = 'done'; job.progress = 1;
+    try { job.size = fs.statSync(job.file).size; } catch { /* reported as unknown */ }
   } catch (e) {
     job.state = 'error'; job.error = e.message;
     console.error('render', job.id, e);
   } finally {
     job.doc = null;
+    remember(job);
     rendering = false;
     runNext();
   }
 }
 
-const publicJob = (j) => ({ id: j.id, state: j.state, progress: j.progress, error: j.error, name: j.name, by: j.by, createdAt: j.createdAt, waiting: j.state === 'queued' ? queue.indexOf(j) + 1 : 0 });
+const publicJob = (j) => ({
+  id: j.id, state: j.state, progress: j.progress, error: j.error, name: j.name, by: j.by, createdAt: j.createdAt, project: j.project ?? null,
+  label: j.label ?? '', size: j.size ?? null, expiresAt: j.createdAt + KEEP_HOURS * 3_600_000, waiting: j.state === 'queued' ? queue.indexOf(j) + 1 : 0,
+});
 
 function readBody(req, max = 3_000_000) {
   return new Promise((resolve, reject) => {
@@ -230,12 +287,13 @@ async function handle(req, res) {
     if (p === '/api/audio' && req.method === 'GET') {
       const ep = cleanId(url.searchParams.get('episode'));
       const [from, to] = cleanRange(url.searchParams.get('from'), url.searchParams.get('to'));
-      const name = cutName(ep, from, to);
+      const nr = url.searchParams.get('denoise') === '1';
+      const name = cutName(ep, from, to, nr);
       const file = path.join(DIRS.cuts, name);
       if (fs.existsSync(file)) return sendFile(req, res, file, 'audio/mpeg');
       const job = cuts.get(name);
       if (job?.state === 'error') { cuts.delete(name); throw new HttpError(502, job.error); }
-      prepareCut(ep, from, to).catch(() => {});
+      prepareCut(ep, from, to, nr).catch(() => {});
       return json(res, 202, { state: 'preparing' });
     }
 
@@ -247,21 +305,40 @@ async function handle(req, res) {
       if (doc.episode) cleanId(doc.episode.id);
       cleanRange(doc.source.from, doc.source.to);
       const id = randomBytes(8).toString('hex');
+      const opts = cleanOpts(b);
+      const ext = CODECS[opts.codec];
       const job = {
-        id, state: 'queued', progress: 0, error: null, doc, assets: cleanAssets(b.assets), scale: b.quality === '720' ? 2 / 3 : 1,
-        name: `${String(b.name ?? 'klip').slice(0, 80)}.mp4`, by: me.name, createdAt: Date.now(), file: path.join(DIRS.renders, `${id}.mp4`),
+        id, state: 'queued', progress: 0, error: null, doc, assets: cleanAssets(b.assets), opts, label: labelOf(opts), size: null,
+        project: Number.isInteger(b.project) ? b.project : null,
+        name: `${String(b.name ?? 'klip').replace(/\.(mp4|mov|mp3|wav)$/i, '').slice(0, 80)}.${ext}`, by: me.name, createdAt: Date.now(), file: path.join(DIRS.renders, `${id}.${ext}`),
       };
-      renders.set(id, job); queue.push(job); runNext();
+      renders.set(id, job); queue.push(job); remember(job); runNext();
       return json(res, 201, publicJob(job));
+    }
+
+    // the exports of a project (or all of them), newest first
+    if (p === '/api/render' && req.method === 'GET') {
+      const project = url.searchParams.get('project');
+      const list = [...renders.values()].filter((j) => !project || String(j.project) === project).sort((a, b) => b.createdAt - a.createdAt).slice(0, 50);
+      return json(res, 200, list.map(publicJob));
     }
 
     const m = /^\/api\/render\/([a-f0-9]{16})(\/file)?$/.exec(p);
     if (m && req.method === 'GET') {
       const job = renders.get(m[1]);
-      if (!job) throw new HttpError(404, 'Render už neexistuje (server sa medzitým reštartoval). Spusti ho znova.');
+      if (!job) throw new HttpError(404, `Export už neexistuje (súbory sa držia ${KEEP_HOURS} h). Spusti ho znova.`);
       if (!m[2]) return json(res, 200, publicJob(job));
-      if (job.state !== 'done' || !fs.existsSync(job.file)) throw new HttpError(404, 'Video ešte nie je hotové.');
-      return sendFile(req, res, job.file, 'video/mp4', job.name);
+      if (job.state !== 'done' || !fs.existsSync(job.file)) throw new HttpError(404, 'Export ešte nie je hotový.');
+      return sendFile(req, res, job.file, MIME_OUT[path.extname(job.file).slice(1)] ?? 'application/octet-stream', job.name);
+    }
+    if (m && !m[2] && req.method === 'DELETE') {
+      const job = renders.get(m[1]);
+      if (!job) return json(res, 200, { ok: true });
+      if (job.state === 'rendering') throw new HttpError(409, 'Export práve beží.');
+      if (job.state === 'queued') queue.splice(queue.indexOf(job), 1);
+      renders.delete(job.id);
+      fs.rmSync(job.file, { force: true }); fs.rmSync(metaFile(job), { force: true });
+      return json(res, 200, { ok: true });
     }
     throw new HttpError(404, 'not found');
   }
@@ -295,7 +372,7 @@ function sweep() {
       try { if (fs.statSync(file).mtimeMs < old) fs.rmSync(file, { force: true }); } catch { /* gone already */ }
     }
   }
-  for (const [id, j] of renders) if (j.createdAt < old) renders.delete(id);
+  for (const [id, j] of renders) if (j.createdAt < old && j.state !== 'rendering' && j.state !== 'queued') { renders.delete(id); fs.rmSync(j.file, { force: true }); fs.rmSync(metaFile(j), { force: true }); }
   const eps = fs.readdirSync(DIRS.episodes).map((f) => ({ file: path.join(DIRS.episodes, f), at: fs.statSync(path.join(DIRS.episodes, f)).mtimeMs })).sort((a, b) => b.at - a.at);
   for (const e of eps.slice(KEEP_EPISODES)) if (Date.now() - e.at > 600_000) fs.rmSync(e.file, { force: true });
 }

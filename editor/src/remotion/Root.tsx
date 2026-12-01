@@ -9,6 +9,6 @@ const sample: ClipProps = { doc: sampleDoc(), audioUrl: null };
 export const Root: React.FC = () => (
   <Composition
     id="Clip" component={Clip} width={WIDTH} height={HEIGHT} fps={FPS} durationInFrames={durationFrames(sample.doc)} defaultProps={sample}
-    calculateMetadata={({ props }) => ({ durationInFrames: durationFrames(props.doc) })}
+    calculateMetadata={({ props }) => { const fps = props.fps && props.fps > 0 ? props.fps : FPS; return { fps, durationInFrames: durationFrames(props.doc, fps) }; }}
   />
 );

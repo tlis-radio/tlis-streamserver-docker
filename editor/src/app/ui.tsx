@@ -1,6 +1,7 @@
 // The editor's own controls, so nothing on screen is a browser default: dropdown, switch, colour, number,
 // confirm dialog, and the scrollbar under the timeline. Same look as the curator's (gray fields, red when active).
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import type { IconDefinition } from '@fortawesome/fontawesome-svg-core';
 import { faCheck, faChevronDown, faExpand, faTableColumns } from '@fortawesome/free-solid-svg-icons';
@@ -92,6 +93,44 @@ export function Num({ value, min, max, step = 1, unit, scale = 1, digits, onChan
         <button type="button" tabIndex={-1} onClick={() => take(value - step * scale)}>−</button>
       </div>
     </div>
+  );
+}
+
+// ---------- help ----------
+
+/** A small "?" that shows its text while the pointer is over it. Explanations live here, never as text between controls. */
+export function Help({ children }: { children: React.ReactNode }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [at, setAt] = useState<{ x: number; y: number; up: boolean } | null>(null);
+  const show = () => { const r = ref.current?.getBoundingClientRect(); if (r) setAt({ x: Math.min(window.innerWidth - 150, Math.max(150, r.left + r.width / 2)), y: r.bottom > window.innerHeight - 160 ? r.top : r.bottom, up: r.bottom > window.innerHeight - 160 }); };
+  return (
+    <span className="help" ref={ref} onMouseEnter={show} onMouseLeave={() => setAt(null)} onClick={(e) => e.preventDefault()}>?
+      {at && createPortal(<div className={`help-tip${at.up ? ' up' : ''}`} style={{ left: at.x, top: at.y }}>{children}</div>, document.body)}
+    </span>
+  );
+}
+
+/** A section heading, optionally with its "?" and something on the right. */
+export function Section({ title, help, children }: { title: string; help?: React.ReactNode; children?: React.ReactNode }) {
+  return <div className="section-title">{title}{help && <Help>{help}</Help>}{children && <span className="section-side">{children}</span>}</div>;
+}
+
+/** Buttons side by side, one of them on (a small tab bar). */
+export function Seg<T extends string>({ value, options, onChange }: { value: T; options: { value: T; label: React.ReactNode; disabled?: boolean }[]; onChange: (v: T) => void }) {
+  return (
+    <div className="seg" style={{ gridTemplateColumns: `repeat(${options.length}, 1fr)` }}>
+      {options.map((o) => <button type="button" key={o.value} disabled={o.disabled} className={o.value === value ? 'on' : ''} onClick={() => onChange(o.value)}>{o.label}</button>)}
+    </div>
+  );
+}
+
+/** A number on a slider with its value next to it (adjustments). Double-click puts it back to `def`. */
+export function Slider({ label, value, min, max, step, def = 0, onChange, onStart }: { label: string; value: number; min: number; max: number; step: number; def?: number; onChange: (v: number) => void; onStart?: () => void }) {
+  return (
+    <label className="slider" onDoubleClick={() => onChange(def)} title="Dvojklik: späť na pôvodnú hodnotu">
+      <span className="slider-head"><span>{label}</span><b>{Math.abs(step) < 1 ? value.toFixed(2) : Math.round(value)}</b></span>
+      <input type="range" className="range" min={min} max={max} step={step} value={value} onPointerDown={onStart} onChange={(e) => onChange(Number(e.target.value))} style={{ ['--p' as string]: `${((value - min) / (max - min)) * 100}%` }} />
+    </label>
   );
 }
 
