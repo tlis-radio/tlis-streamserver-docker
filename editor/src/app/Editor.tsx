@@ -26,7 +26,7 @@ import { SourcePicker, TemplateCards, type Picked } from './App';
 import { ITEM_ICON, fieldsOf, placeFields, type Field, type Kind } from './fields';
 import { InstaOverlay } from './Insta';
 import { StageEdit } from './Stage';
-import { Timeline, itemLabel, trackIcon, type Sel } from './Timeline';
+import { Timeline, itemLabel, moveToTrack, pruned, trackIcon, trackName, type Sel } from './Timeline';
 import { Chip, Color, ModeSwitch, Num, Select, Switch, confirmBox } from './ui';
 
 // ---------- undo ----------
@@ -310,7 +310,7 @@ export function Loaded({ project, me, onBack }: { project: Project; me: Me; onBa
   const setTrack = useCallback((tid: string, fn: (t: Track) => Track, how: 'commit' | 'live' = 'commit') => (how === 'commit' ? commit : live)((d) => mapTrack(d, tid, fn)), [commit, live]);
 
   /** Puts a new item on the timeline at the playhead: on the selected track when there is room, else on a new track. */
-  const place = (type: ItemType, p: Props, lenMs: number | null, trackName?: string) => {
+  const place = (type: ItemType, p: Props, lenMs: number | null) => {
     const it = newItem(type, 0, dur, p);
     commit((d) => {
       const total = durationMs(d);
@@ -324,7 +324,7 @@ export function Loaded({ project, me, onBack }: { project: Project; me: Me; onBa
       }
       // a new track: a thing that runs the whole clip starts at 0, anything with a length starts at the playhead
       it.start = lenMs == null ? 0 : at; it.end = lenMs == null ? total : Math.min(total, at + lenMs);
-      const track = newTrack(trackName ?? ITEM_LABEL[type], [it]);
+      const track = newTrack(trackName(d), [it]);
       return { ...d, tracks: type === 'background' ? [track, ...d.tracks] : [...d.tracks, track] };
     });
     setSel({ kind: 'item', id: it.id });
@@ -332,11 +332,11 @@ export function Loaded({ project, me, onBack }: { project: Project; me: Me; onBa
   const addElement = (type: ItemType) => place(type, {}, WHOLE.includes(type) ? null : 4000);
   const addAsset = async (a: Asset) => {
     const m = await measure(a);
-    if (a.kind === 'audio') return place('audio', { asset: a.id, name: a.name }, m.sec ? m.sec * 1000 : 10_000, a.name);
-    if (a.kind === 'video') return place('video', { asset: a.id, name: a.name }, m.sec ? m.sec * 1000 : 10_000, a.name);
+    if (a.kind === 'audio') return place('audio', { asset: a.id, name: a.name }, m.sec ? m.sec * 1000 : 10_000);
+    if (a.kind === 'video') return place('video', { asset: a.id, name: a.name }, m.sec ? m.sec * 1000 : 10_000);
     // a picture comes in at its own shape, 720 px wide at most
     const w = Math.min(720, m.w || 720);
-    place('image', { asset: a.id, name: a.name, w, h: m.w ? Math.round((w * m.h) / m.w) : 720 }, 5000, a.name);
+    place('image', { asset: a.id, name: a.name, w, h: m.w ? Math.round((w * m.h) / m.w) : 720 }, 5000);
   };
   const addCaptionsTrack = () => {
     if (capTrack) return say('Stopa titulkov už v projekte je.');
@@ -367,6 +367,16 @@ export function Loaded({ project, me, onBack }: { project: Project; me: Me; onBa
     commit((d) => ({ ...d, captions: d.captions.flatMap((x) => (x.id === c.id ? two : [x])) }));
     setSel({ kind: 'caption', id: two[1].id });
   };
+  /** Sends the selected item to another layer ('new' = a layer of its own on top), keeping its time when there is room. */
+  const sendTo = (to: string) => {
+    if (!selItem || !selHit || to === selHit.track.id) return;
+    if (to !== 'new' && !isFree(doc.tracks.find((t) => t.id === to)!, selItem.start, selItem.end)) return say('Na tej vrstve je v tom čase iný prvok. Posuň ho, alebo vyber inú vrstvu.');
+    commit((d) => {
+      if (to !== 'new') return pruned(moveToTrack(d, selItem.id, to, selItem.start, selItem.end));
+      const t = newTrack(trackName(d));
+      return pruned(moveToTrack({ ...d, tracks: [...d.tracks, t] }, selItem.id, t.id, selItem.start, selItem.end));
+    });
+  };
   const duplicate = () => {
     if (!selItem || !selHit) return;
     const copy: Item = { ...selItem, id: uid(), p: { ...selItem.p } };
@@ -375,7 +385,7 @@ export function Loaded({ project, me, onBack }: { project: Project; me: Me; onBa
       const t = d.tracks.find((x) => x.id === selHit.track.id)!;
       const start = Math.min(selItem.end, durationMs(d) - MIN_MS);
       if (isFree(t, start, start + len)) { copy.start = start; copy.end = Math.min(durationMs(d), start + len); return mapTrack(d, t.id, (x) => ({ ...x, items: [...x.items, copy] })); }
-      return { ...d, tracks: [...d.tracks, newTrack(t.name, [copy])] };
+      return { ...d, tracks: [...d.tracks, newTrack(trackName(d), [copy])] };
     });
     setSel({ kind: 'item', id: copy.id });
   };
@@ -590,8 +600,8 @@ export function Loaded({ project, me, onBack }: { project: Project; me: Me; onBa
                   {ELEMENTS.map((t) => <button key={t} onClick={() => addElement(t)}><FontAwesomeIcon icon={ITEM_ICON[t]} /><span>{ITEM_LABEL[t]}</span></button>)}
                   <button onClick={addCaptionsTrack}><FontAwesomeIcon icon={ITEM_ICON.captions} /><span>Titulky</span></button>
                 </div>
-                <div className="hint">Prvok pribudne na vybranú stopu, ak je na nej pri prehrávacej hlave miesto, inak na novú stopu navrchu.</div>
-                <div className="section-title">Stopy <span className="dim">(horná je navrchu)</span></div>
+                <div className="hint">Prvok pribudne na vybranú vrstvu, ak je na nej pri prehrávacej hlave miesto, inak na novú vrstvu navrchu. Medzi vrstvami ho presunieš ťahaním hore a dole na časovej osi.</div>
+                <div className="section-title">Vrstvy <span className="dim">(horná je navrchu)</span></div>
               </div>
               {!top.length && <div className="dim pad">Projekt je prázdny. Pridaj prvok hore, médiá v karte Médiá, alebo použi šablónu.</div>}
               {top.map((t, i) => (
@@ -720,7 +730,10 @@ export function Loaded({ project, me, onBack }: { project: Project; me: Me; onBa
               <div className="scroll pad form">
                 {fieldsOf(selItem.type, selItem.p).map((f) => control(f, selItem.p, (val, how) => setItem(selItem.id, (x) => ({ ...x, p: { ...x.p, [f.key]: val } }), how)))}
                 {placeGrid(selItem.type, selItem.p, (key) => (val, how) => setItem(selItem.id, (x) => ({ ...x, p: { ...x.p, [key]: val } }), how))}
-                <div className="section-title">Kedy je vo videu</div>
+                <div className="section-title">Vrstva a čas</div>
+                <label>Vrstva
+                  <Select value={selHit!.track.id} onChange={sendTo} options={[...[...doc.tracks].reverse().filter((t) => t.kind === 'items').map((t) => ({ value: t.id, label: t.name })), { value: 'new', label: '+ Nová vrstva navrchu' }]} />
+                </label>
                 <div className="two">
                   <label>Od<Num value={selItem.start} scale={1000} digits={2} step={0.1} unit="s" min={0} max={selItem.end - MIN_MS} onChange={(v) => setItem(selItem.id, (x) => ({ ...x, start: v }))} /></label>
                   <label>Do<Num value={Math.min(selItem.end, dur)} scale={1000} digits={2} step={0.1} unit="s" min={selItem.start + MIN_MS} max={dur} onChange={(v) => setItem(selItem.id, (x) => ({ ...x, end: v }))} /></label>
@@ -728,14 +741,14 @@ export function Loaded({ project, me, onBack }: { project: Project; me: Me; onBa
                 <div className="actions">
                   <button className="btn" onClick={splitAt}><FontAwesomeIcon icon={faScissors} />Rozdeliť</button>
                   <button className="btn" onClick={duplicate}><FontAwesomeIcon icon={faCopy} />Duplikovať</button>
-                  <button className="btn" onClick={() => { if (selHit && isFree(selHit.track, 0, dur, selItem.id)) setItem(selItem.id, (x) => ({ ...x, start: 0, end: dur })); else say('Na stope sú ďalšie prvky: celý klip by ich prekryl.'); }}>Celý klip</button>
+                  <button className="btn" onClick={() => { if (selHit && isFree(selHit.track, 0, dur, selItem.id)) setItem(selItem.id, (x) => ({ ...x, start: 0, end: dur })); else say('Na vrstve sú ďalšie prvky: celý klip by ich prekryl.'); }}>Celý klip</button>
                   <button className="btn danger" onClick={remove}><FontAwesomeIcon icon={faTrash} />Zmazať</button>
                 </div>
               </div>
             </>
           ) : selTrack ? (
             <>
-              <div className="panel-head"><span><FontAwesomeIcon icon={trackIcon(selTrack)} /> Stopa</span><span className="dim">{selTrack.kind === 'captions' ? 'titulky' : `${selTrack.items.length} prvkov`}</span></div>
+              <div className="panel-head"><span><FontAwesomeIcon icon={trackIcon(selTrack)} /> Vrstva</span><span className="dim">{selTrack.kind === 'captions' ? 'titulky' : `${selTrack.items.length} prvkov`}</span></div>
               <div className="scroll pad form">
                 <label>Názov<input className="field" value={selTrack.name} onFocus={mark} onChange={(e) => setTrack(selTrack.id, (x) => ({ ...x, name: e.target.value }), 'live')} /></label>
                 {selTrack.kind === 'captions' && (
@@ -747,7 +760,7 @@ export function Loaded({ project, me, onBack }: { project: Project; me: Me; onBa
                 )}
                 {selTrack.kind === 'items' && (
                   <>
-                    <div className="hint">Na stope môže byť ľubovoľne veľa prvkov za sebou. Vyber prvok na časovej osi a nastavíš ho tu.</div>
+                    <div className="hint">Na vrstve môže byť ľubovoľne veľa prvkov za sebou. Vyber prvok na časovej osi a nastavíš ho tu.</div>
                     {sorted(selTrack.items).map((i) => (
                       <button key={i.id} className="item-row" onClick={() => { setSel({ kind: 'item', id: i.id }); seek(i.start + 1); }}>
                         <FontAwesomeIcon icon={ITEM_ICON[i.type]} /><span className="grow">{itemLabel(i)}</span><span className="dim">{clock(i.start, true)} – {clock(i.end, true)}</span>
@@ -757,7 +770,7 @@ export function Loaded({ project, me, onBack }: { project: Project; me: Me; onBa
                 )}
                 <div className="actions">
                   <button className="btn" onClick={() => setTrack(selTrack.id, (x) => ({ ...x, hidden: !x.hidden }))}><FontAwesomeIcon icon={selTrack.hidden ? faEye : faEyeSlash} />{selTrack.hidden ? 'Zobraziť' : 'Skryť'}</button>
-                  <button className="btn danger" onClick={remove}><FontAwesomeIcon icon={faTrash} />Zmazať stopu</button>
+                  <button className="btn danger" onClick={remove}><FontAwesomeIcon icon={faTrash} />Zmazať vrstvu</button>
                 </div>
               </div>
             </>

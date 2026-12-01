@@ -223,9 +223,16 @@ textarea.field { resize: none; line-height: 1.4; display: block; }
 
 .tl { flex: 0 0 clamp(170px, 29vh, 270px); display: flex; flex-direction: column; min-height: 0; background: var(--g900); user-select: none; }
 .tl-body { flex: 1 1 auto; min-height: 0; display: flex; align-items: flex-start; overflow-y: auto; overflow-x: hidden; }
-.tl-heads { flex: 0 0 170px; background: var(--g850); border-right: 1px solid var(--line); min-height: 100%; }
+.tl-heads { flex: 0 0 var(--heads, 180px); width: var(--heads, 180px); min-width: 0; overflow: hidden; background: var(--g850); min-height: 100%; }
+.tl-resize { flex: 0 0 5px; align-self: stretch; margin: 0 -2px; z-index: 7; cursor: col-resize; border-left: 1px solid var(--line); touch-action: none; }
+.tl-resize:hover, .tl-resize:active { background: var(--red-l); border-color: var(--red-l); }
 .tl-head { height: 34px; display: flex; align-items: center; gap: 8px; padding: 0 6px 0 10px; border-bottom: 1px solid var(--line); border-left: 3px solid transparent; font-size: 12px; color: var(--g300); cursor: pointer; }
+.tl-head { min-width: 0; }
 .tl-head span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tl-head input { flex: 1; min-width: 0; height: 24px; padding: 0 6px; border-radius: 4px; border: 1px solid var(--red-l); background: var(--g900); color: #fff; outline: none; font-size: 12px; }
+.tl-head button.quiet { opacity: 0; }
+.tl-head:hover button.quiet, .tl-head.on button.quiet { opacity: 1; }
+.tl-head.over, .tl-row.over { background: rgb(34 211 238 / .12); }
 .tl-head:hover { background: var(--g800); color: #fff; }
 .tl-head.on { background: rgb(220 38 38 / .14); border-left-color: var(--red-l); color: #fff; }
 .tl-head.off { color: var(--g500); }
@@ -278,7 +285,7 @@ textarea.field { resize: none; line-height: 1.4; display: block; }
 .playhead::before { content: ''; position: absolute; top: 0; left: -5px; border: 6px solid transparent; border-top-color: #fff; }
 
 .tl-foot { flex: 0 0 16px; display: flex; background: var(--g850); border-top: 1px solid var(--line); }
-.tl-foot-pad { flex: 0 0 170px; border-right: 1px solid var(--line); }
+.tl-foot-pad { flex: 0 0 var(--heads, 180px); border-right: 1px solid var(--line); }
 .hscroll { position: relative; flex: 1 1 auto; margin: 4px 8px; height: 8px; border-radius: 4px; background: var(--g800); cursor: pointer; touch-action: none; }
 .hscroll-thumb { position: absolute; top: 0; bottom: 0; min-width: 24px; border-radius: 4px; background: var(--g600); cursor: grab; transition: background .12s; }
 .hscroll:hover .hscroll-thumb { background: var(--g500); }

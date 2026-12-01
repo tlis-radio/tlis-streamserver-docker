@@ -1,13 +1,16 @@
 // The timeline. One row per track (the top row is drawn on top), and the episode's audio as a waveform at the bottom.
-// On the left of every row is the track's name with a switch to hide it. A track holds any number of items one after
-// another; the captions track holds one block per caption.
-// An item is dragged to move it and pulled by its ends to change its length; it stops at its neighbours, so two
-// never overlap. Click or drag the ruler or the waveform to move the playhead; double-click empty space in the
-// captions row for a new caption. Ctrl + wheel zooms. The scrollbar below is the editor's own.
-import React, { memo, useEffect, useMemo, useRef } from 'react';
+// On the left of every row is the track's name (the pencil renames it) and a switch to hide it. A track holds any
+// number of items one after another; the captions track holds one block per caption.
+//
+// An item is dragged to move it and pulled by its ends to change its length; on its track it stops at its
+// neighbours, so two never overlap. Dragged up or down it goes to ANOTHER track (where there is room for it), and
+// dragged above the top row it gets a new track of its own. Click or drag the ruler or the waveform to move the
+// playhead; double-click empty space in the captions row for a new caption. Ctrl + wheel zooms. The scrollbar below
+// is the editor's own.
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import { faEye, faEyeSlash, faLayerGroup, faPen, faVolumeHigh } from '@fortawesome/free-solid-svg-icons';
-import { ITEM_LABEL, MIN_MS, durationMs, mapItem, mapTrack, resized, sorted, type ClipDoc, type Item, type Track } from '../doc';
+import { faEye, faEyeSlash, faLayerGroup, faPen, faPlus, faSliders, faVolumeHigh } from '@fortawesome/free-solid-svg-icons';
+import { ITEM_LABEL, MIN_MS, durationMs, findItem, isFree, mapItem, mapTrack, newTrack, resized, sorted, type ClipDoc, type Item, type Track } from '../doc';
 import { ON_DARK, speakerColor } from '../remotion/parts';
 import { clock } from './api';
 import { ITEM_ICON } from './fields';
@@ -31,39 +34,36 @@ interface Props {
 
 type Mode = 'move' | 'left' | 'right';
 
-/** Something with a start and an end on the timeline. `onRange` gets the new stretch while it is dragged. */
-const Bar = memo(function Bar({ start, end, lo, hi, pps, on, color, label, cls, onPick, onMark, onRange }: {
-  start: number; end: number; lo: number; hi: number; pps: number; on: boolean; color?: string; label: string; cls: string;
-  onPick: () => void; onMark: () => void; onRange: (start: number, end: number) => void;
+/** The next free "Vrstva N". */
+export function trackName(d: ClipDoc) {
+  let n = 1;
+  while (d.tracks.some((t) => t.name === `Vrstva ${n}`)) n++;
+  return `Vrstva ${n}`;
+}
+
+/** Takes an item off its track and puts it on another at [start, end). Nothing changes when there is no room. */
+export function moveToTrack(d: ClipDoc, itemId: string, trackId: string, start: number, end: number): ClipDoc {
+  const hit = findItem(d, itemId);
+  const to = d.tracks.find((t) => t.id === trackId);
+  if (!hit || !to || to.kind !== 'items' || !isFree(to, start, end, itemId)) return d;
+  const it: Item = { ...hit.item, start: Math.round(start), end: Math.round(end) };
+  return { ...d, tracks: d.tracks.map((t) => (t.id === trackId ? { ...t, items: [...t.items.filter((i) => i.id !== itemId), it] } : t.id === hit.track.id ? { ...t, items: t.items.filter((i) => i.id !== itemId) } : t)) };
+}
+
+/** Item tracks with nothing left on them go away (after an item was dragged off its track). */
+export const pruned = (d: ClipDoc): ClipDoc => (d.tracks.some((t) => t.kind === 'items' && !t.items.length) ? { ...d, tracks: d.tracks.filter((t) => t.kind !== 'items' || t.items.length) } : d);
+
+function Bar({ start, end, pps, on, color, label, cls, onDown }: {
+  start: number; end: number; pps: number; on: boolean; color?: string; label: string; cls: string; onDown: (mode: Mode, e: React.PointerEvent) => void;
 }) {
-  const drag = useRef<{ mode: Mode; x: number; start: number; end: number; moved: boolean } | null>(null);
-  const down = (mode: Mode) => (e: React.PointerEvent) => {
-    if (e.button !== 0) return;
-    e.stopPropagation();
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    drag.current = { mode, x: e.clientX, start, end, moved: false };
-    onPick();
-  };
-  const move = (e: React.PointerEvent) => {
-    const d = drag.current;
-    if (!d) return;
-    if (!d.moved) { if (Math.abs(e.clientX - d.x) < 3) return; d.moved = true; onMark(); }
-    const dx = ((e.clientX - d.x) / pps) * 1000;
-    const len = d.end - d.start;
-    if (d.mode === 'move') { const s = Math.min(Math.max(d.start + dx, lo), hi - len); onRange(s, s + len); }
-    else if (d.mode === 'left') onRange(Math.min(Math.max(d.start + dx, lo), d.end - MIN_MS), d.end);
-    else onRange(d.start, Math.max(Math.min(d.end + dx, hi), d.start + MIN_MS));
-  };
-  const up = () => { drag.current = null; };
-  const h = { onPointerMove: move, onPointerUp: up, onPointerCancel: up };
   return (
-    <div className={`bar-item ${cls}${on ? ' on' : ''}`} style={{ left: (start / 1000) * pps, width: Math.max(8, ((end - start) / 1000) * pps), ['--c' as string]: color ?? '#fff' }} onPointerDown={down('move')} {...h} title={label}>
-      <div className="grip l" onPointerDown={down('left')} {...h} />
+    <div className={`bar-item ${cls}${on ? ' on' : ''}`} style={{ left: (start / 1000) * pps, width: Math.max(8, ((end - start) / 1000) * pps), ['--c' as string]: color ?? '#fff' }} onPointerDown={(e) => onDown('move', e)} title={label}>
+      <div className="grip l" onPointerDown={(e) => onDown('left', e)} />
       <span>{label}</span>
-      <div className="grip r" onPointerDown={down('right')} {...h} />
+      <div className="grip r" onPointerDown={(e) => onDown('right', e)} />
     </div>
   );
-});
+}
 
 function Wave({ peaks, width, height }: { peaks: number[]; width: number; height: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -98,6 +98,22 @@ export function Timeline({ doc, ms, playing, pps, sel, peaks, onSel, onSeek, onM
   const inner = useRef<HTMLDivElement>(null);
   const caps = useMemo(() => sorted(doc.captions), [doc.captions]);
   const rows = useMemo(() => [...doc.tracks].reverse(), [doc.tracks]);
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [over, setOver] = useState<string | null>(null); // the track an item is being dragged onto
+  // how wide the column of names is: dragged by its right edge, remembered in this browser
+  const [headW, setHeadW] = useState(() => { const v = Number(localStorage.getItem('tlis-strih-heads')); return v >= 110 && v <= 480 ? v : 180; });
+  const resizeHeads = (e: React.PointerEvent) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const x0 = e.clientX, w0 = headW;
+    const move = (ev: PointerEvent) => setHeadW(Math.min(480, Math.max(110, w0 + ev.clientX - x0)));
+    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); setHeadW((w) => { try { localStorage.setItem('tlis-strih-heads', String(w)); } catch { /* private mode */ } return w; }); };
+    window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
+  };
+
+  // what a drag reads while it runs (it outlives the render it started in)
+  const now = useRef({ doc, pps });
+  now.current = { doc, pps };
 
   const at = (clientX: number) => {
     const box = inner.current!.getBoundingClientRect();
@@ -109,6 +125,68 @@ export function Timeline({ doc, ms, playing, pps, sel, peaks, onSel, onSeek, onM
     onPointerMove: (e: React.PointerEvent) => { if (scrub.current) onSeek(at(e.clientX)); },
     onPointerUp: () => { scrub.current = false; },
     onPointerCancel: () => { scrub.current = false; },
+  };
+
+  /** The row under the pointer: a track's id, 'above' (over the ruler: a new track on top), or null. */
+  const rowAt = (y: number): string | null => {
+    const list = Array.from(inner.current?.querySelectorAll<HTMLElement>('.tl-row[data-track]') ?? []);
+    for (const el of list) { const r = el.getBoundingClientRect(); if (y >= r.top && y < r.bottom) return el.dataset.track ?? null; }
+    return list.length && y < list[0].getBoundingClientRect().top ? 'above' : null;
+  };
+
+  /** Dragging a caption or an item. The listeners sit on the window, so the drag goes on while the item changes rows. */
+  const begin = (what: 'caption' | 'item', id: string) => (mode: Mode, e: React.PointerEvent) => {
+    if (e.button !== 0) return;
+    e.stopPropagation(); e.preventDefault();
+    onSel({ kind: what, id });
+    const d0 = now.current.doc;
+    const src = what === 'caption' ? d0.captions.find((c) => c.id === id) : findItem(d0, id)?.item;
+    if (!src) return;
+    const st = { x: e.clientX, y: e.clientY, start: src.start, end: src.end, moved: false };
+    const move = (ev: PointerEvent) => {
+      if (!st.moved) { if (Math.abs(ev.clientX - st.x) < 3 && Math.abs(ev.clientY - st.y) < 8) return; st.moved = true; onMark(); }
+      const { doc: d, pps: scale } = now.current;
+      const total = durationMs(d);
+      const dx = ((ev.clientX - st.x) / scale) * 1000;
+      const len = st.end - st.start;
+      // where its neighbours on the same row let it be
+      const others = what === 'caption' ? d.captions.filter((c) => c.id !== id) : (findItem(d, id)?.track.items ?? []).filter((i) => i.id !== id);
+      const cur = what === 'caption' ? d.captions.find((c) => c.id === id) : findItem(d, id)?.item;
+      if (!cur) return;
+      const lo = Math.max(0, ...others.filter((o) => o.end <= cur.start + 1).map((o) => o.end));
+      const hi = Math.min(total, ...others.filter((o) => o.start >= cur.end - 1).map((o) => o.start));
+      let s = st.start, en = st.end;
+      if (mode === 'move') { s = Math.min(Math.max(st.start + dx, lo), hi - len); en = s + len; }
+      else if (mode === 'left') s = Math.min(Math.max(st.start + dx, lo), st.end - MIN_MS);
+      else en = Math.max(Math.min(st.end + dx, hi), st.start + MIN_MS);
+
+      if (what === 'caption') return onLive((x) => ({ ...x, captions: x.captions.map((c) => (c.id === id ? resized(c, s, en) : c)) }));
+
+      // an item moved up or down goes to the row under the pointer, at the time under the pointer
+      const row = mode === 'move' ? rowAt(ev.clientY) : null;
+      const here = findItem(d, id)!.track;
+      const free = Math.min(Math.max(st.start + dx, 0), total - len);
+      if (row === 'above' && !(d.tracks[d.tracks.length - 1].id === here.id && here.items.length === 1)) {
+        setOver(null);
+        return onLive((x) => { const t = newTrack(trackName(x)); return moveToTrack({ ...x, tracks: [...x.tracks, t] }, id, t.id, free, free + len); });
+      }
+      if (row && row !== 'above' && row !== here.id) {
+        const to = d.tracks.find((t) => t.id === row);
+        if (to?.kind === 'items') {
+          setOver(row);
+          if (isFree(to, free, free + len, id)) return onLive((x) => moveToTrack(x, id, row, free, free + len));
+          return; // no room there at this time: it waits where it is
+        }
+      }
+      setOver(null);
+      onLive((x) => mapItem(x, id, (i) => ({ ...i, start: Math.round(s), end: Math.round(en) })));
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up);
+      setOver(null);
+      if (st.moved && what === 'item') onLive(pruned);
+    };
+    window.addEventListener('pointermove', move); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
   };
 
   // while playing the playhead stays in view
@@ -134,23 +212,29 @@ export function Timeline({ doc, ms, playing, pps, sel, peaks, onSel, onSeek, onM
   const ticks = Array.from({ length: Math.floor(dur / 1000 / step) + 1 }, (_, i) => i * step);
 
   return (
-    <div className="tl">
+    <div className="tl" style={{ ['--heads' as string]: `${headW}px` }}>
       <div className="tl-body">
         {/* what each row is */}
         <div className="tl-heads">
           <div className="tl-head ruler-h" />
           {rows.map((t) => (
-            <div key={t.id} className={`tl-head ${t.kind}${sel?.kind === 'track' && sel.id === t.id ? ' on' : ''}${t.hidden ? ' off' : ''}`} onClick={() => onSel({ kind: 'track', id: t.id })}>
+            <div key={t.id} className={`tl-head ${t.kind}${sel?.kind === 'track' && sel.id === t.id ? ' on' : ''}${t.hidden ? ' off' : ''}${over === t.id ? ' over' : ''}`} onClick={() => onSel({ kind: 'track', id: t.id })}>
               <FontAwesomeIcon icon={trackIcon(t)} className="tl-icon" />
-              <span>{t.name}</span>
-              <button type="button" title={t.hidden ? 'Zobraziť stopu' : 'Skryť stopu'} onClick={(e) => { e.stopPropagation(); onCommit((d) => mapTrack(d, t.id, (x) => ({ ...x, hidden: !x.hidden }))); }}><FontAwesomeIcon icon={t.hidden ? faEyeSlash : faEye} /></button>
+              {renaming === t.id ? (
+                <input autoFocus defaultValue={t.name} spellCheck={false} onClick={(e) => e.stopPropagation()} onFocus={(e) => e.target.select()}
+                  onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') setRenaming(null); e.stopPropagation(); }}
+                  onBlur={(e) => { const v = e.target.value.trim(); if (renaming && v && v !== t.name) onCommit((d) => mapTrack(d, t.id, (x) => ({ ...x, name: v.slice(0, 40) }))); setRenaming(null); }} />
+              ) : <span onDoubleClick={(e) => { e.stopPropagation(); setRenaming(t.id); }} title={t.name}>{t.name}</span>}
+              <button type="button" className="quiet" title="Premenovať" onClick={(e) => { e.stopPropagation(); setRenaming(t.id); }}><FontAwesomeIcon icon={faPen} /></button>
+              <button type="button" title={t.hidden ? 'Zobraziť vrstvu' : 'Skryť vrstvu'} onClick={(e) => { e.stopPropagation(); onCommit((d) => mapTrack(d, t.id, (x) => ({ ...x, hidden: !x.hidden }))); }}><FontAwesomeIcon icon={t.hidden ? faEyeSlash : faEye} /></button>
             </div>
           ))}
-          <div className="tl-head audio" onClick={onPickSource} title="Vybrať epizódu a úsek">
+          <div className="tl-head audio" onClick={onPickSource} title={doc.episode ? 'Zmeniť epizódu alebo úsek' : 'Pridať zvuk: vybrať epizódu a úsek'}>
             <FontAwesomeIcon icon={faVolumeHigh} className="tl-icon" /><span>{doc.episode ? 'Zvuk epizódy' : 'Bez epizódy'}</span>
-            <button type="button"><FontAwesomeIcon icon={faPen} /></button>
+            <button type="button"><FontAwesomeIcon icon={doc.episode ? faSliders : faPlus} /></button>
           </div>
         </div>
+        <div className="tl-resize" onPointerDown={resizeHeads} title="Potiahni: šírka stĺpca s názvami" />
 
         <div className="tl-scroll" ref={scroller}>
           <div className="tl-inner" ref={inner} style={{ width: width + PAD + 60 }}>
@@ -160,20 +244,14 @@ export function Timeline({ doc, ms, playing, pps, sel, peaks, onSel, onSeek, onM
             {rows.map((t) => {
               const items = sorted(t.items);
               return (
-                <div key={t.id} className={`tl-row ${t.kind}${t.hidden ? ' off' : ''}`}
+                <div key={t.id} data-track={t.id} className={`tl-row ${t.kind}${t.hidden ? ' off' : ''}${over === t.id ? ' over' : ''}`}
                   onPointerDown={(e) => { if (e.target === e.currentTarget) { onSel({ kind: 'track', id: t.id }); onSeek(at(e.clientX)); } }}
                   onDoubleClick={(e) => { if (t.kind === 'captions' && e.target === e.currentTarget) onAddCaption(at(e.clientX)); }}>
                   <div className="tl-lane" style={{ left: PAD, width }}>
-                    {t.kind === 'captions' ? caps.map((c, i) => (
-                      <Bar key={c.id} cls="cap" start={c.start} end={c.end} pps={pps} on={sel?.kind === 'caption' && sel.id === c.id} color={speakerColor(doc, c.speaker, ON_DARK)} label={c.text}
-                        lo={i ? caps[i - 1].end : 0} hi={i < caps.length - 1 ? caps[i + 1].start : dur}
-                        onPick={() => onSel({ kind: 'caption', id: c.id })} onMark={onMark}
-                        onRange={(s, e) => onLive((d) => ({ ...d, captions: d.captions.map((x) => (x.id === c.id ? resized(x, s, e) : x)) }))} />
-                    )) : items.map((it, i) => (
-                      <Bar key={it.id} cls={`lay ${it.type}`} start={it.start} end={Math.min(it.end, dur)} pps={pps} on={sel?.kind === 'item' && sel.id === it.id} label={itemLabel(it)}
-                        lo={i ? items[i - 1].end : 0} hi={i < items.length - 1 ? items[i + 1].start : dur}
-                        onPick={() => onSel({ kind: 'item', id: it.id })} onMark={onMark}
-                        onRange={(s, e) => onLive((d) => mapItem(d, it.id, (x) => ({ ...x, start: Math.round(s), end: Math.round(e) })))} />
+                    {t.kind === 'captions' ? caps.map((c) => (
+                      <Bar key={c.id} cls="cap" start={c.start} end={c.end} pps={pps} on={sel?.kind === 'caption' && sel.id === c.id} color={speakerColor(doc, c.speaker, ON_DARK)} label={c.text} onDown={begin('caption', c.id)} />
+                    )) : items.map((it) => (
+                      <Bar key={it.id} cls={`lay ${it.type}`} start={it.start} end={Math.min(it.end, dur)} pps={pps} on={sel?.kind === 'item' && sel.id === it.id} label={itemLabel(it)} onDown={begin('item', it.id)} />
                     ))}
                   </div>
                 </div>
@@ -181,7 +259,7 @@ export function Timeline({ doc, ms, playing, pps, sel, peaks, onSel, onSeek, onM
             })}
             <div className="tl-row audio" {...(doc.episode ? seek : {})}>
               <div className="tl-lane" style={{ left: PAD, width }}>
-                {!doc.episode ? <span className="track-note">Klip nemá zvuk z epizódy. Vyber epizódu a úsek ceruzkou vľavo.</span>
+                {!doc.episode ? <span className="track-note">Klip nemá zvuk z epizódy. Pridáš ho tlačidlom + vľavo.</span>
                   : peaks ? <Wave peaks={peaks} width={width} height={40} /> : <span className="track-note">Načítavam zvuk…</span>}
               </div>
             </div>
