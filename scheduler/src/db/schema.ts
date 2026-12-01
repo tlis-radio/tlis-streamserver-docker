@@ -341,3 +341,20 @@ export const settings = sqliteTable('settings', {
   key: text('key').primaryKey(),
   value: text('value').notNull(),
 });
+
+// ---------- Strih (clips made in the editor container, see lib/clips.ts and ../editor) ----------
+//
+//   clip_projects   one saved project of the editor: which episode and which part of it, the template and every
+//                   caption. `doc` is the whole project as the editor keeps it (JSON); the curator only stores it.
+export const clipProjects = sqliteTable('clip_projects', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  name: text('name').notNull(),
+  episodeId: text('episode_id'),
+  template: text('template').notNull(),
+  doc: text('doc').notNull(),
+  ownerId: text('owner_id'),
+  ownerName: text('owner_name'),
+  updatedByName: text('updated_by_name'),
+  createdAt: integer('created_at').notNull(),
+  updatedAt: integer('updated_at').notNull(),
+}, (t) => [index('clip_projects_episode').on(t.episodeId)]);

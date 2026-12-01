@@ -26,6 +26,7 @@ import WebStatsView from '@/ui/WebStatsView';
 import WebStreamView from '@/ui/cms/WebStreamView';
 import TranscriptsView from '@/ui/TranscriptsView';
 import { TranscriptPage } from '@/ui/TranscriptPanel';
+import EditorView from '@/ui/EditorView';
 import { DialogHost } from '@/ui/dialogs';
 
 export default function Page() {
@@ -191,6 +192,7 @@ export default function Page() {
           {r.view === 'agents' && <AgentsView me={me} />}
           {r.view === 'transcripts' && <TranscriptsView />}
           {r.view === 'transcript' && r.id && <TranscriptPage key={r.id} episodeId={r.id} atMs={r.params?.t ? Number(r.params.t) : undefined} />}
+          {r.view === 'editor' && <EditorView />}
           {r.view === 'settings' && me.admin && <SettingsView />}
         </div>
       </main>

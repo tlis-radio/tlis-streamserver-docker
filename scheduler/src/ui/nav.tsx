@@ -5,6 +5,7 @@
 //   #/my  #/stats  #/shows  #/shows/<slug>  #/shows/<slug>/<episode>  #/audience?show=&episode=&session=  #/shares
 //   #/webstream  #/mounts  #/m/<mount>/calendar  #/m/<mount>/segments  #/library  #/replay  #/listeners  #/studio
 //   #/visits  #/diag  #/agents  #/transcripts  #/transcripts/<episode>?t=<ms>  #/settings
+//   #/editor  #/editor?project=<id>  #/editor?episode=<id>&from=<ms>&to=<ms>   (Strih: the clip editor, see EditorView)
 //
 // Roles are what a person is doing right now (moderating a show, programming the stream, PR, web, studio), not
 // permissions: everyone sees every screen. A role only picks the landing screen and which screens come first in the
@@ -13,14 +14,14 @@ import { createContext, useContext } from 'react';
 import type { IconDefinition } from '@fortawesome/fontawesome-svg-core';
 import {
   faBullhorn, faChartColumn, faChartLine, faClipboardList, faClockRotateLeft, faClosedCaptioning, faGauge, faGear, faGlobe, faHeadphones, faHeartPulse, faMicrophone,
-  faMicrophoneLines, faMusic, faRobot, faSatelliteDish, faShareNodes, faSliders, faTowerBroadcast, faUser, faUsers,
+  faMicrophoneLines, faMusic, faRobot, faSatelliteDish, faScissors, faShareNodes, faSliders, faTowerBroadcast, faUser, faUsers,
 } from '@fortawesome/free-solid-svg-icons';
 import type { Crumb } from './kit';
 import type { Me, StreamInfo } from './api';
 
 export type View =
   | 'my' | 'stats' | 'visits' | 'shows' | 'show' | 'episode' | 'audience' | 'shares' | 'webstream'
-  | 'mounts' | 'calendar' | 'segments' | 'library' | 'replay' | 'listeners' | 'studio' | 'diag' | 'agents' | 'transcripts' | 'transcript' | 'settings';
+  | 'mounts' | 'calendar' | 'segments' | 'library' | 'replay' | 'listeners' | 'studio' | 'diag' | 'agents' | 'transcripts' | 'transcript' | 'editor' | 'settings';
 export type Route = { view: View; stream?: string; slug?: string; id?: string; params?: Record<string, string> };
 
 /** Screens that have a menu entry (the rest are reached from one of these). */
@@ -40,6 +41,7 @@ export const VIEWS: Partial<Record<View, { label: string; icon: IconDefinition; 
   diag: { label: 'Stav systému', icon: faHeartPulse },
   agents: { label: 'Agenti (MCP)', icon: faRobot },
   transcripts: { label: 'Prepisovňa', icon: faClosedCaptioning },
+  editor: { label: 'Strih', icon: faScissors },
   settings: { label: 'Nastavenia', icon: faGear, admin: true },
 };
 const MENU = Object.keys(VIEWS) as View[];
@@ -49,7 +51,7 @@ export type Role = 'moderator' | 'dramaturg' | 'pr' | 'web' | 'technik';
 export const ROLES: { id: Role; label: string; hint: string; icon: IconDefinition; views: View[] }[] = [
   { id: 'moderator', label: 'Moderátor', hint: 'Moje relácie a ich čísla', icon: faMicrophoneLines, views: ['my', 'shows', 'audience', 'replay'] },
   { id: 'dramaturg', label: 'Dramaturg', hint: 'Segmenty, playlisty, program', icon: faClipboardList, views: ['mounts', 'library', 'replay'] },
-  { id: 'pr', label: 'PR', hint: 'Čo sa počúva a čo propagovať', icon: faBullhorn, views: ['stats', 'visits', 'shows', 'audience', 'shares', 'transcripts', 'webstream', 'mounts'] },
+  { id: 'pr', label: 'PR', hint: 'Čo sa počúva a čo propagovať', icon: faBullhorn, views: ['stats', 'visits', 'shows', 'audience', 'shares', 'transcripts', 'editor', 'webstream', 'mounts'] },
   { id: 'web', label: 'Web', hint: 'Čo beží a čo nie', icon: faGlobe, views: ['diag', 'visits', 'agents', 'transcripts', 'settings', 'listeners'] },
   { id: 'technik', label: 'Technik', hint: 'Štúdio, stream, živé čísla', icon: faSliders, views: ['studio', 'listeners', 'webstream', 'replay', 'mounts'] },
 ];

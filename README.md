@@ -14,6 +14,11 @@ The TLIS streamserver as Docker services:
    Slow web requests, uploads or statistics can't delay what goes on air. They share only the SQLite on
    `scheduler-data` (WAL, 3 s busy timeout).
 
+4. **Editor, "Strih"**: makes short vertical clips out of archive episodes (captions from the transcript, TLIS
+   templates, MP4 render with Remotion). Its own container, served under the curator's address at `/editor` and
+   embedded in the curator as the *Strih* screen, so it uses the curator's login. Projects are kept by the curator
+   (`clip_projects`, `/api/clips`); see the comments at the top of `editor/server.mjs` and `editor/src/doc.ts`.
+
 On air, highest first: outside broadcast (`/extra.mp3`) > studio (`/studio.mp3`) > curator > offline tone
 (sine + noise, only when the curator is down or a mountpoint's Default is empty).
 
@@ -35,6 +40,8 @@ Deployment on Coolify uses `compose.coolify.yaml` with the images built by `.git
 - `scheduler-data` (`/data`): the curator's SQLite and audio library; liquidsoap mounts it read-only at the same path.
 - `replay` (`/replay`): hourly recordings written by liquidsoap; the curator serves them (*Záznamy*) and deletes them
   after `REPLAY_KEEP_DAYS` (default 3).
+
+- `editor-cache` (`/cache`): the editor's cache of episode audio, cut parts and rendered videos (cleaned by itself).
 
 ## TODO
 

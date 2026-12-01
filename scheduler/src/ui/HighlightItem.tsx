@@ -4,11 +4,12 @@
 // `compact` is one line of a list (the start of the text); a click unfolds the rest.
 import { useState } from 'react';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import { faChevronDown, faChevronRight, faPlay, faTag, faTrash } from '@fortawesome/free-solid-svg-icons';
+import { faChevronDown, faChevronRight, faPlay, faScissors, faTag, faTrash } from '@fortawesome/free-solid-svg-icons';
 import { api } from './api';
 import { Select } from './controls';
 import { confirmDialog, promptDialog, toast } from './dialogs';
 import { Badge, cx } from './kit';
+import { useNav } from './nav';
 import { STATES, clockMs, isOpen, kindOf, stateOf, type Highlight, type HighlightState } from './transcripts';
 
 export function HighlightItem({ h, showEpisode, compact, onOpen, openTitle = 'Prehrať', onChanged }: {
@@ -16,6 +17,7 @@ export function HighlightItem({ h, showEpisode, compact, onOpen, openTitle = 'Pr
   /** the round button: play it (inside a transcript) or open its transcript at that time (in the list) */
   onOpen: () => void; openTitle?: string; onChanged: () => void;
 }) {
+  const nav = useNav();
   const [unfolded, setUnfolded] = useState(false);
   const patch = async (body: Record<string, unknown>) => {
     try { await api(`/api/transcribe/highlights?id=${h.id}`, { method: 'PATCH', json: body }); onChanged(); } catch (e) { toast((e as Error).message, 'err'); }
@@ -36,6 +38,7 @@ export function HighlightItem({ h, showEpisode, compact, onOpen, openTitle = 'Pr
     <div className="flex items-center gap-0.5 flex-shrink-0" onClick={(e) => e.stopPropagation()}>
       <Select small align="right" label="Stav" value={h.status} onChange={(s: HighlightState) => patch({ status: s })}
         options={STATES.map((s) => ({ value: s.value, label: s.label }))} />
+      <button type="button" className="btn-ghost" title="Urobiť z toho klip v Strihu" onClick={() => nav.go({ view: 'editor', params: { episode: h.episodeId, from: String(h.startMs), to: String(h.endMs) } })}><FontAwesomeIcon icon={faScissors} /></button>
       <button type="button" className="btn-ghost" title="Tagy" onClick={editTags}><FontAwesomeIcon icon={faTag} /></button>
       <button type="button" className="btn-ghost hover:!text-red-400" title="Zmazať" onClick={remove}><FontAwesomeIcon icon={faTrash} /></button>
     </div>

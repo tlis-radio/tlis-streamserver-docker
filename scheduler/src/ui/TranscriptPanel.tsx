@@ -4,7 +4,7 @@
 // detail (Relácie › show › episode), and as its own page (#/transcripts/<episode>?t=<ms>).
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import { faArrowUpRightFromSquare, faChartLine, faCheck, faDownload, faMinus, faPause, faPen, faPlay, faPlus, faStar, faTrash } from '@fortawesome/free-solid-svg-icons';
+import { faArrowUpRightFromSquare, faChartLine, faCheck, faDownload, faMinus, faPause, faPen, faPlay, faPlus, faScissors, faStar, faTrash } from '@fortawesome/free-solid-svg-icons';
 import { api } from './api';
 import { Drawer, SearchBox, Segmented, Select } from './controls';
 import { confirmDialog, promptDialog, toast } from './dialogs';
@@ -330,6 +330,7 @@ export function TranscriptPanel({ episodeId, atMs, inDrawer, onLoaded, onLeave }
           <div className="flex items-center gap-2 flex-wrap">
             <Segmented value={kind} onChange={setKind} options={KINDS.map((k) => ({ value: k.value, label: k.label }))} />
             <input className="field flex-1 min-w-[10rem] !py-1.5" placeholder="Poznámka: prečo je to dobré" value={note} onChange={(ev) => setNote(ev.target.value)} />
+            <button className="btn" title="Otvoriť tento úsek v Strihu ako nový klip (bez uloženia highlightu)" onClick={() => go({ view: 'editor', params: { episode: episodeId, from: String(selRange[0].startMs), to: String(selRange[selRange.length - 1].endMs) } })}><FontAwesomeIcon icon={faScissors} />Do strihu</button>
             <button className="btn" onClick={() => setSel(null)}>Zrušiť</button>
             <button className="btn-primary !py-1.5" onClick={save}>Uložiť</button>
           </div>

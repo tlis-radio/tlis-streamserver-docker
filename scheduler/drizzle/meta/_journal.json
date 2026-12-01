@@ -64,6 +64,13 @@
       "when": 1796066985413,
       "tag": "0008_transcript_edits",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1796133123458,
+      "tag": "0009_clip_projects",
+      "breakpoints": true
     }
   ]
 }

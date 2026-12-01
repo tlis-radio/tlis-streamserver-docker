@@ -9,6 +9,7 @@
 #   ICECAST_SOURCE_PASSWORD, ICECAST_RELAY_PASSWORD, ICECAST_ADMIN_USERNAME, ICECAST_ADMIN_PASSWORD,
 #   HARBOR_SOURCE_PASSWORD, SCHEDULER_TOKEN
 #   optional: IMAGE_TAG (default latest), HARBOR_PORT (default 8100)
+#   optional, Strih (editor): EDITOR_CPUS (3), EDITOR_MEMORY (3000m), EDITOR_RENDER_CONCURRENCY (2)
 #   optional, Prepisovňa worker: TRANSCRIBE_THREADS (3), TRANSCRIBE_CPUS (3), TRANSCRIBE_MEMORY (3500m), TRANSCRIBE_NAME (vs03),
 #             TRANSCRIBE_TOKEN (only for workers on other machines; the one in this stack uses SCHEDULER_TOKEN)
 # Mountpoints are created in the curator UI; /tlis.mp3 is the main one.
@@ -120,6 +121,27 @@ services:
     labels:
       com.pctracker.project: tlis-streamserver
 
+  # Strih: the clip editor (web app with a Remotion preview) and the renderer that makes the MP4s. No domain: the
+  # curator forwards /editor/* to it (scheduler/next.config.mjs), so it runs under the curator's address and login.
+  # It keeps no projects (they are in the curator's database); its volume is only a cache of episode audio and videos.
+  # Limited and low priority like the transcribe worker: the live stream on this host always goes first.
+  editor:
+    image: ghcr.io/tlis-radio/streamserver-editor:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    expose:
+      - "3000"
+    environment:
+      CURATOR_URL: http://scheduler:3000
+      WORKER_TOKEN: ${SCHEDULER_TOKEN}
+      RENDER_CONCURRENCY: ${EDITOR_RENDER_CONCURRENCY:-2}
+    cpus: ${EDITOR_CPUS:-3}
+    cpu_shares: 256
+    mem_limit: ${EDITOR_MEMORY:-3000m}
+    volumes:
+      - editor-cache:/cache
+    labels:
+      com.pctracker.project: tlis-streamserver
+
 volumes:
   replay:
     labels:
@@ -128,5 +150,8 @@ volumes:
     labels:
       com.pctracker.project: tlis-streamserver
   transcribe-models:
+    labels:
+      com.pctracker.project: tlis-streamserver
+  editor-cache:
     labels:
       com.pctracker.project: tlis-streamserver

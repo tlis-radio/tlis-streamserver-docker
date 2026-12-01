@@ -1,6 +1,6 @@
 name: Build streamserver images
 
-# Builds icecast, liquidsoap, scheduler (curator) and transcribe (Prepisovňa worker) images to ghcr.io/tlis-radio/streamserver-<name>.
+# Builds icecast, liquidsoap, scheduler (curator), transcribe (Prepisovňa worker) and editor (Strih) images to ghcr.io/tlis-radio/streamserver-<name>.
 # Tags: main → latest, any other branch → its name (feat/dj-scheduler → feat-dj-scheduler), plus the commit sha.
 # Optional redeploy: set secrets in the "development" environment: DEPLOY_URL (Coolify .../api/v1/deploy), DEPLOY_ID (resource uuid), DEPLOY_SECRET.
 
@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        service: [ icecast, liquidsoap, scheduler, transcribe ]
+        service: [ icecast, liquidsoap, scheduler, transcribe, editor ]
 
     steps:
     - uses: actions/checkout@v4

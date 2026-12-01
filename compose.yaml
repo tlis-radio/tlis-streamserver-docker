@@ -98,6 +98,24 @@ services:
     labels:
       com.pctracker.project: tlis-streamserver
 
+  # Strih: the clip editor and renderer, reached through the curator at http://localhost:8400/editor
+  editor:
+    build: ./editor
+    image: tlis-streamserver-editor:dev
+    container_name: tlis-streamserver-editor
+    restart: unless-stopped
+    env_file:
+      - ./auth.env
+      - ./.env
+    environment:
+      CURATOR_URL: http://scheduler:3000
+    cpus: 3
+    mem_limit: 3000m
+    volumes:
+      - editor-cache:/cache
+    labels:
+      com.pctracker.project: tlis-streamserver
+
 volumes:
   replay:
     name: tlis-streamserver-replay
@@ -110,6 +128,10 @@ volumes:
 
   transcribe-models:
     name: tlis-streamserver-transcribe-models
+    labels:
+      com.pctracker.project: tlis-streamserver
+  editor-cache:
+    name: tlis-streamserver-editor-cache
     labels:
       com.pctracker.project: tlis-streamserver
 
