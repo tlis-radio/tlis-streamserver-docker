@@ -3,7 +3,8 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import type { IconDefinition } from '@fortawesome/fontawesome-svg-core';
-import { faCheck, faChevronDown } from '@fortawesome/free-solid-svg-icons';
+import { faCheck, faChevronDown, faExpand, faTableColumns } from '@fortawesome/free-solid-svg-icons';
+import { embedded } from './api';
 import { SWATCHES } from './fields';
 
 export function Select<T extends string>({ value, options, onChange, disabled, title, up }: {
@@ -170,4 +171,19 @@ export function HScroll({ target, dep }: { target: React.RefObject<HTMLDivElemen
       <div className="hscroll-thumb" style={{ left: `${(m.left / m.total) * 100}%`, width: `${Math.min(1, m.view / m.total) * 100}%` }} />
     </div>
   );
+}
+
+// ---------- inside the curator, or on its own ----------
+
+/** The editor is shown two ways: inside the curator (its menu on the left) or alone over the whole window. This goes
+ *  from one to the other and stays on the same project. `before` runs first (the editor saves). */
+export function ModeSwitch({ project, before }: { project?: number; before?: () => Promise<void> | void }) {
+  const q = project ? `?project=${project}` : '';
+  const go = async () => {
+    try { await before?.(); } catch { /* leaving anyway: the project saves itself a moment after every change */ }
+    (window.top ?? window).location.href = embedded ? `/editor${q}` : `/#/editor${q}`;
+  };
+  return embedded
+    ? <button type="button" className="btn" onClick={go} title="Strih cez celé okno, bez menu Kurátora"><FontAwesomeIcon icon={faExpand} />Celé okno</button>
+    : <button type="button" className="btn" onClick={go} title="Späť do Kurátora: Strih s menu vľavo"><FontAwesomeIcon icon={faTableColumns} />Kurátor</button>;
 }

@@ -17,7 +17,7 @@ import {
 import { Clip } from '../remotion/Clip';
 import { api, clock, embedded, loadTranscript, onLoginChange, tokens, type ArchiveRow, type Me, type Project, type ProjectRow, type TranscriptData } from './api';
 import { Editor } from './Editor';
-import { DialogHost, confirmBox } from './ui';
+import { DialogHost, ModeSwitch, confirmBox } from './ui';
 
 type Given = { episode: string; from?: number; to?: number };
 type Screen = { at: 'home' } | { at: 'new'; given?: Given } | { at: 'project'; id: number };
@@ -83,7 +83,7 @@ function Home({ me, onOpen, onNew }: { me: Me; onOpen: (id: number) => void; onN
     <div className="page">
       <div className="bar">
         <div className="bar-title"><FontAwesomeIcon icon={faScissors} /> Strih</div>
-        <button className="btn-primary" onClick={onNew}><FontAwesomeIcon icon={faPlus} />Nový projekt</button>
+        <div className="row"><ModeSwitch /><button className="btn-primary" onClick={onNew}><FontAwesomeIcon icon={faPlus} />Nový projekt</button></div>
       </div>
       {err && <div className="error">{err}</div>}
       {rows && !rows.length && (
@@ -177,7 +177,7 @@ function NewProject({ given, onCancel, onCreated }: { given?: Given; onCancel: (
     <div className="page gallery-page">
       <div className="bar">
         <div className="bar-title"><button className="icon-btn" onClick={onCancel} title="Späť"><FontAwesomeIcon icon={faArrowLeft} /></button> Nový projekt</div>
-        {busy && <span className="dim">Vytváram…</span>}
+        <div className="row">{busy && <span className="dim">Vytváram…</span>}<ModeSwitch /></div>
       </div>
       {err && <div className="error">{err}</div>}
       <div className="gallery">

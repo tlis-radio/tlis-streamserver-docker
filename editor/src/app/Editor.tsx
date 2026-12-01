@@ -10,7 +10,7 @@ import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from '
 import { Player, type PlayerRef } from '@remotion/player';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import {
-  faArrowDown, faArrowLeft, faArrowRotateLeft, faArrowRotateRight, faArrowUp, faArrowUpFromBracket, faArrowUpRightFromSquare, faClosedCaptioning, faCopy, faCropSimple, faCubes,
+  faArrowDown, faArrowLeft, faArrowRotateLeft, faArrowRotateRight, faArrowUp, faArrowUpFromBracket, faClosedCaptioning, faCopy, faCropSimple, faCubes,
   faDownload, faEye, faEyeSlash, faFileExport, faFileImport, faFilm, faGear, faMagnifyingGlassMinus, faMagnifyingGlassPlus, faMobileScreen, faMusic, faObjectGroup, faPause,
   faPhotoFilm, faPlay, faPlus, faScissors, faSwatchbook, faTrash, faVideo,
 } from '@fortawesome/free-solid-svg-icons';
@@ -21,13 +21,13 @@ import {
 } from '../doc';
 import { Clip } from '../remotion/Clip';
 import { ON_DARK, speakerColor } from '../remotion/parts';
-import { api, authFetch, clock, downloadRender, embedded, fileName, loadAudio, loadTranscript, saveBlob, type Me, type Project, type RenderJob } from './api';
+import { api, authFetch, clock, downloadRender, fileName, loadAudio, loadTranscript, saveBlob, type Me, type Project, type RenderJob } from './api';
 import { SourcePicker, TemplateCards, type Picked } from './App';
 import { ITEM_ICON, fieldsOf, placeFields, type Field, type Kind } from './fields';
 import { InstaOverlay } from './Insta';
 import { StageEdit } from './Stage';
 import { Timeline, itemLabel, trackIcon, type Sel } from './Timeline';
-import { Chip, Color, Num, Select, Switch, confirmBox } from './ui';
+import { Chip, Color, ModeSwitch, Num, Select, Switch, confirmBox } from './ui';
 
 // ---------- undo ----------
 
@@ -471,7 +471,7 @@ export function Loaded({ project, onBack }: { project: Project; me: Me; onBack: 
         </div>
         <input className="name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Názov projektu" spellCheck={false} />
         <div className="top-side end">
-          {embedded && <a className="icon-btn" href={`/editor?project=${project.id}`} target="_blank" rel="noreferrer" title="Otvoriť na celú obrazovku"><FontAwesomeIcon icon={faArrowUpRightFromSquare} /></a>}
+          <ModeSwitch project={project.id} before={flush} />
           {job?.state === 'done' && <button className="btn" onClick={() => downloadRender(job).catch((e: Error) => say(e.message))}><FontAwesomeIcon icon={faDownload} />Stiahnuť znova</button>}
           {busy ? (
             <span className="render"><span className="render-bar"><i style={{ width: `${Math.round((job?.progress ?? 0) * 100)}%` }} /></span>{job?.state === 'queued' ? `Čaká v rade (${job.waiting})` : `Renderujem ${Math.round((job?.progress ?? 0) * 100)} %`}</span>
