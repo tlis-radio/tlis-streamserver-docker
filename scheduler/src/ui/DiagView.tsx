@@ -24,7 +24,8 @@ type Resource = { name: string; kind: string; status: string; url: string | null
 const sameName = (a?: string, b?: string) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
 const resourceHealth = (status: string): Health => (status.startsWith('running') ? (status.includes('unhealthy') ? 'bad' : 'ok') : status.startsWith('exited') || status.startsWith('degraded') ? 'bad' : 'unknown');
 type Backup = { okAt: number | null; ok: boolean; problem: string | null; note: string | null; unknown?: boolean };
-type Infra = { configured: boolean; error: string | null; resources: Resource[]; backup?: Backup | null };
+type Analytics = { configured: boolean; error: string | null; website: string | null; active: number | null; day: { visitors: number; visits: number; pageviews: number } | null; at: number };
+type Infra = { configured: boolean; error: string | null; resources: Resource[]; backup?: Backup | null; analytics?: Analytics };
 /** a backup older than this is a problem worth a red line */
 const BACKUP_OLD = 8 * 86_400_000;
 interface Status {
@@ -141,6 +142,8 @@ export default function DiagView() {
         case 'liquidsoap': { const l = linkRow('liquidsoap'); return !l?.last ? 'unknown' : l.quiet ? 'bad' : 'ok'; }
         case 'cms': { const l = linkRow('cms'); return !l?.last ? 'unknown' : l.errors24h ? 'bad' : 'ok'; }
         case 'website': return !status ? 'unknown' : status.site.ok ? 'ok' : 'bad';
+        // without a login it is simply not read; with one, an error is a problem and nobody on the site is quiet
+        case 'analytics': { const a = infra?.analytics; return !a?.configured ? 'unknown' : a.error ? 'bad' : a.active ? 'ok' : 'idle'; }
         case 'studio': return status?.live ? 'ok' : 'idle';
         case 'listeners': return listeners ? 'ok' : 'idle';
         case 'browser': return recently('ui') ? 'ok' : 'idle';
@@ -159,6 +162,7 @@ export default function DiagView() {
       if (nd.id === 'icecast' && status && !status.icecastError) return `${status.mounts.length} zdr.`;
       if (nd.id === 'website' && status?.site.ok) return `${status.site.ms} ms`;
       if (nd.id === 'studio' && status?.live) return 'naživo';
+      if (nd.id === 'analytics' && infra?.analytics?.active != null) return `${infra.analytics.active} na webe`;
       if (nd.id === 'transcribe' && tr) return job ? `${pct(job.progressSec, job.durationSec)} %` : tr.paused ? 'pauza' : worker ? 'čaká' : 'offline';
       if (nd.id === 'data' && tr?.stats.episodes) return `${tr.stats.done}/${tr.stats.episodes}`;
       if ((nd.id === 'backup' || nd.id === 'backup-store') && infra?.backup?.okAt) return new Date(infra.backup.okAt).toLocaleDateString('sk-SK', { day: 'numeric', month: 'numeric', year: now - infra.backup.okAt > 300 * 86_400_000 ? 'numeric' : undefined });
@@ -391,6 +395,22 @@ function Side({ picked, setPicked, r, status, infra, tr, now, origin, listeners,
                 {infra.backup.note && <div className="text-xs text-gray-500 mt-1">{infra.backup.note}</div>}
               </>
             )}
+          </Section>
+        )}
+        {nd.id === 'analytics' && infra?.analytics && (
+          <Section title="Návštevnosť tlis.sk">
+            {!infra.analytics.configured ? <div className="text-xs text-gray-500">Nečítame. Kurátor nemá meno a heslo do Umami (UMAMI_USER, UMAMI_PASSWORD).</div>
+              : infra.analytics.error ? <div className="text-xs text-red-300">{infra.analytics.error}</div> : (
+                <>
+                  <div className="grid grid-cols-2 gap-2">
+                    <Tile label="Práve na webe" value={infra.analytics.active ?? '—'} tone={infra.analytics.active ? 'green' : 'white'} sub="za posledných 5 minút" />
+                    <Tile label="Návštevníci" value={(infra.analytics.day?.visitors ?? 0).toLocaleString('sk-SK')} sub="za 24 hodín" />
+                    <Tile label="Návštevy" value={(infra.analytics.day?.visits ?? 0).toLocaleString('sk-SK')} sub="za 24 hodín" />
+                    <Tile label="Zobrazenia" value={(infra.analytics.day?.pageviews ?? 0).toLocaleString('sk-SK')} sub="za 24 hodín" />
+                  </div>
+                  <div className="text-xs text-gray-500 mt-1">{infra.analytics.website} · načítané o {clock(infra.analytics.at)}, obnovuje sa raz za minútu.</div>
+                </>
+              )}
           </Section>
         )}
         {nd.id === 'website' && status && (

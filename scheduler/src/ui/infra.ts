@@ -111,7 +111,7 @@ export const NODES: InfraNode[] = [
   {
     id: 'analytics', label: 'Analytika webu', kind: 'actor', role: 'Umami · analytics.webenta.sk', x: COL.left, y: ROW(3),
     public: 'https://analytics.webenta.sk',
-    about: 'Návštevnosť verejnej stránky (Umami u Webenty). Stránka tam posiela zobrazenia; kurátor tieto čísla zatiaľ nečíta, chýba mu API kľúč.',
+    about: 'Návštevnosť verejnej stránky (Umami u Webenty). Stránka tam posiela zobrazenia; kurátor si odtiaľ raz za minútu číta, koľko ľudí je práve na webe a koľko ich prišlo za 24 hodín (prihlasuje sa vlastným používateľom, ktorý smie len čítať).',
   },
   {
     id: 'discord', label: 'Discord', kind: 'actor', role: 'server rádia', x: COL.left, y: ROW(4),

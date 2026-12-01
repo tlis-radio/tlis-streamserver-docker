@@ -1,6 +1,7 @@
 // Two feeds for Stav systému that reach outside this container, shared by the screen's API routes and the MCP tools:
 // the live request log of both curator containers, and everything else Coolify runs on the host.
 import { CONTAINER, recentLog, type LogEntry } from './diag';
+import { analytics, type Analytics } from './umami';
 
 const PLAYOUT_URL = process.env.PLAYOUT_URL ?? 'http://scheduler-playout:3000';
 
@@ -25,7 +26,7 @@ export type Resource = { name: string; kind: string; status: string; url: string
  */
 /** `unknown` = the log could not be read at all (so nothing can be said, good or bad). */
 export type Backup = { okAt: number | null; ok: boolean; problem: string | null; note: string | null; unknown?: boolean };
-export type HostResources = { configured: boolean; error: string | null; resources: Resource[]; backup?: Backup | null };
+export type HostResources = { configured: boolean; error: string | null; resources: Resource[]; backup?: Backup | null; /** visitors of tlis.sk, from Umami (lib/umami.ts) */ analytics?: Analytics };
 
 /**
  * The backup tool has no API: its log is the only place that says whether a backup happened. Coolify hands the log
@@ -76,8 +77,8 @@ async function load(): Promise<HostResources> {
   }
 }
 
-/** What Coolify manages on the host (cached a minute). Needs COOLIFY_API_URL and COOLIFY_API_TOKEN; the token stays here. */
+/** What Coolify manages on the host, and the visitors of tlis.sk from Umami (cached a minute). The tokens and passwords stay here. */
 export function hostResources(): Promise<HostResources> {
-  if (!g.__tlisInfra || Date.now() - g.__tlisInfra.at > 60_000) g.__tlisInfra = { at: Date.now(), data: load() };
+  if (!g.__tlisInfra || Date.now() - g.__tlisInfra.at > 60_000) g.__tlisInfra = { at: Date.now(), data: Promise.all([load(), analytics()]).then(([h, a]) => ({ ...h, analytics: a })) };
   return g.__tlisInfra.data;
 }

@@ -85,6 +85,11 @@ services:
       COOLIFY_API_TOKEN: ${COOLIFY_API_TOKEN:-}
       # optional, read-only Directus token: lets agents (MCP) read the website statistics
       CMS_STATS_TOKEN: ${CMS_STATS_TOKEN:-}
+      # optional: a view-only Umami user, lets Stav systému show the visitors of tlis.sk (a self-hosted Umami has no API keys)
+      UMAMI_URL: ${UMAMI_URL:-https://analytics.webenta.sk}
+      UMAMI_USER: ${UMAMI_USER:-}
+      UMAMI_PASSWORD: ${UMAMI_PASSWORD:-}
+      UMAMI_WEBSITE: ${UMAMI_WEBSITE:-tlis}
       # optional: a token for transcription workers that run outside this stack (they call /api/transcribe/worker/*)
       TRANSCRIBE_TOKEN: ${TRANSCRIBE_TOKEN:-}
     volumes:
