@@ -5,11 +5,11 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Thumbnail } from '@remotion/player';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faArrowLeft, faMagnifyingGlass, faPlus, faScissors, faTrash } from '@fortawesome/free-solid-svg-icons';
-import { FPS, HEIGHT, MAX_MS, WIDTH, captionsFromSentences, sampleDoc, type ClipDoc, type TemplateId } from '../doc';
+import { FPS, HEIGHT, MAX_MS, PRESETS, WIDTH, captionsFromSentences, durationFrames, presetOf, sampleDoc, withPreset, type ClipDoc } from '../doc';
 import { Clip } from '../remotion/Clip';
-import { TEMPLATES } from '../remotion/templates';
 import { api, clock, embedded, loadTranscript, onLoginChange, tokens, type ArchiveRow, type Me, type Project, type ProjectRow, type TranscriptData } from './api';
 import { Editor } from './Editor';
+import { DialogHost, confirmBox } from './ui';
 
 type Screen = { at: 'home' } | { at: 'new'; episode?: string; from?: number; to?: number } | { at: 'project'; id: number };
 
@@ -49,9 +49,14 @@ export function App() {
   }
   if (!me.allowed) return <div className="center"><div className="notice"><b>Bez prístupu</b><span>{me.name}, tvoja rola zatiaľ nemá prístup do Kurátora.</span></div></div>;
 
-  if (screen.at === 'project') return <Editor key={screen.id} id={screen.id} me={me} onBack={() => go({ at: 'home' })} />;
-  if (screen.at === 'new') return <NewClip init={screen} onCancel={() => go({ at: 'home' })} onCreated={(id) => go({ at: 'project', id })} />;
-  return <Home me={me} onOpen={(id) => go({ at: 'project', id })} onNew={() => go({ at: 'new' })} />;
+  return (
+    <>
+      <DialogHost />
+      {screen.at === 'project' ? <Editor key={screen.id} id={screen.id} me={me} onBack={() => go({ at: 'home' })} />
+        : screen.at === 'new' ? <NewClip init={screen} onCancel={() => go({ at: 'home' })} onCreated={(id) => go({ at: 'project', id })} />
+          : <Home me={me} onOpen={(id) => go({ at: 'project', id })} onNew={() => go({ at: 'new' })} />}
+    </>
+  );
 }
 
 // ---------------------------------------------------------------- projects
@@ -62,7 +67,7 @@ function Home({ me, onOpen, onNew }: { me: Me; onOpen: (id: number) => void; onN
   const load = useCallback(() => api<ProjectRow[]>('/api/clips').then(setRows, (e: Error) => setErr(e.message)), []);
   useEffect(() => { load(); }, [load]);
   const remove = async (p: ProjectRow) => {
-    if (!window.confirm(`Zmazať projekt „${p.name}“? Nedá sa to vrátiť.`)) return;
+    if (!await confirmBox({ title: `Zmazať projekt „${p.name}“?`, text: 'Nedá sa to vrátiť.', ok: 'Zmazať', danger: true })) return;
     try { await api(`/api/clips/${p.id}`, { method: 'DELETE' }); load(); } catch (e) { setErr((e as Error).message); }
   };
   return (
@@ -82,7 +87,7 @@ function Home({ me, onOpen, onNew }: { me: Me; onOpen: (id: number) => void; onN
       <div className="projects">
         {rows?.map((p) => (
           <div key={p.id} className="project" onClick={() => onOpen(p.id)}>
-            <div className="project-thumb" data-template={p.template}>{TEMPLATES.find((t) => t.id === p.template)?.name ?? p.template}</div>
+            <div className="project-thumb" data-template={p.template}>{presetOf(p.template).name}</div>
             <div className="project-body">
               <div className="project-name">{p.name}</div>
               <div className="dim small">{p.episodeTitle ?? '—'}</div>
@@ -100,19 +105,20 @@ function Home({ me, onOpen, onNew }: { me: Me; onOpen: (id: number) => void; onN
 
 const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 
-export function TemplateCards({ value, onChange, doc, frame }: { value: TemplateId; onChange: (t: TemplateId) => void; doc?: ClipDoc; frame?: number }) {
+/** The templates as cards. With `doc` each card shows that project wearing the template; without, a sample. */
+export function TemplateCards({ value, onChange, doc, frame }: { value: string; onChange: (t: string) => void; doc?: ClipDoc; frame?: number }) {
   return (
     <div className="templates">
-      {TEMPLATES.map((t) => {
-        const d = doc ? { ...doc, template: t.id } : sampleDoc(t.id);
+      {PRESETS.map((t) => {
+        const d = doc ? withPreset(doc, t.id) : sampleDoc(t.id);
         return (
-          <button key={t.id} type="button" className={`template${value === t.id ? ' on' : ''}`} onClick={() => onChange(t.id)}>
+          <button key={t.id} type="button" className={value === t.id ? 'template on' : 'template'} onClick={() => onChange(t.id)}>
             <div className="template-thumb">
               <Thumbnail component={Clip} inputProps={{ doc: d, audioUrl: null }} compositionWidth={WIDTH} compositionHeight={HEIGHT} fps={FPS}
-                durationInFrames={Math.max(2, Math.round(((d.source.to - d.source.from) / 1000) * FPS))} frameToDisplay={frame ?? 70} style={{ width: '100%' }} />
+                durationInFrames={Math.max(2, durationFrames(d))} frameToDisplay={Math.min(frame ?? 70, durationFrames(d) - 1)} style={{ width: '100%' }} />
             </div>
             <div className="template-name">{t.name}</div>
-            <div className="dim small">{t.hint}</div>
+            <div className="template-hint">{t.hint}</div>
           </button>
         );
       })}
@@ -126,7 +132,7 @@ function NewClip({ init, onCancel, onCreated }: { init: { episode?: string; from
   const [episodeId, setEpisodeId] = useState(init.episode ?? '');
   const [data, setData] = useState<TranscriptData | null>(null);
   const [range, setRange] = useState<{ from: number; to: number } | null>(init.from != null && init.to != null && init.to > init.from ? { from: init.from, to: init.to } : null);
-  const [template, setTemplate] = useState<TemplateId>('eter');
+  const [template, setTemplate] = useState('eter');
   const [name, setName] = useState('');
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
@@ -161,10 +167,11 @@ function NewClip({ init, onCancel, onCreated }: { init: { episode?: string; from
     if (!data || !range) return;
     setBusy(true); setErr('');
     try {
+      const source = { from: Math.max(0, Math.round(range.from)), to: Math.round(range.to) };
       const doc: ClipDoc = {
-        v: 1, template, headline: '', description: [data.episode.show, data.episode.title].filter(Boolean).join(' · '),
+        v: 2, template, layers: presetOf(template).layers(source.to - source.from), description: [data.episode.show, data.episode.title].filter(Boolean).join(' · '),
         episode: { id: data.episode.id, title: data.episode.title, show: data.episode.show },
-        source: { from: Math.max(0, Math.round(range.from)), to: Math.round(range.to) },
+        source,
         speakers: { ...data.speakerNames },
         captions: captionsFromSentences(data.sentences, range.from, range.to),
       };
@@ -225,7 +232,7 @@ function NewClip({ init, onCancel, onCreated }: { init: { episode?: string; from
           )}
         </div>
         <div className="new-col narrow">
-          <div className="section-title">2 · Šablóna</div>
+          <div className="section-title">2 · Šablóna alebo prázdny projekt</div>
           <TemplateCards value={template} onChange={setTemplate} />
           <div className="section-title">3 · Názov projektu</div>
           <input className="field" value={name} onChange={(e) => setName(e.target.value)} placeholder="Názov klipu" />

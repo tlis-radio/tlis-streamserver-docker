@@ -1,6 +1,10 @@
 // The project document: everything a clip is. The editor changes it, the curator stores it (/api/clips), the
-// templates (src/remotion) draw it. Times are milliseconds from the start of the CLIP, not of the episode, except
+// renderer (src/remotion) draws it. Times are milliseconds from the start of the CLIP, not of the episode, except
 // `source`, which says which part of the episode the clip is.
+//
+// A clip is a stack of LAYERS (background, visualizer, captions, free text, …), each with its own settings and its
+// own stretch of time. A template is nothing more than a ready-made stack: applying one replaces the layers, and
+// every layer can then be changed, removed or added to by hand. A blank project is a black background and captions.
 //
 // Captions are a copy: they are made once from the transcript and then belong to the project. Nothing done here is
 // ever written back to the transcript.
@@ -15,14 +19,16 @@ export const MIN_CAPTION_MS = 200;
 export type Word = [string, number, number];
 export interface Caption { id: string; start: number; end: number; text: string; speaker: string | null; words: Word[] }
 
-export const TEMPLATE_IDS = ['eter', 'vlna', 'citat'] as const;
-export type TemplateId = typeof TEMPLATE_IDS[number];
+export const LAYER_TYPES = ['background', 'visualizer', 'header', 'captions', 'text', 'progress'] as const;
+export type LayerType = typeof LAYER_TYPES[number];
+export type Props = Record<string, string | number | boolean>;
+/** One layer. Later in `layers` = drawn on top. `p` = its settings (which ones depends on the type, see FIELDS in app/fields.ts). */
+export interface Layer { id: string; type: LayerType; name: string; hidden?: boolean; start: number; end: number; p: Props }
 
 export interface ClipDoc {
-  v: 1;
-  template: TemplateId;
-  /** big line at the top of the video (empty = none) */
-  headline: string;
+  v: 2;
+  /** the template last applied (a label only: the layers are what is drawn) */
+  template: string;
   /** the post's description: only shown in the Instagram preview, and there to be copied when posting */
   description: string;
   episode: { id: string; title: string; show: string | null };
@@ -31,13 +37,87 @@ export interface ClipDoc {
   /** S1 → "Kordo": the names the captions show above the text */
   speakers: Record<string, string>;
   captions: Caption[];
+  layers: Layer[];
 }
 
-export const durationMs = (d: ClipDoc) => Math.max(1, d.source.to - d.source.from);
-export const durationFrames = (d: ClipDoc) => Math.max(1, Math.round((durationMs(d) / 1000) * FPS));
+export const durationMs = (d: Pick<ClipDoc, 'source'>) => Math.max(1, d.source.to - d.source.from);
+export const durationFrames = (d: Pick<ClipDoc, 'source'>) => Math.max(1, Math.round((durationMs(d) / 1000) * FPS));
 
 let seq = 0;
 export const uid = () => `c${Date.now().toString(36)}${(seq++).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+
+// ---------- layers and templates ----------
+
+export const LAYER_LABEL: Record<LayerType, string> = { background: 'Pozadie', visualizer: 'Vizualizér', header: 'Hlavička', captions: 'Titulky', text: 'Text', progress: 'Priebeh' };
+
+const DEFAULTS: Record<LayerType, Props> = {
+  background: { style: 'solid', color: '#000000' },
+  visualizer: { style: 'bars', y: 760, size: 1, color: '#E5261C', logo: true },
+  header: { y: 302, color: '#FFFFFF', tile: 'red' },
+  captions: { style: 'bold', y: 1215, size: 88, color: '#FFFFFF', names: true, upper: true },
+  text: { text: 'Text', font: 'anton', x: 500, y: 480, size: 74, color: '#FFFFFF', upper: true },
+  progress: { y: 1450, color: '#FFFFFF', ink: '#FFFFFF', title: true },
+};
+
+export function newLayer(type: LayerType, dur: number, p: Props = {}, name?: string): Layer {
+  return { id: uid(), type, name: name ?? LAYER_LABEL[type], start: 0, end: dur, p: { ...DEFAULTS[type], ...p } };
+}
+
+export interface Preset { id: string; name: string; hint: string; layers: (dur: number) => Layer[] }
+export const PRESETS: Preset[] = [
+  {
+    id: 'eter', name: 'Éter', hint: 'Červené svetlo, kruh zvuku okolo loga',
+    layers: (d) => [
+      newLayer('background', d, { style: 'eter' }),
+      newLayer('visualizer', d, { style: 'ring', y: 770, color: '#FFFFFF' }),
+      newLayer('header', d, { tile: 'dark' }),
+      newLayer('captions', d),
+      newLayer('progress', d),
+    ],
+  },
+  {
+    id: 'vlna', name: 'Vlna', hint: 'Čierna, stena červených pruhov',
+    layers: (d) => [
+      newLayer('background', d, { style: 'vlna' }),
+      newLayer('visualizer', d, { style: 'bars', y: 760 }),
+      newLayer('header', d),
+      newLayer('captions', d, { style: 'reveal', size: 112 }),
+      newLayer('progress', d, { color: '#E5261C' }),
+    ],
+  },
+  {
+    id: 'citat', name: 'Citát', hint: 'Papier, slovo zvýraznené fixkou',
+    layers: (d) => [
+      newLayer('background', d, { style: 'citat' }),
+      newLayer('text', d, { text: '“', font: 'anton', x: 190, y: 640, size: 420, color: '#96120F', upper: false }, 'Úvodzovka'),
+      newLayer('header', d, { color: '#171717' }),
+      newLayer('captions', d, { style: 'marker', y: 1020, size: 82, color: '#171717', upper: false }),
+      newLayer('visualizer', d, { style: 'line', y: 1348, color: '#96120F' }),
+      newLayer('progress', d, { color: '#96120F', ink: '#171717' }),
+    ],
+  },
+  {
+    id: 'blank', name: 'Prázdny', hint: 'Čierne pozadie a titulky, zvyšok si poskladáš',
+    layers: (d) => [newLayer('background', d), newLayer('captions', d)],
+  },
+];
+export const presetOf = (id: string) => PRESETS.find((p) => p.id === id) ?? PRESETS[0];
+
+/** The template's stack instead of the current one. Captions, speakers and the rest of the project stay. */
+export const withPreset = (d: ClipDoc, id: string): ClipDoc => ({ ...d, template: id, layers: presetOf(id).layers(durationMs(d)) });
+
+/** Projects saved by the first version had a template name and no layers. */
+export function migrate(raw: unknown): ClipDoc {
+  const d = raw as ClipDoc & { v: number; headline?: string };
+  if (d.v === 2 && Array.isArray(d.layers)) return d;
+  const dur = durationMs(d);
+  const layers = presetOf(d.template).layers(dur);
+  if (d.headline?.trim()) layers.push(newLayer('text', dur, { text: d.headline.trim() }, 'Nadpis'));
+  const { headline: _h, ...rest } = d;
+  return { ...rest, v: 2, description: d.description ?? '', layers };
+}
+
+// ---------- captions ----------
 
 export const tokenize = (text: string) => text.trim().split(/\s+/).filter(Boolean);
 
@@ -60,25 +140,21 @@ export function withText(c: Caption, text: string): Caption {
   return { ...c, text, words };
 }
 
-export function moved(c: Caption, start: number): Caption {
-  const d = Math.round(start) - c.start;
-  return d ? { ...c, start: c.start + d, end: c.end + d, words: c.words.map((w) => [w[0], w[1] + d, w[2] + d] as Word) } : c;
-}
-
+/** A caption at a new place and/or length; its words keep their share of it. */
 export function resized(c: Caption, start: number, end: number): Caption {
   const k = (end - start) / Math.max(1, c.end - c.start);
   const at = (t: number) => Math.round(start + (t - c.start) * k);
   return { ...c, start: Math.round(start), end: Math.round(end), words: c.words.map((w) => [w[0], at(w[1]), at(w[2])] as Word) };
 }
+export const moved = (c: Caption, start: number) => resized(c, start, start + (c.end - c.start));
 
 /** Two captions out of one, cut at `at`. Null when that would leave one of them without a word. */
 export function split(c: Caption, at: number): [Caption, Caption] | null {
   const words = c.words.length ? c.words : spread(tokenize(c.text), c.start, c.end);
   if (words.length < 2) return null;
   let n = words.findIndex((w) => (w[1] + w[2]) / 2 >= at);
-  if (n <= 0) n = at <= c.start + MIN_CAPTION_MS || n === 0 ? 1 : words.length - 1;
-  const cut = Math.min(Math.max(at, c.start + MIN_CAPTION_MS), c.end - MIN_CAPTION_MS);
-  const mid = at > c.start && at < c.end ? Math.round(cut) : words[n][1];
+  if (n <= 0) n = n === 0 || at <= c.start ? 1 : words.length - 1;
+  const mid = at > c.start + MIN_CAPTION_MS && at < c.end - MIN_CAPTION_MS ? Math.round(at) : words[n][1];
   const a = words.slice(0, n), b = words.slice(n);
   return [
     { ...c, end: mid, text: a.map((w) => w[0]).join(' '), words: a.map((w) => [w[0], Math.min(w[1], mid), Math.min(w[2], mid)] as Word) },
@@ -193,14 +269,15 @@ export function speakerOrder(d: ClipDoc): string[] {
 export const speakerName = (d: ClipDoc, s: string | null) => (s ? d.speakers[s]?.trim() || '' : '');
 
 /** A small project that needs no server: what the template gallery and the Remotion bundle show by default. */
-export function sampleDoc(template: TemplateId = 'eter'): ClipDoc {
+export function sampleDoc(template = 'eter'): ClipDoc {
   const lines: [string, string][] = [
     ['S1', 'Vitajte v éteri'], ['S1', 'študentského rádia TLIS'], ['S2', 'Dnes sa bavíme o tom'], ['S2', 'ako vzniká relácia'], ['S1', 'a prečo to celé robíme.'],
   ];
   const step = 1600;
   const captions: Caption[] = lines.map(([speaker, text], i) => ({ id: `s${i}`, start: i * step, end: (i + 1) * step, text, speaker, words: spread(tokenize(text), i * step + 80, (i + 1) * step - 150) }));
+  const source = { from: 0, to: lines.length * step };
   return {
-    v: 1, template, headline: '', description: '', episode: { id: 'sample', title: 'Ukážková epizóda', show: 'Ranná šou' },
-    source: { from: 0, to: lines.length * step }, speakers: { S1: 'Kika', S2: 'Mišo' }, captions,
+    v: 2, template, description: '', episode: { id: 'sample', title: 'Ukážková epizóda', show: 'Ranná šou' },
+    source, speakers: { S1: 'Kika', S2: 'Mišo' }, captions, layers: presetOf(template).layers(durationMs({ source })),
   };
 }

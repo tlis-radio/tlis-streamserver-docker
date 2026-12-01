@@ -4,8 +4,10 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Player } from '@remotion/player';
 import { FPS, HEIGHT, WIDTH, durationFrames, sampleDoc } from '../doc';
 import { Clip } from '../remotion/Clip';
-import { TEMPLATES } from '../remotion/templates';
+import { PRESETS, newLayer } from '../doc';
 import { InstaOverlay } from './Insta';
+import { Loaded } from './Editor';
+import { DialogHost } from './ui';
 
 export function Demo() {
   const [insta, setInsta] = useState(false);
@@ -27,8 +29,9 @@ export function Demo() {
         <input className="field small" placeholder="Nadpis" value={headline} onChange={(e) => setHeadline(e.target.value)} />
       </div>
       <div style={{ flex: 1, minHeight: 0, display: 'flex', gap: 12, justifyContent: 'center' }}>
-        {TEMPLATES.map((t, i) => {
-          const doc = { ...sampleDoc(t.id), headline, description: 'Ukážkový popis príspevku, ktorý je dlhší než jeden riadok, aby bolo vidno, ako sa skráti. #tlis #radio' };
+        {PRESETS.map((t, i) => {
+          const base = sampleDoc(t.id);
+          const doc = { ...base, layers: headline ? [...base.layers, newLayer('text', 8000, { text: headline })] : base.layers, description: 'Ukážkový popis príspevku, ktorý je dlhší než jeden riadok, aby bolo vidno, ako sa skráti. #tlis #radio' };
           return (
             <div key={t.id} className="stage-wrap" style={{ padding: 0, background: 'none' }}><div ref={i === 0 ? box : undefined} className="stage" style={{ cursor: 'default' }}>
               <Player component={Clip} inputProps={{ doc, audioUrl: null }} durationInFrames={durationFrames(doc)} fps={FPS} compositionWidth={WIDTH} compositionHeight={HEIGHT}
@@ -40,4 +43,11 @@ export function Demo() {
       </div>
     </div>
   );
+}
+
+/** ?demo=editor: the editor itself on the sample project. Nothing is loaded or saved (there is no curator), so the
+ *  audio and the save state show errors; it is for looking at the layout. */
+export function DemoEditor() {
+  const me = { id: 'demo', name: 'Demo', allowed: true, manageAll: true, admin: true, roleName: null };
+  return <><DialogHost /><Loaded project={{ id: 0, name: 'Ukážkový klip', doc: sampleDoc('eter'), ownerId: null, ownerName: null, updatedAt: 0 }} me={me} onBack={() => {}} /></>;
 }

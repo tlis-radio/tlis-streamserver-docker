@@ -4,15 +4,14 @@ import React from 'react';
 import { AbsoluteFill, Audio, useCurrentFrame } from 'remotion';
 import { FPS, durationFrames, type ClipDoc } from '../doc';
 import { fakeSpectrum, useSpectrum, INTER } from './parts';
-import { templateOf } from './templates';
+import { Layers } from './layers';
 
 /** audioUrl = the cut part of the episode (a blob in the preview, a local address in the render); null = silent sample */
 export type ClipProps = { doc: ClipDoc; audioUrl: string | null };
 
-const Frame: React.FC<{ doc: ClipDoc; frame: number; bands: number[]; bass: number }> = ({ doc, frame, bands, bass }) => {
-  const { Scene } = templateOf(doc.template);
-  return <Scene doc={doc} frame={frame} ms={(frame / FPS) * 1000} progress={frame / Math.max(1, durationFrames(doc) - 1)} bands={bands} bass={bass} />;
-};
+const Frame: React.FC<{ doc: ClipDoc; frame: number; bands: number[]; bass: number }> = ({ doc, frame, bands, bass }) => (
+  <Layers s={{ doc, frame, ms: (frame / FPS) * 1000, progress: frame / Math.max(1, durationFrames(doc) - 1), bands, bass }} />
+);
 
 const WithAudio: React.FC<{ doc: ClipDoc; audioUrl: string }> = ({ doc, audioUrl }) => {
   const frame = useCurrentFrame();

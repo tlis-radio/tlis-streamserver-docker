@@ -116,7 +116,8 @@ function prepareCut(ep, from, to) {
 
 function sendFile(req, res, file, type, download) {
   const size = fs.statSync(file).size;
-  const headers = { 'Content-Type': type, 'Content-Length': size, 'Cache-Control': 'private, max-age=3600' };
+  // the renderer's Chrome reads the cut audio from another local port (its bundle server), so it must be allowed to
+  const headers = { 'Content-Type': type, 'Content-Length': size, 'Cache-Control': 'private, max-age=3600', 'Access-Control-Allow-Origin': '*' };
   if (download) headers['Content-Disposition'] = `attachment; filename="${download.replace(/[^A-Za-z0-9._ -]+/g, '_')}"`;
   res.writeHead(200, headers);
   if (req.method === 'HEAD') return res.end();

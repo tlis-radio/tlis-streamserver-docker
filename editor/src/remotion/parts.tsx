@@ -1,11 +1,11 @@
-// What every template is built from: fonts, the logo, the audio spectrum, the header and footer, and the helpers
+// What every layer is built from: fonts, the logo, the audio spectrum, and the helpers
 // that say which caption and which word is being spoken at a given moment.
 import React from 'react';
 import { spring } from 'remotion';
 import { useAudioData, visualizeAudio } from '@remotion/media-utils';
 import { loadFont as loadInter } from '@remotion/google-fonts/Inter';
 import { loadFont as loadAnton } from '@remotion/google-fonts/Anton';
-import { FPS, sorted, speakerName, speakerOrder, type Caption, type ClipDoc } from '../doc';
+import { FPS, speakerName, speakerOrder, type Caption, type ClipDoc } from '../doc';
 
 // latin-ext: ľščťžýáíéúäôň
 export const INTER = loadInter('normal', { weights: ['500', '700', '800', '900'], subsets: ['latin', 'latin-ext'] }).fontFamily;
@@ -89,7 +89,7 @@ export function speakerColor(doc: ClipDoc, speaker: string | null, palette: stri
   return palette[Math.max(0, i) % palette.length];
 }
 
-export { speakerName, sorted };
+export { speakerName };
 
 // ---------- pieces ----------
 
@@ -106,29 +106,10 @@ export const Logo: React.FC<{ size: number; fill?: string; style?: React.CSSProp
   <svg viewBox="150 130 780 800" width={size} height={size} style={style}><LogoPaths fill={fill} /></svg>
 );
 
-/** Station and show, centred at the top of the safe area. */
-export const Header: React.FC<{ doc: ClipDoc; ink: string; dim: string; tile?: string; logo?: string }> = ({ doc, ink, dim, tile = RED, logo = '#fff' }) => (
-  <div style={{ position: 'absolute', left: SAFE.left, width: SAFE_W, top: SAFE.top + 10, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 22 }}>
-    <div style={{ width: 84, height: 84, borderRadius: 20, background: tile, display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 10px 30px rgba(0,0,0,.25)', flexShrink: 0 }}>
-      <Logo size={66} fill={logo} />
-    </div>
-    <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-      <div style={{ fontFamily: INTER, fontWeight: 900, fontSize: 34, letterSpacing: 5, color: ink, lineHeight: 1.1 }}>RÁDIO TLIS</div>
-      {doc.episode.show && <div style={{ fontFamily: INTER, fontWeight: 500, fontSize: 28, color: dim, lineHeight: 1.25, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 620 }}>{doc.episode.show}</div>}
-    </div>
-  </div>
-);
-
-/** Episode title and how far the clip is, at the bottom of the safe area. */
-export const Footer: React.FC<{ doc: ClipDoc; progress: number; ink: string; track: string; bar: string }> = ({ doc, progress, ink, track, bar }) => (
-  <div style={{ position: 'absolute', left: SAFE.left + 40, width: SAFE_W - 80, top: SAFE.bottom - 86 }}>
-    <div style={{ fontFamily: INTER, fontWeight: 700, fontSize: 27, color: ink, textAlign: 'center', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', marginBottom: 16 }}>{doc.episode.title}</div>
-    <div style={{ height: 8, borderRadius: 4, background: track, overflow: 'hidden' }}>
-      <div style={{ height: '100%', width: `${clamp(progress) * 100}%`, background: bar, borderRadius: 4 }} />
-    </div>
-  </div>
-);
-
-export const Headline: React.FC<{ text: string; color: string; top: number }> = ({ text, color, top }) => (text.trim() ? (
-  <div style={{ position: 'absolute', left: SAFE.left + 20, width: SAFE_W - 40, top, textAlign: 'center', fontFamily: ANTON, fontSize: fit(text, 74), lineHeight: 1.08, color, textTransform: 'uppercase', letterSpacing: 1 }}>{text}</div>
-) : null);
+/** Dark text needs the darker set of speaker colours, light text the bright one. */
+export function isDark(hex: string) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) return false;
+  const n = parseInt(m[1], 16);
+  return (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255 < 0.5;
+}
