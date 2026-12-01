@@ -22,6 +22,7 @@ import { ShowsView, ShowView } from '@/ui/cms/ShowsView';
 import EpisodeView from '@/ui/cms/EpisodeView';
 import AudienceView from '@/ui/cms/AudienceView';
 import SharesView from '@/ui/cms/SharesView';
+import WebStatsView from '@/ui/WebStatsView';
 import WebStreamView from '@/ui/cms/WebStreamView';
 import TranscriptsView from '@/ui/TranscriptsView';
 import { TranscriptPage } from '@/ui/TranscriptPanel';
@@ -177,6 +178,7 @@ export default function Page() {
           {r.view === 'episode' && <EpisodeView key={r.id} slug={r.slug!} episodeId={Number(r.id)} />}
           {r.view === 'audience' && <AudienceView />}
           {r.view === 'shares' && <SharesView />}
+          {r.view === 'visits' && <WebStatsView />}
           {r.view === 'webstream' && <WebStreamView />}
           {r.view === 'studio' && <StudioView />}
           {r.view === 'mounts' && <MountsView />}

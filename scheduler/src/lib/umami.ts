@@ -33,19 +33,25 @@ async function login(): Promise<string> {
   return token;
 }
 
-async function get<R>(path: string): Promise<R> {
+/** `body` makes it a POST: Umami's reports (funnel, retention, journey) are questions sent as JSON, they change nothing. */
+async function get<R>(path: string, body?: unknown): Promise<R> {
   const m = mem();
   m.token ??= await login();
-  const r = await fetch(`${URL_}${path}`, { headers: { Authorization: `Bearer ${m.token}`, Accept: 'application/json' }, signal: AbortSignal.timeout(5000), cache: 'no-store' });
+  const r = await fetch(`${URL_}${path}`, {
+    method: body === undefined ? 'GET' : 'POST', body: body === undefined ? undefined : JSON.stringify(body),
+    headers: { Authorization: `Bearer ${m.token}`, Accept: 'application/json', ...(body !== undefined && { 'Content-Type': 'application/json' }) },
+    signal: AbortSignal.timeout(body === undefined ? 5000 : 15_000), cache: 'no-store',
+  });
   if (r.status === 401) { m.token = undefined; throw new Refused(); }
   if (!r.ok) throw new Error(`Umami odpovedal ${r.status} na ${path.split('?')[0]}.`);
   return await r.json() as R;
 }
 /** The token expires or is thrown away when Umami restarts: one fresh login, then the same call again. */
-const read = <R>(path: string): Promise<R> => get<R>(path).catch((e) => { if (e instanceof Refused) return get<R>(path); throw e; });
+export const read = <R>(path: string, body?: unknown): Promise<R> => get<R>(path, body).catch((e) => { if (e instanceof Refused) return get<R>(path, body); throw e; });
+export const umamiConfigured = () => !!process.env.UMAMI_USER && !!process.env.UMAMI_PASSWORD;
 
 type Site = { id: string; name?: string | null; domain?: string | null };
-async function site(): Promise<{ id: string; name: string }> {
+export async function site(): Promise<{ id: string; name: string }> {
   const m = mem();
   if (m.site) return m.site;
   const want = (process.env.UMAMI_WEBSITE ?? 'tlis').trim().toLowerCase();

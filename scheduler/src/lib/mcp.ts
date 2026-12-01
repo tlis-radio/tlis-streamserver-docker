@@ -324,7 +324,8 @@ The Default segment plays whenever no rule is on air. On overlap the higher prio
 Times are local (Europe/Bratislava). You act as the API key's owner and can only edit what they can edit.
 Everything a person sees on any screen can be read: get_studio (live now), get_system_status / get_infrastructure / get_request_log / get_errors
 (health of the system), get_listener_stats (Icecast), get_play_history, and the website statistics from the CMS: get_radio_overview,
-get_show_stats, list_shows, get_show, get_episode_stats, get_web_listeners, get_listener_history, get_shares, get_web_live_stats.
+get_show_stats, list_shows, get_show, get_episode_stats, get_web_listeners, get_listener_history, get_shares, get_web_live_stats,
+and get_site_visits (visitors of tlis.sk from Umami: sources, pages, funnels, people coming back).
 In those: a START is someone pressing play; a LISTEN is a start that lasted 5 minutes (or a third of a shorter episode).
 "Web" means the public site tlis.sk, never the curator.
 The archive is being transcribed (Prepisovňa): list_transcripts, get_transcript and search_transcripts read the text with times;

@@ -9,6 +9,7 @@ import { HttpError, type User } from './auth';
 import { cmsBulk, cmsService, periodOf, perShow, PERIODS } from './cmsStats';
 import { diagReport } from './diag';
 import { hostResources, requestLog } from './infraFeed';
+import { RANGES, webStats, type Range } from './webStats';
 import { listWindows } from './live';
 import { replayDay } from './replay';
 import { stationStatus } from './station';
@@ -65,6 +66,20 @@ export const STAT_TOOLS: Tool[] = [
         connections: r.links.map((l) => ({ ...l, last: iso(l.last) })),
         users: r.users,
       };
+    },
+  },
+  {
+    name: 'get_site_visits',
+    description: 'The screen "Návštevnosť webu": what Umami measured on the public site tlis.sk for a period (range: ' + RANGES.join(' | ') + ', default 30d). Visitors, visits, page views, bounces and time against the period before; '
+      + 'the curve by hour or day; visits by weekday (0 = Monday) and hour; top pages with bounce and time; entry and exit pages; referrers, channels, countries, cities, devices, browsers, systems; '
+      + 'the events the site reports (play, search, clicks) and their most common values (what was played, searched, clicked); how long people listened (the player reports every 5 minutes); '
+      + 'three funnels (home page to listening, show list to playing, programme to playing) as visitors per step; cohorts (people first seen in a week and how many came back in the weeks after, over the last 90 days); '
+      + 'and the commonest paths through pages and events. A part Umami did not give is null. Kept for five minutes.',
+    inputSchema: { type: 'object', properties: { range: { type: 'string', enum: [...RANGES] } } },
+    run: async (_u, a) => {
+      const range = String(a.range ?? '30d');
+      if (!(RANGES as readonly string[]).includes(range)) throw new HttpError(400, `range: ${RANGES.join(' | ')}`);
+      return webStats(range as Range);
     },
   },
   {
