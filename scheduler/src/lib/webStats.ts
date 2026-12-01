@@ -129,7 +129,7 @@ async function load(range: Range): Promise<WebStats> {
     metric('entry', 8), metric('exit', 8), metric('referrer', 10), metric('channel', 10), metric('country', 10), metric('city', 8), metric('language', 8),
     metric('device', 6), metric('browser', 8), metric('os', 8), metric('event', 30),
     part(read<{ x: string; t: string; y: number }[]>(`${w}/events/series?${q}&unit=${unit}&timezone=${TZ}`).then((rows) => rows.filter((r) => r.x === 'Play/Pause').map((r) => ({ t: r.t, count: n(r.y) })).sort((a, b) => a.t.localeCompare(b.t)))),
-    prop('title').then((x) => x?.slice(0, 12) ?? null), prop('query').then((x) => x?.slice(0, 12) ?? null), prop('text').then((x) => x?.slice(0, 12) ?? null),
+    prop('title').then((x) => x?.slice(0, 12) ?? null), prop('query').then((x) => x?.filter((v) => v.name.trim().length >= 3).slice(0, 12) ?? null), // the site reports every keystroke: "Ša", "Sa" say nothing prop('text').then((x) => x?.slice(0, 12) ?? null),
     prop('show_slug').then((x) => x?.slice(0, 12) ?? null), prop('filter'),
     prop('duration_minutes').then((x) => x?.map((v) => ({ minutes: Number(v.name), count: v.count })).filter((v) => Number.isFinite(v.minutes)).sort((a, b) => a.minutes - b.minutes) ?? null),
     part(Promise.all(FUNNELS.map(async (f): Promise<Funnel> => {
@@ -145,7 +145,10 @@ async function load(range: Range): Promise<WebStats> {
       websiteId: s.id, type: 'retention', filters: {}, parameters: { startDate: new Date(to - 90 * 86_400_000).toISOString(), endDate: dates.endDate, timezone: TZ },
     }).then(cohorts)),
     part(report<{ items: (string | null)[]; count: number }[]>('journey', { steps: 4 }).then((rows) => rows
-      .map((r) => ({ steps: r.items.filter((x): x is string => !!x), count: n(r.count) })).filter((r) => r.steps.length > 1).sort((a, b) => b.count - a.count).slice(0, 15))),
+      .map((r) => ({ steps: r.items.filter((x): x is string => !!x), count: n(r.count) })).filter((r) => r.steps.length > 1)
+      // Umami pads a path with empty steps, so the same path comes more than once: added up here
+      .reduce((all, r) => { const same = all.find((x) => x.steps.join('\n') === r.steps.join('\n')); if (same) same.count += r.count; else all.push(r); return all; }, [] as { steps: string[]; count: number }[])
+      .sort((a, b) => b.count - a.count).slice(0, 15))),
   ]);
   return {
     ...empty, website: s.name, error: errors.length ? `Časť čísel Umami nedal (${errors.length}×): ${errors[0]}` : null,
