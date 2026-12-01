@@ -129,7 +129,7 @@ async function load(range: Range): Promise<WebStats> {
     metric('entry', 8), metric('exit', 8), metric('referrer', 10), metric('channel', 10), metric('country', 10), metric('city', 8), metric('language', 8),
     metric('device', 6), metric('browser', 8), metric('os', 8), metric('event', 30),
     part(read<{ x: string; t: string; y: number }[]>(`${w}/events/series?${q}&unit=${unit}&timezone=${TZ}`).then((rows) => rows.filter((r) => r.x === 'Play/Pause').map((r) => ({ t: r.t, count: n(r.y) })).sort((a, b) => a.t.localeCompare(b.t)))),
-    prop('title').then((x) => x?.slice(0, 12) ?? null), prop('query').then((x) => x?.filter((v) => v.name.trim().length >= 3).slice(0, 12) ?? null), // the site reports every keystroke: "Ša", "Sa" say nothing prop('text').then((x) => x?.slice(0, 12) ?? null),
+    prop('title').then((x) => x?.slice(0, 12) ?? null), prop('query').then((x) => x?.filter((v) => v.name.trim().length >= 3 /* every keystroke is reported: "Ša", "Sa" say nothing */).slice(0, 12) ?? null), prop('text').then((x) => x?.slice(0, 12) ?? null),
     prop('show_slug').then((x) => x?.slice(0, 12) ?? null), prop('filter'),
     prop('duration_minutes').then((x) => x?.map((v) => ({ minutes: Number(v.name), count: v.count })).filter((v) => Number.isFinite(v.minutes)).sort((a, b) => a.minutes - b.minutes) ?? null),
     part(Promise.all(FUNNELS.map(async (f): Promise<Funnel> => {
