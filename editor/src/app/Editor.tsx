@@ -309,14 +309,19 @@ export function Loaded({ project, me, onBack }: { project: Project; me: Me; onBa
   const setItem = useCallback((iid: string, fn: (i: Item) => Item, how: 'commit' | 'live' = 'commit') => (how === 'commit' ? commit : live)((d) => mapItem(d, iid, fn)), [commit, live]);
   const setTrack = useCallback((tid: string, fn: (t: Track) => Track, how: 'commit' | 'live' = 'commit') => (how === 'commit' ? commit : live)((d) => mapTrack(d, tid, fn)), [commit, live]);
 
-  /** Puts a new item on the timeline at the playhead: on the selected track when there is room, else on a new track. */
+  /** Puts a new item on the timeline at the playhead: on the selected layer when it has room there, else on the
+   *  topmost layer that has room for it. A new layer is made only when no layer has. */
   const place = (type: ItemType, p: Props, lenMs: number | null) => {
     const it = newItem(type, 0, dur, p);
     commit((d) => {
       const total = durationMs(d);
       const at = Math.min(Math.round(ms), Math.max(0, total - MIN_MS));
       const want = sel?.kind === 'track' ? sel.id : sel?.kind === 'item' ? findItem(d, sel.id)?.track.id : null;
-      const t = d.tracks.find((x) => x.id === want && x.kind === 'items');
+      const need = lenMs == null ? total - at : Math.min(lenMs, total - at);
+      const chosen = d.tracks.find((x) => x.id === want && x.kind === 'items');
+      // a background belongs under everything, so it never lands on whatever layer happens to be free
+      const t = chosen && isFree(chosen, at, at + MIN_MS * 2) ? chosen
+        : type === 'background' ? undefined : [...d.tracks].reverse().find((x) => x.kind === 'items' && isFree(x, at, at + Math.max(MIN_MS * 2, need)));
       if (t && isFree(t, at, at + MIN_MS * 2)) {
         const next = sorted(t.items).find((i) => i.start > at);
         it.start = at; it.end = Math.min(next ? next.start : total, lenMs == null ? total : at + lenMs);
@@ -600,7 +605,7 @@ export function Loaded({ project, me, onBack }: { project: Project; me: Me; onBa
                   {ELEMENTS.map((t) => <button key={t} onClick={() => addElement(t)}><FontAwesomeIcon icon={ITEM_ICON[t]} /><span>{ITEM_LABEL[t]}</span></button>)}
                   <button onClick={addCaptionsTrack}><FontAwesomeIcon icon={ITEM_ICON.captions} /><span>Titulky</span></button>
                 </div>
-                <div className="hint">Prvok pribudne na vybranú vrstvu, ak je na nej pri prehrávacej hlave miesto, inak na novú vrstvu navrchu. Medzi vrstvami ho presunieš ťahaním hore a dole na časovej osi.</div>
+                <div className="hint">Prvok pribudne na vybranú vrstvu, ak je na nej pri prehrávacej hlave miesto, inak na najvrchnejšiu vrstvu, kde miesto je. Nová vrstva vznikne, len keď nie je voľná žiadna. Medzi vrstvami ho presunieš ťahaním hore a dole na časovej osi.</div>
                 <div className="section-title">Vrstvy <span className="dim">(horná je navrchu)</span></div>
               </div>
               {!top.length && <div className="dim pad">Projekt je prázdny. Pridaj prvok hore, médiá v karte Médiá, alebo použi šablónu.</div>}
