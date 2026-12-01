@@ -2,42 +2,58 @@
 // renderer (src/remotion) draws it. Times are milliseconds from the start of the CLIP, not of the episode, except
 // `source`, which says which part of the episode the clip is.
 //
-// A clip is a stack of LAYERS (background, visualizer, captions, free text, …), each with its own settings and its
-// own stretch of time. A template is nothing more than a ready-made stack: applying one replaces the layers, and
-// every layer can then be changed, removed or added to by hand. A blank project is a black background and captions.
+// A clip is built like in any video editor: TRACKS stacked on top of each other (later in `tracks` = drawn on top),
+// and on each track any number of ITEMS one after another: a background, a visualizer, a text, a picture, a video,
+// a sound, … Every item has its own settings and its own stretch of time, can be cut in two, moved, stretched, and
+// placed and sized right in the preview. One kind of track is special: the captions track, whose items are the
+// captions themselves (`captions`), drawn in the track's style.
 //
-// Captions are a copy: they are made once from the transcript and then belong to the project. Nothing done here is
-// ever written back to the transcript.
+// A template is nothing more than ready-made tracks. A blank project is really blank: no episode, no audio, no
+// tracks, no captions, just a length; an episode (its audio), captions and everything else are added on their own.
+//
+// Captions are a copy: made once from the transcript, then they belong to the project. Nothing done here is ever
+// written back to the transcript.
 
 export const FPS = 30;
 export const WIDTH = 1080;
 export const HEIGHT = 1920;
 export const MAX_MS = 120_000;
-export const MIN_CAPTION_MS = 200;
+export const MIN_MS = 200;
+export const MIN_CAPTION_MS = MIN_MS;
+
+/** What Instagram covers on a 1080×1920 reel: nothing that must be read goes outside this box. */
+export const SAFE = { top: 250, bottom: 1500, left: 70, right: 930 };
+export const SAFE_CX = (SAFE.left + SAFE.right) / 2;
+export const SAFE_W = SAFE.right - SAFE.left;
 
 /** [text, startMs, endMs] in clip time */
 export type Word = [string, number, number];
 export interface Caption { id: string; start: number; end: number; text: string; speaker: string | null; words: Word[] }
 
-export const LAYER_TYPES = ['background', 'visualizer', 'header', 'captions', 'text', 'progress'] as const;
-export type LayerType = typeof LAYER_TYPES[number];
+export const ITEM_TYPES = ['background', 'visualizer', 'header', 'text', 'progress', 'image', 'video', 'audio'] as const;
+export type ItemType = typeof ITEM_TYPES[number];
 export type Props = Record<string, string | number | boolean>;
-/** One layer. Later in `layers` = drawn on top. `p` = its settings (which ones depends on the type, see FIELDS in app/fields.ts). */
-export interface Layer { id: string; type: LayerType; name: string; hidden?: boolean; start: number; end: number; p: Props }
+/** One thing on a track. `p` = its settings (which ones depends on the type, see app/fields.ts). */
+export interface Item { id: string; type: ItemType; start: number; end: number; p: Props }
+/** kind 'captions': the items are the project's captions and `p` is how they look. */
+export interface Track { id: string; name: string; kind: 'items' | 'captions'; hidden?: boolean; p: Props; items: Item[] }
+
+export interface Episode { id: string; title: string; show: string | null }
 
 export interface ClipDoc {
-  v: 2;
-  /** the template last applied (a label only: the layers are what is drawn) */
+  v: 3;
+  /** the template last applied (a label only: the tracks are what is drawn) */
   template: string;
   /** the post's description: only shown in the Instagram preview, and there to be copied when posting */
   description: string;
-  episode: { id: string; title: string; show: string | null };
-  /** which part of the episode, in episode time */
+  /** the episode the audio comes from; null = no episode audio (a blank project before one is chosen) */
+  episode: Episode | null;
+  /** which part of the episode, in episode time. Without an episode only its length counts (from is 0). */
   source: { from: number; to: number };
   /** S1 → "Kordo": the names the captions show above the text */
   speakers: Record<string, string>;
   captions: Caption[];
-  layers: Layer[];
+  tracks: Track[];
 }
 
 export const durationMs = (d: Pick<ClipDoc, 'source'>) => Math.max(1, d.source.to - d.source.from);
@@ -46,75 +62,144 @@ export const durationFrames = (d: Pick<ClipDoc, 'source'>) => Math.max(1, Math.r
 let seq = 0;
 export const uid = () => `c${Date.now().toString(36)}${(seq++).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
-// ---------- layers and templates ----------
+// ---------- items, tracks, templates ----------
 
-export const LAYER_LABEL: Record<LayerType, string> = { background: 'Pozadie', visualizer: 'Vizualizér', header: 'Hlavička', captions: 'Titulky', text: 'Text', progress: 'Priebeh' };
+export const ITEM_LABEL: Record<ItemType, string> = { background: 'Pozadie', visualizer: 'Vizualizér', header: 'Hlavička', text: 'Text', progress: 'Priebeh', image: 'Obrázok', video: 'Video', audio: 'Zvuk' };
 
-const DEFAULTS: Record<LayerType, Props> = {
+const DEFAULTS: Record<ItemType, Props> = {
   background: { style: 'solid', color: '#000000' },
-  visualizer: { style: 'bars', y: 760, size: 1, color: '#E5261C', logo: true },
-  header: { y: 302, color: '#FFFFFF', tile: 'red' },
-  captions: { style: 'bold', y: 1215, size: 88, color: '#FFFFFF', names: true, upper: true },
-  text: { text: 'Text', font: 'anton', x: 500, y: 480, size: 74, color: '#FFFFFF', upper: true },
-  progress: { y: 1450, color: '#FFFFFF', ink: '#FFFFFF', title: true },
+  visualizer: { style: 'bars', x: SAFE_CX, y: 760, size: 1, color: '#E5261C', logo: true },
+  header: { x: SAFE_CX, y: 302, scale: 1, color: '#FFFFFF', tile: 'red' },
+  text: { text: 'Text', font: 'anton', x: SAFE_CX, y: 480, size: 74, color: '#FFFFFF', upper: true },
+  progress: { x: SAFE_CX, y: 1450, scale: 1, color: '#FFFFFF', ink: '#FFFFFF', title: true },
+  image: { asset: '', fit: 'contain', x: WIDTH / 2, y: HEIGHT / 2, w: 720, h: 720 },
+  video: { asset: '', fit: 'cover', x: WIDTH / 2, y: HEIGHT / 2, w: WIDTH, h: HEIGHT, from: 0, volume: 1 },
+  audio: { asset: '', from: 0, volume: 1 },
 };
+export const CAPTION_STYLE: Props = { style: 'bold', x: SAFE_CX, y: 1215, scale: 1, size: 88, color: '#FFFFFF', names: true, upper: true };
 
-export function newLayer(type: LayerType, dur: number, p: Props = {}, name?: string): Layer {
-  return { id: uid(), type, name: name ?? LAYER_LABEL[type], start: 0, end: dur, p: { ...DEFAULTS[type], ...p } };
-}
+export const newItem = (type: ItemType, start: number, end: number, p: Props = {}): Item => ({ id: uid(), type, start: Math.round(start), end: Math.round(end), p: { ...DEFAULTS[type], ...p } });
+export const newTrack = (name: string, items: Item[] = []): Track => ({ id: uid(), name, kind: 'items', p: {}, items });
+export const captionsTrack = (p: Props = {}): Track => ({ id: uid(), name: 'Titulky', kind: 'captions', p: { ...CAPTION_STYLE, ...p }, items: [] });
+/** A track holding one item of that type for the whole clip. */
+const one = (type: ItemType, dur: number, p: Props = {}, name?: string) => newTrack(name ?? ITEM_LABEL[type], [newItem(type, 0, dur, p)]);
 
-export interface Preset { id: string; name: string; hint: string; layers: (dur: number) => Layer[] }
+export interface Preset { id: string; name: string; hint: string; tracks: (dur: number) => Track[] }
 export const PRESETS: Preset[] = [
   {
     id: 'eter', name: 'Éter', hint: 'Červené svetlo, kruh zvuku okolo loga',
-    layers: (d) => [
-      newLayer('background', d, { style: 'eter' }),
-      newLayer('visualizer', d, { style: 'ring', y: 770, color: '#FFFFFF' }),
-      newLayer('header', d, { tile: 'dark' }),
-      newLayer('captions', d),
-      newLayer('progress', d),
-    ],
+    tracks: (d) => [one('background', d, { style: 'eter' }), one('visualizer', d, { style: 'ring', y: 770, color: '#FFFFFF' }), one('header', d, { tile: 'dark' }), captionsTrack(), one('progress', d)],
   },
   {
     id: 'vlna', name: 'Vlna', hint: 'Čierna, stena červených pruhov',
-    layers: (d) => [
-      newLayer('background', d, { style: 'vlna' }),
-      newLayer('visualizer', d, { style: 'bars', y: 760 }),
-      newLayer('header', d),
-      newLayer('captions', d, { style: 'reveal', size: 112 }),
-      newLayer('progress', d, { color: '#E5261C' }),
-    ],
+    tracks: (d) => [one('background', d, { style: 'vlna' }), one('visualizer', d, { style: 'bars', y: 760 }), one('header', d), captionsTrack({ style: 'reveal', size: 112 }), one('progress', d, { color: '#E5261C' })],
   },
   {
     id: 'citat', name: 'Citát', hint: 'Papier, slovo zvýraznené fixkou',
-    layers: (d) => [
-      newLayer('background', d, { style: 'citat' }),
-      newLayer('text', d, { text: '“', font: 'anton', x: 190, y: 640, size: 420, color: '#96120F', upper: false }, 'Úvodzovka'),
-      newLayer('header', d, { color: '#171717' }),
-      newLayer('captions', d, { style: 'marker', y: 1020, size: 82, color: '#171717', upper: false }),
-      newLayer('visualizer', d, { style: 'line', y: 1348, color: '#96120F' }),
-      newLayer('progress', d, { color: '#96120F', ink: '#171717' }),
+    tracks: (d) => [
+      one('background', d, { style: 'citat' }),
+      one('text', d, { text: '“', x: 190, y: 640, size: 420, color: '#96120F', upper: false }, 'Úvodzovka'),
+      one('header', d, { color: '#171717' }),
+      captionsTrack({ style: 'marker', y: 1020, size: 82, color: '#171717', upper: false }),
+      one('visualizer', d, { style: 'line', y: 1348, color: '#96120F' }),
+      one('progress', d, { color: '#96120F', ink: '#171717' }),
     ],
   },
-  {
-    id: 'blank', name: 'Prázdny', hint: 'Čierne pozadie a titulky, zvyšok si poskladáš',
-    layers: (d) => [newLayer('background', d), newLayer('captions', d)],
-  },
 ];
+/** Not a template: nothing at all. */
+export const BLANK = 'blank';
+export const BLANK_MS = 30_000;
 export const presetOf = (id: string) => PRESETS.find((p) => p.id === id) ?? PRESETS[0];
+export const presetTracks = (id: string, dur: number) => (id === BLANK ? [] : presetOf(id).tracks(dur));
+export const presetName = (id: string) => (id === BLANK ? 'Prázdny' : presetOf(id).name);
 
-/** The template's stack instead of the current one. Captions, speakers and the rest of the project stay. */
-export const withPreset = (d: ClipDoc, id: string): ClipDoc => ({ ...d, template: id, layers: presetOf(id).layers(durationMs(d)) });
+/** The template's tracks instead of the current ones. Captions, speakers and the rest of the project stay. */
+export const withPreset = (d: ClipDoc, id: string): ClipDoc => ({ ...d, template: id, tracks: presetTracks(id, durationMs(d)) });
 
-/** Projects saved by the first version had a template name and no layers. */
+/** A project with nothing in it. */
+export const blankDoc = (): ClipDoc => ({ v: 3, template: BLANK, description: '', episode: null, source: { from: 0, to: BLANK_MS }, speakers: {}, captions: [], tracks: [] });
+
+/** Another episode, another part of it, or just another length. Items that ran to the end still do; what lies past
+ *  the new end is cut. Captions made for other audio would be out of step, so they stay only when the audio is the
+ *  same stretch from the same start. */
+export function withSource(d: ClipDoc, episode: Episode | null, source: { from: number; to: number }): ClipDoc {
+  const old = durationMs(d), dur = Math.max(1, source.to - source.from);
+  const same = (d.episode?.id ?? null) === (episode?.id ?? null) && d.source.from === source.from;
+  const tracks = d.tracks.map((t) => ({ ...t, items: t.items.filter((i) => i.start < dur - 50).map((i) => ({ ...i, end: i.end >= old ? dur : Math.min(i.end, dur) })) }));
+  const captions = same ? d.captions.filter((c) => c.start < dur - 50).map((c) => (c.end > dur ? resized(c, c.start, dur) : c)) : [];
+  return { ...d, episode, source, tracks, captions };
+}
+
+/** Projects saved by earlier versions: v1 had a template name only, v2 one "layer" per row. */
 export function migrate(raw: unknown): ClipDoc {
-  const d = raw as ClipDoc & { v: number; headline?: string };
-  if (d.v === 2 && Array.isArray(d.layers)) return d;
+  const d = raw as Omit<ClipDoc, 'v'> & { v: number; headline?: string; layers?: { id: string; type: string; name: string; hidden?: boolean; start: number; end: number; p: Props }[] };
+  if (d.v === 3 && Array.isArray(d.tracks)) return d as ClipDoc;
   const dur = durationMs(d);
-  const layers = presetOf(d.template).layers(dur);
-  if (d.headline?.trim()) layers.push(newLayer('text', dur, { text: d.headline.trim() }, 'Nadpis'));
-  const { headline: _h, ...rest } = d;
-  return { ...rest, v: 2, description: d.description ?? '', layers };
+  let tracks: Track[];
+  if (Array.isArray(d.layers)) {
+    tracks = d.layers.map((l) => (l.type === 'captions'
+      ? { ...captionsTrack(l.p), name: l.name, hidden: l.hidden }
+      : { ...newTrack(l.name, [newItem(l.type as ItemType, l.start, Math.min(l.end, dur), l.p)]), hidden: l.hidden }));
+  } else {
+    tracks = presetTracks(d.template, dur);
+    if (d.headline?.trim()) tracks.push(one('text', dur, { text: d.headline.trim() }, 'Nadpis'));
+  }
+  const { headline: _h, layers: _l, ...rest } = d;
+  return { ...rest, v: 3, description: d.description ?? '', episode: d.episode ?? null, tracks };
+}
+
+export const findItem = (d: ClipDoc, id: string) => { for (const t of d.tracks) { const i = t.items.find((x) => x.id === id); if (i) return { track: t, item: i }; } return null; };
+export const mapItem = (d: ClipDoc, id: string, fn: (i: Item) => Item): ClipDoc => ({ ...d, tracks: d.tracks.map((t) => (t.items.some((i) => i.id === id) ? { ...t, items: t.items.map((i) => (i.id === id ? fn(i) : i)) } : t)) });
+export const mapTrack = (d: ClipDoc, id: string, fn: (t: Track) => Track): ClipDoc => ({ ...d, tracks: d.tracks.map((t) => (t.id === id ? fn(t) : t)) });
+
+/** Two items out of one, cut at `at`. A video or a sound goes on in the second part where the first one stopped. */
+export function splitItem(i: Item, at: number): [Item, Item] | null {
+  const cut = Math.round(at);
+  if (cut < i.start + MIN_MS || cut > i.end - MIN_MS) return null;
+  const from = typeof i.p.from === 'number' ? i.p.from : 0;
+  const media = i.type === 'video' || i.type === 'audio';
+  return [{ ...i, end: cut }, { ...i, id: uid(), start: cut, p: media ? { ...i.p, from: from + (cut - i.start) / 1000 } : { ...i.p } }];
+}
+
+/** Is [start, end) free on this track (optionally ignoring one item)? */
+export const isFree = (t: Track, start: number, end: number, except?: string) => t.items.every((i) => i.id === except || i.end <= start || i.start >= end);
+
+// ---------- where an item is in the picture ----------
+
+export interface Box { x: number; y: number; w: number; h: number }
+const num = (p: Props, k: string, d: number) => (typeof p[k] === 'number' ? (p[k] as number) : d);
+
+/** The frame drawn around an item in the preview: centre and size in video pixels. Null = it has no place of its own
+ *  (a background fills the picture, a sound is not seen). For text and the ready-made pieces this is a close guess. */
+export function boxOf(type: ItemType | 'captions', p: Props): Box | null {
+  const x = num(p, 'x', SAFE_CX), y = num(p, 'y', HEIGHT / 2), k = num(p, 'scale', 1);
+  switch (type) {
+    case 'background': case 'audio': return null;
+    case 'image': case 'video': return { x, y, w: num(p, 'w', WIDTH), h: num(p, 'h', HEIGHT) };
+    case 'visualizer': {
+      const s = num(p, 'size', 1);
+      return p.style === 'ring' ? { x, y, w: 700 * s, h: 700 * s } : p.style === 'line' ? { x, y, w: SAFE_W - 80, h: 110 * s } : { x, y, w: SAFE_W - 60, h: 500 * s };
+    }
+    case 'header': return { x, y, w: 780 * k, h: 104 * k };
+    case 'progress': return { x, y, w: (SAFE_W - 80) * k, h: 90 * k };
+    case 'captions': return { x, y, w: SAFE_W * k, h: 400 * k };
+    case 'text': {
+      const size = num(p, 'size', 74);
+      const text = String(p.text ?? '');
+      const lines = text.split('\n').reduce((n, l) => n + Math.max(1, Math.ceil((l.length * size * 0.5) / SAFE_W)), 0);
+      const widest = Math.min(SAFE_W, Math.max(size, ...text.split('\n').map((l) => l.length * size * 0.52)));
+      return { x, y, w: widest + size * 0.4, h: lines * size * 1.1 + size * 0.2 };
+    }
+  }
+}
+
+/** The settings after the item was made `f` times bigger (dragging a corner of its frame). */
+export function scaled(type: ItemType | 'captions', p: Props, f: number): Props {
+  const mul = (k: string, d: number, lo: number, hi: number) => ({ [k]: Math.round(Math.min(hi, Math.max(lo, num(p, k, d) * f)) * 100) / 100 });
+  if (type === 'image' || type === 'video') return { ...p, ...mul('w', WIDTH, 20, 6000), ...mul('h', HEIGHT, 20, 6000) };
+  if (type === 'visualizer') return { ...p, ...mul('size', 1, 0.1, 5) };
+  if (type === 'text') return { ...p, ...mul('size', 74, 10, 900) };
+  return { ...p, ...mul('scale', 1, 0.1, 5) };
 }
 
 // ---------- captions ----------
@@ -154,7 +239,7 @@ export function split(c: Caption, at: number): [Caption, Caption] | null {
   if (words.length < 2) return null;
   let n = words.findIndex((w) => (w[1] + w[2]) / 2 >= at);
   if (n <= 0) n = n === 0 || at <= c.start ? 1 : words.length - 1;
-  const mid = at > c.start + MIN_CAPTION_MS && at < c.end - MIN_CAPTION_MS ? Math.round(at) : words[n][1];
+  const mid = at > c.start + MIN_MS && at < c.end - MIN_MS ? Math.round(at) : words[n][1];
   const a = words.slice(0, n), b = words.slice(n);
   return [
     { ...c, end: mid, text: a.map((w) => w[0]).join(' '), words: a.map((w) => [w[0], Math.min(w[1], mid), Math.min(w[2], mid)] as Word) },
@@ -168,7 +253,7 @@ export function merged(a: Caption, b: Caption): Caption {
   return { ...a, end: b.end, text: `${a.text.trim()} ${b.text.trim()}`.trim(), words: [...wa, ...wb] };
 }
 
-export const sorted = (list: Caption[]) => [...list].sort((a, b) => a.start - b.start);
+export const sorted = <T extends { start: number }>(list: T[]) => [...list].sort((a, b) => a.start - b.start);
 
 // ---------- from the transcript ----------
 
@@ -185,7 +270,7 @@ export function captionsFromSentences(sentences: SrcSentence[], from: number, to
   let speaker: string | null = null;
   const flush = () => {
     if (!cur.length) return;
-    out.push({ id: uid(), start: cur[0][1], end: Math.max(cur[cur.length - 1][2], cur[0][1] + MIN_CAPTION_MS), text: cur.map((w) => w[0]).join(' '), speaker, words: cur });
+    out.push({ id: uid(), start: cur[0][1], end: Math.max(cur[cur.length - 1][2], cur[0][1] + MIN_MS), text: cur.map((w) => w[0]).join(' '), speaker, words: cur });
     cur = [];
   };
   for (const s of sentences) {
@@ -277,7 +362,7 @@ export function sampleDoc(template = 'eter'): ClipDoc {
   const captions: Caption[] = lines.map(([speaker, text], i) => ({ id: `s${i}`, start: i * step, end: (i + 1) * step, text, speaker, words: spread(tokenize(text), i * step + 80, (i + 1) * step - 150) }));
   const source = { from: 0, to: lines.length * step };
   return {
-    v: 2, template, description: '', episode: { id: 'sample', title: 'Ukážková epizóda', show: 'Ranná šou' },
-    source, speakers: { S1: 'Kika', S2: 'Mišo' }, captions, layers: presetOf(template).layers(durationMs({ source })),
+    v: 3, template, description: '', episode: { id: 'sample', title: 'Ukážková epizóda', show: 'Ranná šou' },
+    source, speakers: { S1: 'Kika', S2: 'Mišo' }, captions, tracks: presetTracks(template, durationMs({ source })),
   };
 }

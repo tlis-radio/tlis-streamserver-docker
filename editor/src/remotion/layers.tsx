@@ -1,6 +1,7 @@
-// How each kind of layer is drawn. A clip is its layers painted bottom to top (see Clip.tsx); every layer reads
-// its own settings from `layer.p`. The settings a person can change are listed in app/fields.ts: a key added here
-// needs a line there to become editable.
+// How each kind of item is drawn. A clip is its tracks painted bottom to top, and on each track the item that is on
+// at that moment (see Layers at the end); every item reads its own settings from `p`. The settings a person can
+// change are listed in app/fields.ts: a key added here needs a line there to become editable. Where an item sits
+// (x, y, scale, rotation, opacity) is applied around it by Placed, the same for every kind.
 //
 //   background  eter (moving red light) · vlna (black, red glow, grid) · citat (paper) · solid · gradient
 //   visualizer  the clip's real audio: ring (around the logo) · bars (mirrored wall) · line (thin row)
@@ -8,14 +9,17 @@
 //   captions    bold (spoken word in the speaker's colour) · reveal (words appear as said) · marker (highlighter)
 //   text        any text, anywhere, for any stretch of time
 //   progress    episode title and a bar that fills up
+//   image       an uploaded picture · video: an uploaded video · audio: an uploaded sound (heard, not seen)
 import React from 'react';
-import { AbsoluteFill, random } from 'remotion';
-import { HEIGHT, WIDTH, type Caption, type ClipDoc, type Layer, type LayerType } from '../doc';
+import { AbsoluteFill, Audio, Img, OffthreadVideo, Sequence, random } from 'remotion';
+import { FPS, HEIGHT, WIDTH, type Caption, type ClipDoc, type ItemType, type Props } from '../doc';
 import {
   ANTON, BANDS, INTER, Logo, LogoPaths, ON_DARK, ON_LIGHT, RED, RED_HOT, SAFE, SAFE_CX, SAFE_W,
   captionAt, clamp, fit, isDark, pop, speakerColor, speakerName, wordState, type SceneProps,
 } from './parts';
 
+/** an item, or the captions track standing in for one */
+type Layer = { id: string; start: number; p: Props };
 type LP = { layer: Layer; s: SceneProps };
 const n = (l: Layer, k: string, d: number) => (typeof l.p[k] === 'number' ? (l.p[k] as number) : d);
 const t = (l: Layer, k: string, d: string) => (typeof l.p[k] === 'string' ? (l.p[k] as string) : d);
@@ -153,7 +157,7 @@ const Header: React.FC<LP> = ({ layer, s }) => {
       </div>
       <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
         <div style={{ fontFamily: INTER, fontWeight: 900, fontSize: 34, letterSpacing: 5, color: ink, lineHeight: 1.1 }}>RÁDIO TLIS</div>
-        {s.doc.episode.show && <div style={{ fontFamily: INTER, fontWeight: 500, fontSize: 28, color: ink, opacity: 0.7, lineHeight: 1.25, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 620 }}>{s.doc.episode.show}</div>}
+        {s.doc.episode?.show && <div style={{ fontFamily: INTER, fontWeight: 500, fontSize: 28, color: ink, opacity: 0.7, lineHeight: 1.25, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 620 }}>{s.doc.episode.show}</div>}
       </div>
     </div>
   );
@@ -163,7 +167,7 @@ const Progress: React.FC<LP> = ({ layer, s }) => {
   const color = t(layer, 'color', '#FFFFFF'), ink = t(layer, 'ink', '#FFFFFF');
   return (
     <div style={{ position: 'absolute', left: SAFE.left + 40, width: SAFE_W - 80, top: n(layer, 'y', 1450) - 36 }}>
-      {b(layer, 'title', true) && <div style={{ fontFamily: INTER, fontWeight: 700, fontSize: 27, color: ink, opacity: 0.85, textAlign: 'center', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', marginBottom: 16 }}>{s.doc.episode.title}</div>}
+      {b(layer, 'title', true) && s.doc.episode && <div style={{ fontFamily: INTER, fontWeight: 700, fontSize: 27, color: ink, opacity: 0.85, textAlign: 'center', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', marginBottom: 16 }}>{s.doc.episode.title}</div>}
       <div style={{ height: 8, borderRadius: 4, background: `${ink}33`, overflow: 'hidden' }}>
         <div style={{ height: '100%', width: `${clamp(s.progress) * 100}%`, background: color, borderRadius: 4 }} />
       </div>
@@ -176,7 +180,7 @@ const TextLayer: React.FC<LP> = ({ layer, s }) => {
   const inMs = s.ms - layer.start;
   return (
     <div style={{
-      position: 'absolute', left: n(layer, 'x', SAFE_CX) - SAFE_W / 2, width: SAFE_W, top: n(layer, 'y', 480), transform: 'translateY(-50%)', textAlign: 'center', whiteSpace: 'pre-wrap',
+      position: 'absolute', left: SAFE.left, width: SAFE_W, top: n(layer, 'y', 480), transform: 'translateY(-50%)', textAlign: 'center', whiteSpace: 'pre-wrap',
       fontFamily: t(layer, 'font', 'anton') === 'inter' ? INTER : ANTON, fontWeight: t(layer, 'font', 'anton') === 'inter' ? 800 : 400, fontSize: size, lineHeight: 1.08, letterSpacing: 1,
       color: t(layer, 'color', '#FFFFFF'), textTransform: b(layer, 'upper', true) ? 'uppercase' : 'none', opacity: layer.start > 0 ? clamp(inMs / 200) : 1,
     }}>{t(layer, 'text', '')}</div>
@@ -246,15 +250,64 @@ const Captions: React.FC<LP> = ({ layer, s }) => {
   );
 };
 
-const DRAW: Record<LayerType, React.FC<LP>> = { background: Background, visualizer: Visualizer, header: Header, captions: Captions, text: TextLayer, progress: Progress };
+// ---------------------------------------------------------------- uploaded media
 
-/** Every layer that is on at this moment, bottom to top. */
+const Missing: React.FC<{ layer: Layer; what: string }> = ({ layer, what }) => (
+  <div style={{ ...frameOf(layer), border: '6px dashed rgba(255,255,255,.5)', color: 'rgba(255,255,255,.7)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: INTER, fontSize: 34, textAlign: 'center' }}>{what}</div>
+);
+
+/** the frame a picture or a video fills: `w` × `h` around the middle of the picture at height `y` (Placed moves it sideways) */
+function frameOf(layer: Layer): React.CSSProperties {
+  const w = n(layer, 'w', WIDTH), h = n(layer, 'h', HEIGHT), fit = t(layer, 'fit', 'contain');
+  return { position: 'absolute', left: WIDTH / 2 - w / 2, top: n(layer, 'y', HEIGHT / 2) - h / 2, width: w, height: h, objectFit: fit === 'cover' ? 'cover' : fit === 'fill' ? 'fill' : 'contain', borderRadius: n(layer, 'radius', 0) };
+}
+
+const Picture: React.FC<LP> = ({ layer, s }) => {
+  const src = s.assets[t(layer, 'asset', '')];
+  return src ? <Img src={src} style={frameOf(layer)} /> : <Missing layer={layer} what="Vyber obrázok" />;
+};
+
+const Movie: React.FC<LP> = ({ layer, s }) => {
+  const src = s.assets[t(layer, 'asset', '')];
+  return src ? <OffthreadVideo src={src} startFrom={Math.round(n(layer, 'from', 0) * FPS)} volume={n(layer, 'volume', 1)} style={frameOf(layer)} /> : <Missing layer={layer} what="Vyber video" />;
+};
+
+const Sound: React.FC<LP> = ({ layer, s }) => {
+  const src = s.assets[t(layer, 'asset', '')];
+  return src ? <Audio src={src} startFrom={Math.round(n(layer, 'from', 0) * FPS)} volume={n(layer, 'volume', 1)} /> : null;
+};
+
+const DRAW: Record<ItemType, React.FC<LP>> = { background: Background, visualizer: Visualizer, header: Header, text: TextLayer, progress: Progress, image: Picture, video: Movie, audio: Sound };
+
+/** Puts what is inside where the item's settings say: moved sideways from where it is drawn (the middle of the safe
+ *  area, or of the picture for media), scaled and turned around its own centre, and faded. A background and a
+ *  sound have no place. */
+const Placed: React.FC<{ type: ItemType | 'captions'; p: Props; children: React.ReactNode }> = ({ type, p, children }) => {
+  if (type === 'background' || type === 'audio') return <>{children}</>;
+  const media = type === 'image' || type === 'video';
+  const num = (k: string, d: number) => (typeof p[k] === 'number' ? (p[k] as number) : d);
+  const cx = media ? WIDTH / 2 : SAFE_CX;
+  const x = num('x', cx), y = num('y', HEIGHT / 2);
+  // a visualizer and a text grow by their own size, media by width and height; the rest by 'scale'
+  const k = type === 'visualizer' || type === 'text' || media ? 1 : num('scale', 1);
+  return (
+    <AbsoluteFill style={{ transformOrigin: cx + 'px ' + y + 'px', transform: 'translateX(' + (x - cx) + 'px) rotate(' + num('rot', 0) + 'deg) scale(' + k + ')', opacity: num('opacity', 1) }}>
+      {children}
+    </AbsoluteFill>
+  );
+};
+
+/** Every track bottom to top; on each, every item for its own stretch of time. */
 export const Layers: React.FC<{ s: SceneProps }> = ({ s }) => (
   <>
-    {s.doc.layers.map((layer) => {
-      if (layer.hidden || s.ms < layer.start || s.ms > layer.end + 40) return null;
-      const Draw = DRAW[layer.type];
-      return Draw ? <Draw key={layer.id} layer={layer} s={s} /> : null;
+    {s.doc.tracks.map((track) => {
+      if (track.hidden) return null;
+      if (track.kind === 'captions') return <Placed key={track.id} type="captions" p={track.p}><Captions layer={{ id: track.id, start: 0, p: track.p }} s={s} /></Placed>;
+      return track.items.map((item) => {
+        const Draw = DRAW[item.type];
+        const from = Math.round((item.start / 1000) * FPS), len = Math.max(1, Math.round(((item.end - item.start) / 1000) * FPS));
+        return Draw ? <Sequence key={item.id} from={from} durationInFrames={len} layout="none"><Placed type={item.type} p={item.p}><Draw layer={item} s={s} /></Placed></Sequence> : null;
+      });
     })}
   </>
 );

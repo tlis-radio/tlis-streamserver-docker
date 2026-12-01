@@ -5,7 +5,7 @@ import { spring } from 'remotion';
 import { useAudioData, visualizeAudio } from '@remotion/media-utils';
 import { loadFont as loadInter } from '@remotion/google-fonts/Inter';
 import { loadFont as loadAnton } from '@remotion/google-fonts/Anton';
-import { FPS, speakerName, speakerOrder, type Caption, type ClipDoc } from '../doc';
+import { FPS, SAFE, SAFE_CX, SAFE_W, speakerName, speakerOrder, type Caption, type ClipDoc } from '../doc';
 
 // latin-ext: ľščťžýáíéúäôň
 export const INTER = loadInter('normal', { weights: ['500', '700', '800', '900'], subsets: ['latin', 'latin-ext'] }).fontFamily;
@@ -14,10 +14,7 @@ export const ANTON = loadAnton('normal', { weights: ['400'], subsets: ['latin', 
 export const RED = '#96120F';
 export const RED_HOT = '#E5261C';
 
-/** What Instagram covers on a 1080×1920 reel: nothing that must be read goes outside this box. */
-export const SAFE = { top: 250, bottom: 1500, left: 70, right: 930 };
-export const SAFE_CX = (SAFE.left + SAFE.right) / 2;
-export const SAFE_W = SAFE.right - SAFE.left;
+export { SAFE, SAFE_CX, SAFE_W };
 
 export const clamp = (v: number, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, v));
 
@@ -32,6 +29,8 @@ export interface SceneProps {
   bands: number[];
   /** the low end of it, 0..1: what the picture breathes with */
   bass: number;
+  /** uploaded media: asset id → address it can be loaded from right now */
+  assets: Record<string, string>;
 }
 
 // ---------- the audio spectrum ----------

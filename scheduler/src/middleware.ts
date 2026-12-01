@@ -6,7 +6,9 @@
 // The two share nothing but the SQLite database on the data volume.
 import { NextResponse, type NextRequest } from 'next/server';
 
-export const config = { runtime: 'nodejs' };
+// /editor/* is only passed on to the editor container (next.config.mjs): the roles below do not concern it, and a
+// big upload must not go through here
+export const config = { runtime: 'nodejs', matcher: ['/((?!editor(?:/|$)).*)'] };
 
 export function middleware(req: NextRequest) {
   const role = process.env.SCHEDULER_ROLE ?? 'all';

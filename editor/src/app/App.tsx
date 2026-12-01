@@ -1,22 +1,31 @@
-// TLIS Strih: the shell. Checks the curator's login, then shows one of three screens:
-//   the list of projects  ·  "new clip" (episode, part of it, template)  ·  the editor of one project
-// The address says which: /editor?project=7, or /editor?episode=396&from=61000&to=95000 (sent from Prepisovňa).
+// TLIS Strih: the shell. Checks the curator's login, then shows one of these screens:
+//   the list of projects
+//   new project: FIRST what it starts from, full screen (blank, or a template)
+//                blank    → the editor opens at once: no episode, no tracks, nothing
+//                template → then which episode and which part of it, and the project is made
+//   the editor of one project
+// The address says which: /editor?project=7, or /editor?episode=396&from=61000&to=95000 (sent from Prepisovňa:
+// the part is already chosen, so picking what to start from makes the project).
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Thumbnail } from '@remotion/player';
+import { Player, Thumbnail } from '@remotion/player';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faArrowLeft, faMagnifyingGlass, faPlus, faScissors, faTrash } from '@fortawesome/free-solid-svg-icons';
-import { FPS, HEIGHT, MAX_MS, PRESETS, WIDTH, captionsFromSentences, durationFrames, presetOf, sampleDoc, withPreset, type ClipDoc } from '../doc';
+import {
+  BLANK, FPS, HEIGHT, MAX_MS, PRESETS, WIDTH, blankDoc, captionsFromSentences, durationFrames, presetName, presetTracks, sampleDoc, withPreset,
+  type ClipDoc, type Episode,
+} from '../doc';
 import { Clip } from '../remotion/Clip';
 import { api, clock, embedded, loadTranscript, onLoginChange, tokens, type ArchiveRow, type Me, type Project, type ProjectRow, type TranscriptData } from './api';
 import { Editor } from './Editor';
 import { DialogHost, confirmBox } from './ui';
 
-type Screen = { at: 'home' } | { at: 'new'; episode?: string; from?: number; to?: number } | { at: 'project'; id: number };
+type Given = { episode: string; from?: number; to?: number };
+type Screen = { at: 'home' } | { at: 'new'; given?: Given } | { at: 'project'; id: number };
 
 function screenFromUrl(): Screen {
   const q = new URLSearchParams(window.location.search);
   if (q.get('project')) return { at: 'project', id: Number(q.get('project')) };
-  if (q.get('episode')) return { at: 'new', episode: q.get('episode')!, from: q.get('from') ? Number(q.get('from')) : undefined, to: q.get('to') ? Number(q.get('to')) : undefined };
+  if (q.get('episode')) return { at: 'new', given: { episode: q.get('episode')!, from: q.get('from') ? Number(q.get('from')) : undefined, to: q.get('to') ? Number(q.get('to')) : undefined } };
   return { at: 'home' };
 }
 
@@ -53,7 +62,7 @@ export function App() {
     <>
       <DialogHost />
       {screen.at === 'project' ? <Editor key={screen.id} id={screen.id} me={me} onBack={() => go({ at: 'home' })} />
-        : screen.at === 'new' ? <NewClip init={screen} onCancel={() => go({ at: 'home' })} onCreated={(id) => go({ at: 'project', id })} />
+        : screen.at === 'new' ? <NewProject given={screen.given} onCancel={() => go({ at: 'home' })} onCreated={(id) => go({ at: 'project', id })} />
           : <Home me={me} onOpen={(id) => go({ at: 'project', id })} onNew={() => go({ at: 'new' })} />}
     </>
   );
@@ -74,26 +83,26 @@ function Home({ me, onOpen, onNew }: { me: Me; onOpen: (id: number) => void; onN
     <div className="page">
       <div className="bar">
         <div className="bar-title"><FontAwesomeIcon icon={faScissors} /> Strih</div>
-        <button className="btn-primary" onClick={onNew}><FontAwesomeIcon icon={faPlus} />Nový klip</button>
+        <button className="btn-primary" onClick={onNew}><FontAwesomeIcon icon={faPlus} />Nový projekt</button>
       </div>
       {err && <div className="error">{err}</div>}
       {rows && !rows.length && (
         <div className="empty">
-          <b>Zatiaľ žiadny klip</b>
-          <span>Vyber úsek epizódy (najviac 2 minúty), šablónu, a titulky sa vyrobia z prepisu. Dá sa aj z Prepisovne: označ vety a stlač „Do strihu“.</span>
-          <button className="btn-primary" onClick={onNew}><FontAwesomeIcon icon={faPlus} />Nový klip</button>
+          <b>Zatiaľ žiadny projekt</b>
+          <span>Začni prázdnym projektom alebo šablónou. Dá sa aj z Prepisovne: označ vety a stlač „Do strihu“.</span>
+          <button className="btn-primary" onClick={onNew}><FontAwesomeIcon icon={faPlus} />Nový projekt</button>
         </div>
       )}
       <div className="projects">
         {rows?.map((p) => (
           <div key={p.id} className="project" onClick={() => onOpen(p.id)}>
-            <div className="project-thumb" data-template={p.template}>{presetOf(p.template).name}</div>
+            <div className="project-thumb" data-template={p.template}>{presetName(p.template)}</div>
             <div className="project-body">
               <div className="project-name">{p.name}</div>
-              <div className="dim small">{p.episodeTitle ?? '—'}</div>
+              <div className="dim small">{p.episodeTitle ?? 'bez epizódy'}</div>
               <div className="dim small">{clock(p.durationMs)} · {p.captions} titulkov · {p.updatedByName ?? p.ownerName ?? ''} · {new Date(p.updatedAt).toLocaleString('sk-SK', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })}</div>
             </div>
-            {(me.manageAll || p.ownerId === me.id) && <button className="btn-ghost danger" title="Zmazať" onClick={(e) => { e.stopPropagation(); remove(p); }}><FontAwesomeIcon icon={faTrash} /></button>}
+            {(me.manageAll || p.ownerId === me.id) && <button className="icon-btn" title="Zmazať" onClick={(e) => { e.stopPropagation(); remove(p); }}><FontAwesomeIcon icon={faTrash} /></button>}
           </div>
         ))}
       </div>
@@ -101,41 +110,120 @@ function Home({ me, onOpen, onNew }: { me: Me; onOpen: (id: number) => void; onN
   );
 }
 
-// ---------------------------------------------------------------- new clip
+// ---------------------------------------------------------------- what a project starts from
 
-const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+/** One template as a card: a still, and the real thing playing while the pointer is over it. */
+function TemplateCard({ id, name, hint, doc, frame, on, onPick }: { id: string; name: string; hint: string; doc: ClipDoc; frame: number; on?: boolean; onPick: () => void }) {
+  const [hover, setHover] = useState(false);
+  const frames = Math.max(2, durationFrames(doc));
+  return (
+    <button type="button" className={on ? 'template on' : 'template'} onClick={onPick} onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)} data-id={id}>
+      <div className="template-thumb">
+        {hover
+          ? <Player component={Clip} inputProps={{ doc, audioUrl: null }} durationInFrames={frames} fps={FPS} compositionWidth={WIDTH} compositionHeight={HEIGHT} style={{ width: '100%' }} autoPlay loop acknowledgeRemotionLicense />
+          : <Thumbnail component={Clip} inputProps={{ doc, audioUrl: null }} compositionWidth={WIDTH} compositionHeight={HEIGHT} fps={FPS} durationInFrames={frames} frameToDisplay={Math.min(frame, frames - 1)} style={{ width: '100%' }} />}
+      </div>
+      <div className="template-name">{name}</div>
+      <div className="template-hint">{hint}</div>
+    </button>
+  );
+}
 
-/** The templates as cards. With `doc` each card shows that project wearing the template; without, a sample. */
-export function TemplateCards({ value, onChange, doc, frame }: { value: string; onChange: (t: string) => void; doc?: ClipDoc; frame?: number }) {
+/** The templates as cards (the editor's Šablóny tab): each shows this project wearing the template. */
+export function TemplateCards({ value, onChange, doc, frame }: { value: string; onChange: (t: string) => void; doc: ClipDoc; frame: number }) {
+  // without captions of its own a project would show an empty card: borrow the sample's words for the picture
+  const base = doc.captions.length ? doc : { ...doc, captions: sampleDoc().captions, speakers: sampleDoc().speakers };
   return (
     <div className="templates">
-      {PRESETS.map((t) => {
-        const d = doc ? withPreset(doc, t.id) : sampleDoc(t.id);
-        return (
-          <button key={t.id} type="button" className={value === t.id ? 'template on' : 'template'} onClick={() => onChange(t.id)}>
-            <div className="template-thumb">
-              <Thumbnail component={Clip} inputProps={{ doc: d, audioUrl: null }} compositionWidth={WIDTH} compositionHeight={HEIGHT} fps={FPS}
-                durationInFrames={Math.max(2, durationFrames(d))} frameToDisplay={Math.min(frame ?? 70, durationFrames(d) - 1)} style={{ width: '100%' }} />
-            </div>
-            <div className="template-name">{t.name}</div>
-            <div className="template-hint">{t.hint}</div>
-          </button>
-        );
-      })}
+      {PRESETS.map((t) => <TemplateCard key={t.id} id={t.id} name={t.name} hint={t.hint} doc={withPreset(base, t.id)} frame={doc.captions.length ? frame : 70} on={value === t.id} onPick={() => onChange(t.id)} />)}
     </div>
   );
 }
 
-function NewClip({ init, onCancel, onCreated }: { init: { episode?: string; from?: number; to?: number }; onCancel: () => void; onCreated: (id: number) => void }) {
+function NewProject({ given, onCancel, onCreated }: { given?: Given; onCancel: () => void; onCreated: (id: number) => void }) {
+  const [template, setTemplate] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+
+  const create = async (id: string, src?: Picked) => {
+    setBusy(true); setErr('');
+    try {
+      let doc: ClipDoc = blankDoc();
+      let name = 'Nový projekt';
+      if (src) {
+        const dur = src.source.to - src.source.from;
+        name = src.episode.title;
+        doc = {
+          ...doc, template: id, episode: src.episode, source: src.source, tracks: presetTracks(id, dur),
+          description: [src.episode.show, src.episode.title].filter(Boolean).join(' · '),
+          // a template shows captions, so it gets them; a blank project gets nothing it was not asked for
+          speakers: id === BLANK ? {} : { ...src.data.speakerNames },
+          captions: id === BLANK ? [] : captionsFromSentences(src.data.sentences, src.source.from, src.source.to),
+        };
+      }
+      const p = await api<Project>('/api/clips', { method: 'POST', json: { name, doc } });
+      onCreated(p.id);
+    } catch (e) { setErr((e as Error).message); setBusy(false); }
+  };
+
+  // a template needs an episode: the second step (skipped when Prepisovňa already sent the part)
+  if (template && template !== BLANK) {
+    return <SourcePicker title={`Šablóna ${presetName(template)}: z ktorej epizódy a ktorý úsek?`} ok={busy ? 'Vytváram…' : 'Vytvoriť projekt'} busy={busy} error={err}
+      init={given} onCancel={() => setTemplate(null)} onDone={(src) => create(template, src)} />;
+  }
+  const pick = (id: string) => { if (busy) return; if (id === BLANK && !given) create(BLANK); else setTemplate(id); };
+
+  return (
+    <div className="page gallery-page">
+      <div className="bar">
+        <div className="bar-title"><button className="icon-btn" onClick={onCancel} title="Späť"><FontAwesomeIcon icon={faArrowLeft} /></button> Nový projekt</div>
+        {busy && <span className="dim">Vytváram…</span>}
+      </div>
+      {err && <div className="error">{err}</div>}
+      <div className="gallery">
+        <div className="gallery-head">
+          <h1>Z čoho začneš?</h1>
+          <p>Prázdny projekt je naozaj prázdny: epizódu, titulky, médiá aj všetko ostatné si pridáš sám. Šablóna je hotová sada stôp pre úsek epizódy a dá sa potom celá prerobiť.</p>
+        </div>
+        <div className="gallery-grid">
+          <button type="button" className="template blank" onClick={() => (given ? setBlankGiven(given, create, setErr, setBusy) : pick(BLANK))}>
+            <div className="template-thumb"><FontAwesomeIcon icon={faPlus} /></div>
+            <div className="template-name">Prázdny projekt</div>
+            <div className="template-hint">{given ? 'Len zvuk vybraného úseku, nič iné' : 'Nič v ňom nie je: žiadna epizóda, žiadne stopy'}</div>
+          </button>
+          {PRESETS.map((t) => <TemplateCard key={t.id} id={t.id} name={t.name} hint={t.hint} doc={sampleDoc(t.id)} frame={70} onPick={() => pick(t.id)} />)}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Blank, but the part of an episode came with the link from Prepisovňa: the project gets that audio and nothing else. */
+async function setBlankGiven(given: Given, create: (id: string, src?: Picked) => Promise<void>, setErr: (e: string) => void, setBusy: (b: boolean) => void) {
+  if (given.from == null || given.to == null) return create(BLANK);
+  setBusy(true);
+  try {
+    const data = await loadTranscript(given.episode);
+    await create(BLANK, { episode: { id: data.episode.id, title: data.episode.title, show: data.episode.show }, source: { from: Math.max(0, Math.round(given.from)), to: Math.round(given.to) }, data });
+  } catch (e) { setErr((e as Error).message); setBusy(false); }
+}
+
+// ---------------------------------------------------------------- which episode, which part of it
+
+export interface Picked { episode: Episode; source: { from: number; to: number }; data: TranscriptData }
+
+const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+
+/** Full screen: find an episode that has a transcript, then click the sentence the clip starts at and the one it ends at. */
+export function SourcePicker({ title, ok, busy, error, init, onCancel, onDone }: {
+  title: string; ok: string; busy?: boolean; error?: string; init?: { episode: string; from?: number; to?: number }; onCancel: () => void; onDone: (p: Picked) => void;
+}) {
   const [episodes, setEpisodes] = useState<ArchiveRow[] | null>(null);
   const [q, setQ] = useState('');
-  const [episodeId, setEpisodeId] = useState(init.episode ?? '');
+  const [episodeId, setEpisodeId] = useState(init?.episode ?? '');
   const [data, setData] = useState<TranscriptData | null>(null);
-  const [range, setRange] = useState<{ from: number; to: number } | null>(init.from != null && init.to != null && init.to > init.from ? { from: init.from, to: init.to } : null);
-  const [template, setTemplate] = useState('eter');
-  const [name, setName] = useState('');
+  const [range, setRange] = useState<{ from: number; to: number } | null>(init?.from != null && init.to != null && init.to > init.from ? { from: init.from, to: init.to } : null);
   const [err, setErr] = useState('');
-  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     if (episodeId) return;
@@ -144,12 +232,12 @@ function NewClip({ init, onCancel, onCreated }: { init: { episode?: string; from
   useEffect(() => {
     if (!episodeId) return;
     setData(null);
-    loadTranscript(episodeId).then((d) => { setData(d); setName((n) => n || d.episode.title); }, (e: Error) => setErr(e.message));
+    loadTranscript(episodeId).then(setData, (e: Error) => setErr(e.message));
   }, [episodeId]);
 
   const found = useMemo(() => {
     const words = norm(q).split(/\s+/).filter(Boolean);
-    return (episodes ?? []).filter((e) => words.every((w) => norm(`${e.title} ${e.show ?? ''}`).includes(w))).slice(0, 60);
+    return (episodes ?? []).filter((e) => words.every((w) => norm(`${e.title} ${e.show ?? ''}`).includes(w))).slice(0, 80);
   }, [episodes, q]);
 
   const len = range ? range.to - range.from : 0;
@@ -160,83 +248,58 @@ function NewClip({ init, onCancel, onCreated }: { init: { episode?: string; from
     if (!range || ended || s.startMs < range.from) { setRange({ from: s.startMs, to: s.endMs }); setEnded(false); }
     else { setRange({ from: range.from, to: s.endMs }); setEnded(true); }
   };
-  // arriving from Prepisovňa with a part already chosen: show it
+  // arriving with a part already chosen: show it
   useEffect(() => { if (data) document.querySelector('.sentence.on')?.scrollIntoView({ block: 'center' }); }, [data]);
 
-  const create = async () => {
+  const done = () => {
     if (!data || !range) return;
-    setBusy(true); setErr('');
-    try {
-      const source = { from: Math.max(0, Math.round(range.from)), to: Math.round(range.to) };
-      const doc: ClipDoc = {
-        v: 2, template, layers: presetOf(template).layers(source.to - source.from), description: [data.episode.show, data.episode.title].filter(Boolean).join(' · '),
-        episode: { id: data.episode.id, title: data.episode.title, show: data.episode.show },
-        source,
-        speakers: { ...data.speakerNames },
-        captions: captionsFromSentences(data.sentences, range.from, range.to),
-      };
-      const p = await api<Project>('/api/clips', { method: 'POST', json: { name: name.trim() || data.episode.title, doc } });
-      onCreated(p.id);
-    } catch (e) { setErr((e as Error).message); setBusy(false); }
+    onDone({ episode: { id: data.episode.id, title: data.episode.title, show: data.episode.show }, source: { from: Math.max(0, Math.round(range.from)), to: Math.round(range.to) }, data });
   };
 
   return (
-    <div className="page">
+    <div className="page picker">
       <div className="bar">
-        <div className="bar-title"><button className="btn-ghost" onClick={onCancel}><FontAwesomeIcon icon={faArrowLeft} /></button> Nový klip</div>
+        <div className="bar-title"><button className="icon-btn" onClick={onCancel} title="Späť"><FontAwesomeIcon icon={faArrowLeft} /></button> {title}</div>
         <div className="row">
           {range && <span className={tooLong ? 'bad' : 'dim'}>{clock(range.from)} – {clock(range.to)} · {Math.round(len / 1000)} s{tooLong ? ' (najviac 120 s)' : ''}</span>}
-          <button className="btn-primary" disabled={!data || !range || tooLong || len < 1000 || busy} onClick={create}>{busy ? 'Vytváram…' : 'Vytvoriť klip'}</button>
+          <button className="btn-primary" disabled={!data || !range || tooLong || len < 1000 || busy} onClick={done}>{ok}</button>
         </div>
       </div>
-      {err && <div className="error">{err}</div>}
-      <div className="new">
-        <div className="new-col">
-          <div className="section-title">1 · Epizóda a úsek</div>
-          {!episodeId && (
-            <>
-              <label className="search"><FontAwesomeIcon icon={faMagnifyingGlass} /><input autoFocus placeholder="Hľadať epizódu s hotovým prepisom…" value={q} onChange={(e) => setQ(e.target.value)} /></label>
-              <div className="list">
-                {!episodes && <div className="dim pad">Načítavam archív…</div>}
-                {episodes && !found.length && <div className="dim pad">Nič sa nenašlo. Klip sa dá urobiť len z epizódy, ktorá už má prepis.</div>}
-                {found.map((e) => (
-                  <button key={e.id} className="list-row" onClick={() => setEpisodeId(e.id)}>
-                    <span className="grow"><b>{e.title}</b><span className="dim small"> {e.show ?? ''}</span></span>
-                    <span className="dim small">{e.date ? new Date(e.date).toLocaleDateString('sk-SK') : ''} · {clock(e.durationSec * 1000)}</span>
-                  </button>
-                ))}
-              </div>
-            </>
-          )}
-          {episodeId && (
-            <>
-              <div className="row between">
-                <div><b>{data?.episode.title ?? `Epizóda ${episodeId}`}</b> <span className="dim small">{data?.episode.show ?? ''}</span></div>
-                <button className="btn" onClick={() => { setEpisodeId(''); setData(null); setRange(null); }}>Iná epizóda</button>
-              </div>
-              <div className="dim small">Klikni na vetu, kde má klip začať, potom na vetu, kde má skončiť.</div>
-              <div className="list sentences">
-                {!data && <div className="dim pad">Načítavam prepis…</div>}
-                {data && !data.sentences.length && <div className="dim pad">Táto epizóda ešte nemá prepis.</div>}
-                {data?.sentences.map((s) => {
-                  const on = !!range && s.endMs > range.from && s.startMs < range.to;
-                  return (
-                    <button key={s.idx} className={`sentence${on ? ' on' : ''}`} onClick={() => pick(s)}>
-                      <span className="time">{clock(s.startMs)}</span>
-                      <span>{s.speaker && <b className="dim">{data.speakerNames[s.speaker] ?? s.speaker}: </b>}{s.text}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </>
-          )}
-        </div>
-        <div className="new-col narrow">
-          <div className="section-title">2 · Šablóna alebo prázdny projekt</div>
-          <TemplateCards value={template} onChange={setTemplate} />
-          <div className="section-title">3 · Názov projektu</div>
-          <input className="field" value={name} onChange={(e) => setName(e.target.value)} placeholder="Názov klipu" />
-        </div>
+      {(err || error) && <div className="error">{err || error}</div>}
+      <div className="picker-body">
+        {!episodeId ? (
+          <>
+            <label className="search"><FontAwesomeIcon icon={faMagnifyingGlass} /><input autoFocus placeholder="Hľadať epizódu s hotovým prepisom…" value={q} onChange={(e) => setQ(e.target.value)} /></label>
+            <div className="list">
+              {!episodes && <div className="dim pad">Načítavam archív…</div>}
+              {episodes && !found.length && <div className="dim pad">Nič sa nenašlo. Úsek sa dá vybrať len z epizódy, ktorá už má prepis.</div>}
+              {found.map((e) => (
+                <button key={e.id} className="list-row" onClick={() => setEpisodeId(e.id)}>
+                  <span className="grow"><b>{e.title}</b><span className="dim small"> {e.show ?? ''}</span></span>
+                  <span className="dim small">{e.date ? new Date(e.date).toLocaleDateString('sk-SK') : ''} · {clock(e.durationSec * 1000)}</span>
+                </button>
+              ))}
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="row between">
+              <div><b>{data?.episode.title ?? `Epizóda ${episodeId}`}</b> <span className="dim small">{data?.episode.show ?? ''}</span></div>
+              <button className="btn" onClick={() => { setEpisodeId(''); setData(null); setRange(null); }}>Iná epizóda</button>
+            </div>
+            <div className="hint">Klikni na vetu, kde má klip začať, potom na vetu, kde má skončiť. Najviac 2 minúty.</div>
+            <div className="list sentences">
+              {!data && <div className="dim pad">Načítavam prepis…</div>}
+              {data && !data.sentences.length && <div className="dim pad">Táto epizóda ešte nemá prepis.</div>}
+              {data?.sentences.map((s) => (
+                <button key={s.idx} className={!!range && s.endMs > range.from && s.startMs < range.to ? 'sentence on' : 'sentence'} onClick={() => pick(s)}>
+                  <span className="time">{clock(s.startMs)}</span>
+                  <span>{s.speaker && <b className="dim">{data.speakerNames[s.speaker] ?? s.speaker}: </b>}{s.text}</span>
+                </button>
+              ))}
+            </div>
+          </>
+        )}
       </div>
     </div>
   );

@@ -1,5 +1,6 @@
 // Strih: the saved projects of the clip editor (the `editor` container, served under /editor).
-// A project is one JSON document made and read by the editor: episode, the part of it, template, captions.
+// A project is one JSON document made and read by the editor: layers, captions and, when it has audio, the episode
+// and the part of it (a blank project has no episode).
 // The curator keeps it, says who may change it, and knows nothing more about what is inside.
 import { desc, eq } from 'drizzle-orm';
 import { db, schema } from '@/db';
@@ -9,15 +10,15 @@ const P = schema.clipProjects;
 const MAX_DOC = 2_000_000; // characters; a two-minute clip with every word timed is about 100 kB
 
 export interface ClipInput { name?: string; doc?: unknown }
-interface DocHead { template?: unknown; episode?: { id?: unknown; title?: unknown }; source?: { from?: unknown; to?: unknown }; captions?: unknown }
+interface DocHead { template?: unknown; episode?: { id?: unknown; title?: unknown } | null; source?: { from?: unknown; to?: unknown }; captions?: unknown }
 
 function head(doc: unknown) {
   const d = (doc && typeof doc === 'object' ? doc : {}) as DocHead;
   const from = Number(d.source?.from), to = Number(d.source?.to);
   return {
     template: typeof d.template === 'string' ? d.template : '',
-    episodeId: d.episode?.id != null ? String(d.episode.id) : null,
-    episodeTitle: typeof d.episode?.title === 'string' ? d.episode.title : null,
+    episodeId: d.episode && d.episode.id != null ? String(d.episode.id) : null,
+    episodeTitle: d.episode && typeof d.episode.title === 'string' ? d.episode.title : null,
     durationMs: Number.isFinite(from) && Number.isFinite(to) ? Math.max(0, to - from) : 0,
     captions: Array.isArray(d.captions) ? d.captions.length : 0,
   };
@@ -46,7 +47,7 @@ export function loadClip(id: number) {
 function clean(b: ClipInput) {
   const json = JSON.stringify(b.doc ?? null);
   const h = head(b.doc);
-  if (!h.template || !h.episodeId) throw new HttpError(400, 'Projekt nemá šablónu alebo epizódu.');
+  if (!h.template || !h.durationMs) throw new HttpError(400, 'Projekt nemá šablónu alebo dĺžku.');
   if (json.length > MAX_DOC) throw new HttpError(413, 'Projekt je priveľký.');
   return { json, h };
 }

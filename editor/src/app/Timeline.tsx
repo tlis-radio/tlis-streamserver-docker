@@ -1,19 +1,19 @@
-// The timeline. One row per layer (the top row is the layer drawn on top), and the clip's audio as a waveform at
-// the bottom. On the left of every row is what the layer is, with a switch to hide it. The captions row holds one
-// block per caption; every other layer is one bar: when it comes on and when it goes off.
-// A block or bar is dragged to move it and pulled by its ends to change its length; captions stop at their
-// neighbours, so they never overlap. Click or drag the ruler or the waveform to move the playhead; double-click
-// empty space in the captions row for a new caption. Ctrl + wheel zooms. The scrollbar below is the editor's own.
+// The timeline. One row per track (the top row is drawn on top), and the episode's audio as a waveform at the bottom.
+// On the left of every row is the track's name with a switch to hide it. A track holds any number of items one after
+// another; the captions track holds one block per caption.
+// An item is dragged to move it and pulled by its ends to change its length; it stops at its neighbours, so two
+// never overlap. Click or drag the ruler or the waveform to move the playhead; double-click empty space in the
+// captions row for a new caption. Ctrl + wheel zooms. The scrollbar below is the editor's own.
 import React, { memo, useEffect, useMemo, useRef } from 'react';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import { faEye, faEyeSlash, faVolumeHigh } from '@fortawesome/free-solid-svg-icons';
-import { MIN_CAPTION_MS, durationMs, resized, sorted, type ClipDoc, type Layer } from '../doc';
+import { faEye, faEyeSlash, faLayerGroup, faPen, faVolumeHigh } from '@fortawesome/free-solid-svg-icons';
+import { ITEM_LABEL, MIN_MS, durationMs, mapItem, mapTrack, resized, sorted, type ClipDoc, type Item, type Track } from '../doc';
 import { ON_DARK, speakerColor } from '../remotion/parts';
 import { clock } from './api';
-import { LAYER_ICON } from './fields';
+import { ITEM_ICON } from './fields';
 import { HScroll } from './ui';
 
-export type Sel = { kind: 'caption' | 'layer'; id: string } | null;
+export type Sel = { kind: 'caption' | 'item' | 'track'; id: string } | null;
 
 interface Props {
   doc: ClipDoc; ms: number; playing: boolean; pps: number; sel: Sel; peaks: number[] | null;
@@ -23,15 +23,17 @@ interface Props {
   onMark: () => void;
   onLive: (fn: (d: ClipDoc) => ClipDoc) => void;
   onCommit: (fn: (d: ClipDoc) => ClipDoc) => void;
-  onAdd: (ms: number) => void;
+  onAddCaption: (ms: number) => void;
   onZoom: (factor: number) => void;
+  /** choose (or change) the episode and the part of it */
+  onPickSource: () => void;
 }
 
 type Mode = 'move' | 'left' | 'right';
 
 /** Something with a start and an end on the timeline. `onRange` gets the new stretch while it is dragged. */
-const Bar = memo(function Bar({ start, end, lo, hi, pps, on, dim, color, label, cls, onPick, onMark, onRange }: {
-  start: number; end: number; lo: number; hi: number; pps: number; on: boolean; dim?: boolean; color: string; label: string; cls: string;
+const Bar = memo(function Bar({ start, end, lo, hi, pps, on, color, label, cls, onPick, onMark, onRange }: {
+  start: number; end: number; lo: number; hi: number; pps: number; on: boolean; color?: string; label: string; cls: string;
   onPick: () => void; onMark: () => void; onRange: (start: number, end: number) => void;
 }) {
   const drag = useRef<{ mode: Mode; x: number; start: number; end: number; moved: boolean } | null>(null);
@@ -49,13 +51,13 @@ const Bar = memo(function Bar({ start, end, lo, hi, pps, on, dim, color, label, 
     const dx = ((e.clientX - d.x) / pps) * 1000;
     const len = d.end - d.start;
     if (d.mode === 'move') { const s = Math.min(Math.max(d.start + dx, lo), hi - len); onRange(s, s + len); }
-    else if (d.mode === 'left') onRange(Math.min(Math.max(d.start + dx, lo), d.end - MIN_CAPTION_MS), d.end);
-    else onRange(d.start, Math.max(Math.min(d.end + dx, hi), d.start + MIN_CAPTION_MS));
+    else if (d.mode === 'left') onRange(Math.min(Math.max(d.start + dx, lo), d.end - MIN_MS), d.end);
+    else onRange(d.start, Math.max(Math.min(d.end + dx, hi), d.start + MIN_MS));
   };
   const up = () => { drag.current = null; };
   const h = { onPointerMove: move, onPointerUp: up, onPointerCancel: up };
   return (
-    <div className={`bar-item ${cls}${on ? ' on' : ''}${dim ? ' dim' : ''}`} style={{ left: (start / 1000) * pps, width: Math.max(8, ((end - start) / 1000) * pps), ['--c' as string]: color }} onPointerDown={down('move')} {...h} title={label}>
+    <div className={`bar-item ${cls}${on ? ' on' : ''}`} style={{ left: (start / 1000) * pps, width: Math.max(8, ((end - start) / 1000) * pps), ['--c' as string]: color ?? '#fff' }} onPointerDown={down('move')} {...h} title={label}>
       <div className="grip l" onPointerDown={down('left')} {...h} />
       <span>{label}</span>
       <div className="grip r" onPointerDown={down('right')} {...h} />
@@ -85,13 +87,17 @@ function Wave({ peaks, width, height }: { peaks: number[]; width: number; height
 
 const PAD = 10; // space before 0:00, so the first block's grip is not on the edge
 
-export function Timeline({ doc, ms, playing, pps, sel, peaks, onSel, onSeek, onMark, onLive, onCommit, onAdd, onZoom }: Props) {
+export const itemLabel = (i: Item) => (i.type === 'text' ? String(i.p.text ?? '').replace(/\s+/g, ' ') || 'Text'
+  : i.type === 'image' || i.type === 'video' || i.type === 'audio' ? String(i.p.asset ?? '').replace(/^[a-f0-9]{8}-/, '') || ITEM_LABEL[i.type] : ITEM_LABEL[i.type]);
+export const trackIcon = (t: Track) => (t.kind === 'captions' ? ITEM_ICON.captions : t.items.length && t.items.every((i) => i.type === t.items[0].type) ? ITEM_ICON[t.items[0].type] : faLayerGroup);
+
+export function Timeline({ doc, ms, playing, pps, sel, peaks, onSel, onSeek, onMark, onLive, onCommit, onAddCaption, onZoom, onPickSource }: Props) {
   const dur = durationMs(doc);
   const width = (dur / 1000) * pps;
   const scroller = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
   const caps = useMemo(() => sorted(doc.captions), [doc.captions]);
-  const rows = useMemo(() => [...doc.layers].reverse(), [doc.layers]);
+  const rows = useMemo(() => [...doc.tracks].reverse(), [doc.tracks]);
 
   const at = (clientX: number) => {
     const box = inner.current!.getBoundingClientRect();
@@ -119,16 +125,13 @@ export function Timeline({ doc, ms, playing, pps, sel, peaks, onSel, onSeek, onM
   useEffect(() => {
     const el = scroller.current;
     if (!el) return;
-    const on = (e: WheelEvent) => {
-      if (e.ctrlKey || e.metaKey) { e.preventDefault(); zoom.current(e.deltaY < 0 ? 1.2 : 1 / 1.2); }
-    };
+    const on = (e: WheelEvent) => { if (e.ctrlKey || e.metaKey) { e.preventDefault(); zoom.current(e.deltaY < 0 ? 1.2 : 1 / 1.2); } };
     el.addEventListener('wheel', on, { passive: false });
     return () => el.removeEventListener('wheel', on);
   }, []);
 
   const step = pps >= 120 ? 1 : pps >= 50 ? 2 : pps >= 24 ? 5 : 10;
   const ticks = Array.from({ length: Math.floor(dur / 1000 / step) + 1 }, (_, i) => i * step);
-  const setLayer = (id: string, fn: (l: Layer) => Layer, how: 'live' | 'commit' = 'live') => (how === 'live' ? onLive : onCommit)((d) => ({ ...d, layers: d.layers.map((l) => (l.id === id ? fn(l) : l)) }));
 
   return (
     <div className="tl">
@@ -136,14 +139,17 @@ export function Timeline({ doc, ms, playing, pps, sel, peaks, onSel, onSeek, onM
         {/* what each row is */}
         <div className="tl-heads">
           <div className="tl-head ruler-h" />
-          {rows.map((l) => (
-            <div key={l.id} className={`tl-head ${l.type}${sel?.kind === 'layer' && sel.id === l.id ? ' on' : ''}${l.hidden ? ' off' : ''}`} onClick={() => onSel({ kind: 'layer', id: l.id })}>
-              <FontAwesomeIcon icon={LAYER_ICON[l.type]} className="tl-icon" />
-              <span>{l.name}</span>
-              <button type="button" title={l.hidden ? 'Zobraziť vrstvu' : 'Skryť vrstvu'} onClick={(e) => { e.stopPropagation(); setLayer(l.id, (x) => ({ ...x, hidden: !x.hidden }), 'commit'); }}><FontAwesomeIcon icon={l.hidden ? faEyeSlash : faEye} /></button>
+          {rows.map((t) => (
+            <div key={t.id} className={`tl-head ${t.kind}${sel?.kind === 'track' && sel.id === t.id ? ' on' : ''}${t.hidden ? ' off' : ''}`} onClick={() => onSel({ kind: 'track', id: t.id })}>
+              <FontAwesomeIcon icon={trackIcon(t)} className="tl-icon" />
+              <span>{t.name}</span>
+              <button type="button" title={t.hidden ? 'Zobraziť stopu' : 'Skryť stopu'} onClick={(e) => { e.stopPropagation(); onCommit((d) => mapTrack(d, t.id, (x) => ({ ...x, hidden: !x.hidden }))); }}><FontAwesomeIcon icon={t.hidden ? faEyeSlash : faEye} /></button>
             </div>
           ))}
-          <div className="tl-head audio"><FontAwesomeIcon icon={faVolumeHigh} className="tl-icon" /><span>Zvuk epizódy</span></div>
+          <div className="tl-head audio" onClick={onPickSource} title="Vybrať epizódu a úsek">
+            <FontAwesomeIcon icon={faVolumeHigh} className="tl-icon" /><span>{doc.episode ? 'Zvuk epizódy' : 'Bez epizódy'}</span>
+            <button type="button"><FontAwesomeIcon icon={faPen} /></button>
+          </div>
         </div>
 
         <div className="tl-scroll" ref={scroller}>
@@ -151,31 +157,32 @@ export function Timeline({ doc, ms, playing, pps, sel, peaks, onSel, onSeek, onM
             <div className="ruler" {...seek}>
               {ticks.map((s) => <div key={s} className="tick" style={{ left: PAD + s * pps }}><span>{clock(s * 1000)}</span></div>)}
             </div>
-            {rows.map((l) => (l.type === 'captions' ? (
-              <div key={l.id} className={`tl-row captions${l.hidden ? ' off' : ''}`}
-                onPointerDown={(e) => { if (e.target === e.currentTarget) { onSel({ kind: 'layer', id: l.id }); onSeek(at(e.clientX)); } }}
-                onDoubleClick={(e) => { if (e.target === e.currentTarget) onAdd(at(e.clientX)); }}>
-                <div className="tl-lane" style={{ left: PAD, width }}>
-                  {caps.map((c, i) => (
-                    <Bar key={c.id} cls="cap" start={c.start} end={c.end} pps={pps} on={sel?.kind === 'caption' && sel.id === c.id} color={speakerColor(doc, c.speaker, ON_DARK)} label={c.text}
-                      lo={i ? caps[i - 1].end : 0} hi={i < caps.length - 1 ? caps[i + 1].start : dur}
-                      onPick={() => onSel({ kind: 'caption', id: c.id })} onMark={onMark}
-                      onRange={(s, e) => onLive((d) => ({ ...d, captions: d.captions.map((x) => (x.id === c.id ? resized(x, s, e) : x)) }))} />
-                  ))}
+            {rows.map((t) => {
+              const items = sorted(t.items);
+              return (
+                <div key={t.id} className={`tl-row ${t.kind}${t.hidden ? ' off' : ''}`}
+                  onPointerDown={(e) => { if (e.target === e.currentTarget) { onSel({ kind: 'track', id: t.id }); onSeek(at(e.clientX)); } }}
+                  onDoubleClick={(e) => { if (t.kind === 'captions' && e.target === e.currentTarget) onAddCaption(at(e.clientX)); }}>
+                  <div className="tl-lane" style={{ left: PAD, width }}>
+                    {t.kind === 'captions' ? caps.map((c, i) => (
+                      <Bar key={c.id} cls="cap" start={c.start} end={c.end} pps={pps} on={sel?.kind === 'caption' && sel.id === c.id} color={speakerColor(doc, c.speaker, ON_DARK)} label={c.text}
+                        lo={i ? caps[i - 1].end : 0} hi={i < caps.length - 1 ? caps[i + 1].start : dur}
+                        onPick={() => onSel({ kind: 'caption', id: c.id })} onMark={onMark}
+                        onRange={(s, e) => onLive((d) => ({ ...d, captions: d.captions.map((x) => (x.id === c.id ? resized(x, s, e) : x)) }))} />
+                    )) : items.map((it, i) => (
+                      <Bar key={it.id} cls={`lay ${it.type}`} start={it.start} end={Math.min(it.end, dur)} pps={pps} on={sel?.kind === 'item' && sel.id === it.id} label={itemLabel(it)}
+                        lo={i ? items[i - 1].end : 0} hi={i < items.length - 1 ? items[i + 1].start : dur}
+                        onPick={() => onSel({ kind: 'item', id: it.id })} onMark={onMark}
+                        onRange={(s, e) => onLive((d) => mapItem(d, it.id, (x) => ({ ...x, start: Math.round(s), end: Math.round(e) })))} />
+                    ))}
+                  </div>
                 </div>
-              </div>
-            ) : (
-              <div key={l.id} className={`tl-row${l.hidden ? ' off' : ''}`} onPointerDown={(e) => { if (e.target === e.currentTarget) onSel({ kind: 'layer', id: l.id }); }}>
-                <div className="tl-lane" style={{ left: PAD, width }}>
-                  <Bar cls={`lay ${l.type}`} start={l.start} end={Math.min(l.end, dur)} lo={0} hi={dur} pps={pps} on={sel?.kind === 'layer' && sel.id === l.id} color="#6b7280"
-                    label={l.type === 'text' ? String(l.p.text ?? l.name) : l.name} onPick={() => onSel({ kind: 'layer', id: l.id })} onMark={onMark}
-                    onRange={(s, e) => setLayer(l.id, (x) => ({ ...x, start: Math.round(s), end: Math.round(e) }))} />
-                </div>
-              </div>
-            )))}
-            <div className="tl-row audio" {...seek}>
+              );
+            })}
+            <div className="tl-row audio" {...(doc.episode ? seek : {})}>
               <div className="tl-lane" style={{ left: PAD, width }}>
-                {peaks ? <Wave peaks={peaks} width={width} height={40} /> : <span className="track-note">Načítavam zvuk…</span>}
+                {!doc.episode ? <span className="track-note">Klip nemá zvuk z epizódy. Vyber epizódu a úsek ceruzkou vľavo.</span>
+                  : peaks ? <Wave peaks={peaks} width={width} height={40} /> : <span className="track-note">Načítavam zvuk…</span>}
               </div>
             </div>
             <div className="playhead" style={{ left: PAD + (ms / 1000) * pps }} />

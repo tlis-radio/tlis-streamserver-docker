@@ -1,29 +1,32 @@
 // The editor of one project, laid out like a video editor:
 //   top     project name, saving, export
-//   left    what you can put in: templates, layers, captions, project (tabs with icons along the top)
-//   middle  the player: the same component the renderer uses, optionally under an Instagram overlay
-//   right   the settings of whatever is selected (a layer or a caption)
-//   bottom  tools and the timeline: one row per layer
+//   left    what you can put in: templates, your media, ready-made elements, captions, project (tabs with icons)
+//   middle  the player: the same component the renderer uses. Click a thing in it to pick it, drag its frame to
+//           move it, drag a corner to resize it. Optionally under an Instagram overlay.
+//   right   the settings of whatever is selected (an item, a track or a caption)
+//   bottom  tools and the timeline: one row per track, any number of items on each
 // Every change is saved to the curator a moment later; nothing here ever touches the transcript.
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Player, type PlayerRef } from '@remotion/player';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import {
-  faArrowDown, faArrowLeft, faArrowRotateLeft, faArrowRotateRight, faArrowUp, faArrowUpRightFromSquare, faClosedCaptioning, faCopy, faCropSimple, faDownload, faEye, faEyeSlash,
-  faFileExport, faFileImport, faFilm, faGear, faLayerGroup, faMagnifyingGlassMinus, faMagnifyingGlassPlus, faMobileScreen, faObjectGroup, faPause, faPlay, faPlus, faScissors,
-  faSwatchbook, faTrash,
+  faArrowDown, faArrowLeft, faArrowRotateLeft, faArrowRotateRight, faArrowUp, faArrowUpFromBracket, faArrowUpRightFromSquare, faClosedCaptioning, faCopy, faCropSimple, faCubes,
+  faDownload, faEye, faEyeSlash, faFileExport, faFileImport, faFilm, faGear, faMagnifyingGlassMinus, faMagnifyingGlassPlus, faMobileScreen, faMusic, faObjectGroup, faPause,
+  faPhotoFilm, faPlay, faPlus, faScissors, faSwatchbook, faTrash, faVideo,
 } from '@fortawesome/free-solid-svg-icons';
 import {
-  FPS, HEIGHT, LAYER_LABEL, LAYER_TYPES, MIN_CAPTION_MS, WIDTH, captionsFromCues, captionsFromSentences, durationFrames, durationMs, merged, migrate, moved, newLayer,
-  parseSrt, resized, sorted, speakerOrder, split, spread, toSrt, tokenize, uid, withPreset, withText, type Caption, type ClipDoc, type Layer, type LayerType,
+  FPS, HEIGHT, ITEM_LABEL, MAX_MS, MIN_MS, WIDTH, boxOf, captionsFromCues, captionsFromSentences, captionsTrack, durationFrames, durationMs, findItem, isFree, mapItem, mapTrack,
+  merged, migrate, moved, newItem, newTrack, parseSrt, resized, scaled, sorted, speakerOrder, split, splitItem, spread, toSrt, tokenize, uid, withPreset, withSource, withText,
+  type Caption, type ClipDoc, type Item, type ItemType, type Props, type Track,
 } from '../doc';
 import { Clip } from '../remotion/Clip';
 import { ON_DARK, speakerColor } from '../remotion/parts';
 import { api, authFetch, clock, downloadRender, embedded, fileName, loadAudio, loadTranscript, saveBlob, type Me, type Project, type RenderJob } from './api';
-import { TemplateCards } from './App';
-import { LAYER_ICON, fieldsOf } from './fields';
+import { SourcePicker, TemplateCards, type Picked } from './App';
+import { ITEM_ICON, fieldsOf, placeFields, type Field, type Kind } from './fields';
 import { InstaOverlay } from './Insta';
-import { Timeline, type Sel } from './Timeline';
+import { StageEdit } from './Stage';
+import { Timeline, itemLabel, trackIcon, type Sel } from './Timeline';
 import { Chip, Color, Num, Select, Switch, confirmBox } from './ui';
 
 // ---------- undo ----------
@@ -66,6 +69,25 @@ async function peaksOf(url: string): Promise<number[]> {
   } finally { ctx.close(); }
 }
 
+// ---------- uploaded media ----------
+
+export interface Asset { id: string; name: string; kind: 'image' | 'video' | 'audio'; size: number; url: string }
+
+/** How long a video or a sound is and how big a picture or a video is, read by the browser. */
+function measure(a: Asset): Promise<{ sec: number; w: number; h: number }> {
+  return new Promise((resolve) => {
+    const done = (sec: number, w: number, h: number) => resolve({ sec: Number.isFinite(sec) ? sec : 0, w, h });
+    if (a.kind === 'image') { const i = new Image(); i.onload = () => done(0, i.naturalWidth, i.naturalHeight); i.onerror = () => done(0, 0, 0); i.src = a.url; return; }
+    const m = document.createElement(a.kind === 'video' ? 'video' : 'audio');
+    m.preload = 'metadata';
+    m.onloadedmetadata = () => done(m.duration, (m as HTMLVideoElement).videoWidth ?? 0, (m as HTMLVideoElement).videoHeight ?? 0);
+    m.onerror = () => done(0, 0, 0);
+    m.src = a.url;
+  });
+}
+
+const mb = (n: number) => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1000))} kB`);
+
 // ---------- the screen ----------
 
 export function Editor({ id, me, onBack }: { id: number; me: Me; onBack: () => void }) {
@@ -77,18 +99,21 @@ export function Editor({ id, me, onBack }: { id: number; me: Me; onBack: () => v
   return <Loaded project={project} me={me} onBack={onBack} />;
 }
 
-type Tab = 'templates' | 'layers' | 'captions' | 'project';
+type Tab = 'templates' | 'media' | 'elements' | 'captions' | 'project';
 type SaveState = 'saved' | 'dirty' | 'saving' | 'error';
 const TABS: { id: Tab; label: string; icon: typeof faFilm }[] = [
-  { id: 'templates', label: 'Šablóny', icon: faSwatchbook }, { id: 'layers', label: 'Vrstvy', icon: faLayerGroup },
-  { id: 'captions', label: 'Titulky', icon: faClosedCaptioning }, { id: 'project', label: 'Projekt', icon: faGear },
+  { id: 'media', label: 'Médiá', icon: faPhotoFilm }, { id: 'elements', label: 'Prvky', icon: faCubes }, { id: 'captions', label: 'Titulky', icon: faClosedCaptioning },
+  { id: 'templates', label: 'Šablóny', icon: faSwatchbook }, { id: 'project', label: 'Projekt', icon: faGear },
 ];
+const ELEMENTS: ItemType[] = ['background', 'visualizer', 'header', 'text', 'progress'];
+/** these run for the whole clip unless told otherwise; the others get a length when they are added */
+const WHOLE: ItemType[] = ['background', 'visualizer', 'header', 'progress'];
 
 export function Loaded({ project, onBack }: { project: Project; me: Me; onBack: () => void }) {
   const { doc, commit, live, mark, undo, redo, canUndo, canRedo } = useDoc(project.doc);
   const [name, setName] = useState(project.name);
   const [sel, setSel] = useState<Sel>(null);
-  const [tab, setTab] = useState<Tab>('captions');
+  const [tab, setTab] = useState<Tab>(project.doc.tracks.length ? 'captions' : 'elements');
   const [frame, setFrame] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
@@ -98,6 +123,7 @@ export function Loaded({ project, onBack }: { project: Project; me: Me; onBack: 
   const [insta, setInsta] = useState(false);
   const [zone, setZone] = useState(false);
   const [note, setNote] = useState('');
+  const [picking, setPicking] = useState(false);
   const player = useRef<PlayerRef>(null);
 
   const dur = durationMs(doc);
@@ -105,16 +131,21 @@ export function Loaded({ project, onBack }: { project: Project; me: Me; onBack: 
   const ms = (frame / FPS) * 1000;
   const caps = useMemo(() => sorted(doc.captions), [doc.captions]);
   const selCap = sel?.kind === 'caption' ? caps.find((c) => c.id === sel.id) ?? null : null;
-  const selLayer = sel?.kind === 'layer' ? doc.layers.find((l) => l.id === sel.id) ?? null : null;
+  const selHit = sel?.kind === 'item' ? findItem(doc, sel.id) : null;
+  const selItem = selHit?.item ?? null;
+  const selTrack = sel?.kind === 'track' ? doc.tracks.find((t) => t.id === sel.id) ?? null : null;
+  const capTrack = doc.tracks.find((t) => t.kind === 'captions') ?? null;
   const current = caps.find((c) => ms >= c.start && ms < c.end) ?? null;
+  const say = useCallback((text: string) => { setNote(text); setTimeout(() => setNote((n) => (n === text ? '' : n)), 4500); }, []);
 
-  // ---- audio: the part of the episode this clip is made of
-  const { id: episodeId } = doc.episode;
+  // ---- audio: the part of the episode this clip is made of (none in a project without an episode)
+  const episodeId = doc.episode?.id ?? null;
   const { from, to } = doc.source;
   useEffect(() => {
     let alive = true;
     let url: string | null = null;
     setAudioUrl(null); setPeaks(null); setAudioErr('');
+    if (!episodeId) return;
     loadAudio(episodeId, from, to, () => alive).then((u) => {
       if (!alive || !u) return;
       url = u; setAudioUrl(u);
@@ -122,6 +153,27 @@ export function Loaded({ project, onBack }: { project: Project; me: Me; onBack: 
     }, (e: Error) => { if (alive) setAudioErr(e.message); });
     return () => { alive = false; if (url) URL.revokeObjectURL(url); };
   }, [episodeId, from, to]);
+
+  // ---- uploaded media
+  const [assets, setAssets] = useState<Asset[]>([]);
+  const [uploading, setUploading] = useState(0);
+  useEffect(() => { api<Asset[]>('/editor/api/assets').then(setAssets, () => {}); }, []);
+  const assetUrls = useMemo(() => Object.fromEntries(assets.map((a) => [a.id, a.url])), [assets]);
+  const upload = async (files: FileList | null) => {
+    for (const f of Array.from(files ?? [])) {
+      setUploading((n) => n + 1);
+      try {
+        const r = await authFetch(`/editor/api/assets?name=${encodeURIComponent(f.name)}`, { method: 'POST', body: f, headers: { 'Content-Type': f.type || 'application/octet-stream' } });
+        const j = await r.json() as Asset & { error?: string };
+        if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+        setAssets((list) => [j, ...list]);
+      } catch (e) { say(`${f.name}: ${(e as Error).message}`); } finally { setUploading((n) => n - 1); }
+    }
+  };
+  const removeAsset = async (a: Asset) => {
+    if (!await confirmBox({ title: `Zmazať „${a.name}“ z médií?`, text: 'Zmizne zo všetkých projektov, ktoré ho používajú. Nedá sa to vrátiť.', ok: 'Zmazať', danger: true })) return;
+    try { await api(`/editor/api/assets/${encodeURIComponent(a.id)}`, { method: 'DELETE' }); setAssets((l) => l.filter((x) => x.id !== a.id)); } catch (e) { say((e as Error).message); }
+  };
 
   // ---- player
   useEffect(() => {
@@ -138,9 +190,9 @@ export function Loaded({ project, onBack }: { project: Project; me: Me; onBack: 
   }, []);
   const seek = useCallback((t: number) => { const f = Math.min(frames - 1, Math.max(0, Math.round((t / 1000) * FPS))); player.current?.seekTo(f); setFrame(f); }, [frames]);
   const toggle = useCallback(() => { const p = player.current; if (!p) return; if (p.isPlaying()) p.pause(); else { if (p.getCurrentFrame() >= frames - 1) p.seekTo(0); p.play(); } }, [frames]);
-  const inputProps = useMemo(() => ({ doc, audioUrl }), [doc, audioUrl]);
+  const inputProps = useMemo(() => ({ doc, audioUrl, assets: assetUrls }), [doc, audioUrl, assetUrls]);
 
-  // ---- the preview's size, for the overlay drawn in video pixels
+  // ---- the preview's size, for what is drawn over it in video pixels
   const stage = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(0.3);
   useEffect(() => {
@@ -152,7 +204,7 @@ export function Loaded({ project, onBack }: { project: Project; me: Me; onBack: 
   }, []);
 
   // ---- saving
-  const [save, setSave] = useState<SaveState>(project.doc === migrate(project.doc) ? 'saved' : 'dirty');
+  const [save, setSave] = useState<SaveState>('saved');
   const saved = useRef({ doc: project.doc, name: project.name });
   const latest = useRef({ doc, name });
   latest.current = { doc, name };
@@ -161,7 +213,7 @@ export function Loaded({ project, onBack }: { project: Project; me: Me; onBack: 
     if (now.doc === saved.current.doc && now.name === saved.current.name) return;
     setSave('saving');
     try {
-      await api(`/api/clips/${project.id}`, { method: 'PUT', json: { name: now.name.trim() || 'Klip', doc: now.doc } });
+      await api(`/api/clips/${project.id}`, { method: 'PUT', json: { name: now.name.trim() || 'Projekt', doc: now.doc } });
       saved.current = now;
       setSave(latest.current.doc === now.doc && latest.current.name === now.name ? 'saved' : 'dirty');
     } catch { setSave('error'); }
@@ -174,68 +226,133 @@ export function Loaded({ project, onBack }: { project: Project; me: Me; onBack: 
   }, [doc, name, flush]);
   const back = async () => { await flush(); onBack(); };
 
-  const say = (text: string) => { setNote(text); setTimeout(() => setNote((n) => (n === text ? '' : n)), 3500); };
-
   // ---- captions
   const patch = useCallback((cid: string, fn: (c: Caption) => Caption, how: 'commit' | 'live' = 'commit') =>
     (how === 'commit' ? commit : live)((d) => ({ ...d, captions: d.captions.map((c) => (c.id === cid ? fn(c) : c)) })), [commit, live]);
-  const splitAt = () => {
-    const c = selCap && ms > selCap.start && ms < selCap.end ? selCap : current;
-    if (!c) return say('Postav prehrávaciu hlavu do titulku, ktorý chceš rozdeliť.');
-    const two = split(c, ms);
-    if (!two) return say('Titulok s jedným slovom sa rozdeliť nedá.');
-    commit((d) => ({ ...d, captions: d.captions.flatMap((x) => (x.id === c.id ? two : [x])) }));
-    setSel({ kind: 'caption', id: two[1].id });
-  };
-  const mergeNext = () => {
-    if (!selCap) return;
-    const next = caps[caps.indexOf(selCap) + 1];
-    if (!next) return;
-    commit((d) => ({ ...d, captions: d.captions.flatMap((x) => (x.id === selCap.id ? [merged(selCap, next)] : x.id === next.id ? [] : [x])) }));
-  };
   const addCaption = useCallback((t: number) => {
     commit((d) => {
       const list = sorted(d.captions);
       if (list.some((c) => t >= c.start && t < c.end)) return d;
       const next = list.find((c) => c.start > t);
       const end = Math.min(t + 1500, next ? next.start : durationMs(d));
-      if (end - t < MIN_CAPTION_MS) return d;
+      if (end - t < MIN_MS) return d;
       const prev = [...list].reverse().find((c) => c.end <= t);
       const c: Caption = { id: uid(), start: Math.round(t), end: Math.round(end), text: 'Nový titulok', speaker: prev?.speaker ?? null, words: spread(['Nový', 'titulok'], t, end) };
       setTimeout(() => setSel({ kind: 'caption', id: c.id }));
-      return { ...d, captions: [...d.captions, c] };
+      // captions need a track to be seen on
+      return { ...d, captions: [...d.captions, c], tracks: d.tracks.some((x) => x.kind === 'captions') ? d.tracks : [...d.tracks, captionsTrack()] };
     });
   }, [commit]);
-
-  // ---- layers
-  const setLayer = useCallback((lid: string, fn: (l: Layer) => Layer, how: 'commit' | 'live' = 'commit') =>
-    (how === 'commit' ? commit : live)((d) => ({ ...d, layers: d.layers.map((l) => (l.id === lid ? fn(l) : l)) })), [commit, live]);
-  const addLayer = (type: LayerType) => {
-    if (type === 'captions' && doc.layers.some((l) => l.type === 'captions')) return say('Vrstva titulkov už v projekte je.');
-    const l = newLayer(type, dur);
-    if (type === 'text') { l.start = Math.round(ms); l.end = Math.min(dur, Math.round(ms) + 4000); }
-    // a background belongs under everything, the rest goes on top
-    commit((d) => ({ ...d, layers: type === 'background' ? [l, ...d.layers] : [...d.layers, l] }));
-    setSel({ kind: 'layer', id: l.id });
+  const mergeNext = () => {
+    if (!selCap) return;
+    const next = caps[caps.indexOf(selCap) + 1];
+    if (!next) return;
+    commit((d) => ({ ...d, captions: d.captions.flatMap((x) => (x.id === selCap.id ? [merged(selCap, next)] : x.id === next.id ? [] : [x])) }));
   };
-  const shift = (lid: string, by: number) => commit((d) => {
-    const i = d.layers.findIndex((l) => l.id === lid), j = i + by;
-    if (i < 0 || j < 0 || j >= d.layers.length) return d;
-    const layers = [...d.layers];
-    [layers[i], layers[j]] = [layers[j], layers[i]];
-    return { ...d, layers };
+
+  // ---- items and tracks
+  const setItem = useCallback((iid: string, fn: (i: Item) => Item, how: 'commit' | 'live' = 'commit') => (how === 'commit' ? commit : live)((d) => mapItem(d, iid, fn)), [commit, live]);
+  const setTrack = useCallback((tid: string, fn: (t: Track) => Track, how: 'commit' | 'live' = 'commit') => (how === 'commit' ? commit : live)((d) => mapTrack(d, tid, fn)), [commit, live]);
+
+  /** Puts a new item on the timeline at the playhead: on the selected track when there is room, else on a new track. */
+  const place = (type: ItemType, p: Props, lenMs: number | null, trackName?: string) => {
+    const it = newItem(type, 0, dur, p);
+    commit((d) => {
+      const total = durationMs(d);
+      const at = Math.min(Math.round(ms), Math.max(0, total - MIN_MS));
+      const want = sel?.kind === 'track' ? sel.id : sel?.kind === 'item' ? findItem(d, sel.id)?.track.id : null;
+      const t = d.tracks.find((x) => x.id === want && x.kind === 'items');
+      if (t && isFree(t, at, at + MIN_MS * 2)) {
+        const next = sorted(t.items).find((i) => i.start > at);
+        it.start = at; it.end = Math.min(next ? next.start : total, lenMs == null ? total : at + lenMs);
+        return mapTrack(d, t.id, (x) => ({ ...x, items: [...x.items, it] }));
+      }
+      // a new track: a thing that runs the whole clip starts at 0, anything with a length starts at the playhead
+      it.start = lenMs == null ? 0 : at; it.end = lenMs == null ? total : Math.min(total, at + lenMs);
+      const track = newTrack(trackName ?? ITEM_LABEL[type], [it]);
+      return { ...d, tracks: type === 'background' ? [track, ...d.tracks] : [...d.tracks, track] };
+    });
+    setSel({ kind: 'item', id: it.id });
+  };
+  const addElement = (type: ItemType) => place(type, {}, WHOLE.includes(type) ? null : 4000);
+  const addAsset = async (a: Asset) => {
+    const m = await measure(a);
+    if (a.kind === 'audio') return place('audio', { asset: a.id }, m.sec ? m.sec * 1000 : 10_000, a.name);
+    if (a.kind === 'video') return place('video', { asset: a.id }, m.sec ? m.sec * 1000 : 10_000, a.name);
+    // a picture comes in at its own shape, 720 px wide at most
+    const w = Math.min(720, m.w || 720);
+    place('image', { asset: a.id, w, h: m.w ? Math.round((w * m.h) / m.w) : 720 }, 5000, a.name);
+  };
+  const addCaptionsTrack = () => {
+    if (capTrack) return say('Stopa titulkov už v projekte je.');
+    const t = captionsTrack();
+    commit((d) => ({ ...d, tracks: [...d.tracks, t] }));
+    setSel({ kind: 'track', id: t.id });
+  };
+  const shift = (tid: string, by: number) => commit((d) => {
+    const i = d.tracks.findIndex((t) => t.id === tid), j = i + by;
+    if (i < 0 || j < 0 || j >= d.tracks.length) return d;
+    const tracks = [...d.tracks];
+    [tracks[i], tracks[j]] = [tracks[j], tracks[i]];
+    return { ...d, tracks };
   });
 
+  /** Cuts what is under the playhead in two: the selected item or caption, else the caption being said. */
+  const splitAt = () => {
+    if (selItem) {
+      const two = splitItem(selItem, ms);
+      if (!two) return say('Postav prehrávaciu hlavu dovnútra vybraného prvku: tam sa rozdelí.');
+      commit((d) => mapTrack(d, selHit!.track.id, (t) => ({ ...t, items: t.items.flatMap((i) => (i.id === selItem.id ? two : [i])) })));
+      return setSel({ kind: 'item', id: two[1].id });
+    }
+    const c = selCap && ms > selCap.start && ms < selCap.end ? selCap : current;
+    if (!c) return say('Vyber prvok alebo titulok a postav doň prehrávaciu hlavu: tam sa rozdelí.');
+    const two = split(c, ms);
+    if (!two) return say('Titulok s jedným slovom sa rozdeliť nedá.');
+    commit((d) => ({ ...d, captions: d.captions.flatMap((x) => (x.id === c.id ? two : [x])) }));
+    setSel({ kind: 'caption', id: two[1].id });
+  };
+  const duplicate = () => {
+    if (!selItem || !selHit) return;
+    const copy: Item = { ...selItem, id: uid(), p: { ...selItem.p } };
+    const len = selItem.end - selItem.start;
+    commit((d) => {
+      const t = d.tracks.find((x) => x.id === selHit.track.id)!;
+      const start = Math.min(selItem.end, durationMs(d) - MIN_MS);
+      if (isFree(t, start, start + len)) { copy.start = start; copy.end = Math.min(durationMs(d), start + len); return mapTrack(d, t.id, (x) => ({ ...x, items: [...x.items, copy] })); }
+      return { ...d, tracks: [...d.tracks, newTrack(t.name, [copy])] };
+    });
+    setSel({ kind: 'item', id: copy.id });
+  };
   const remove = useCallback(() => {
     if (!sel) return;
     if (sel.kind === 'caption') commit((d) => ({ ...d, captions: d.captions.filter((x) => x.id !== sel.id) }));
-    else commit((d) => ({ ...d, layers: d.layers.filter((x) => x.id !== sel.id) }));
+    else if (sel.kind === 'track') commit((d) => ({ ...d, tracks: d.tracks.filter((t) => t.id !== sel.id) }));
+    // an item goes, and its track with it when that was the last one on it
+    else commit((d) => ({ ...d, tracks: d.tracks.map((t) => ({ ...t, items: t.items.filter((i) => i.id !== sel.id) })).filter((t, n) => t.kind === 'captions' || t.items.length || !d.tracks[n].items.some((i) => i.id === sel.id)) }));
     setSel(null);
   }, [sel, commit]);
 
   const applyTemplate = async (id: string) => {
-    if (!await confirmBox({ title: 'Použiť šablónu?', text: 'Vrstvy projektu sa nahradia vrstvami šablóny. Titulky, mená hlasov a popis ostanú. Dá sa to vrátiť cez Späť.', ok: 'Použiť' })) return;
+    if (doc.tracks.length && !await confirmBox({ title: 'Použiť šablónu?', text: 'Stopy projektu sa nahradia stopami šablóny. Titulky, mená hlasov a popis ostanú. Dá sa to vrátiť cez Späť.', ok: 'Použiť' })) return;
     commit((d) => withPreset(d, id));
+    setSel(null);
+  };
+
+  // ---- placing things in the preview
+  const target = selItem && boxOf(selItem.type, selItem.p) && ms >= selItem.start && ms <= selItem.end ? { kind: selItem.type as Kind, p: selItem.p, id: selItem.id, track: false }
+    : selTrack?.kind === 'captions' || (selCap && capTrack) ? { kind: 'captions' as Kind, p: (selTrack?.kind === 'captions' ? selTrack : capTrack!).p, id: (selTrack?.kind === 'captions' ? selTrack : capTrack!).id, track: true }
+      : null;
+  const setTarget = (fn: (p: Props) => Props) => { if (!target) return; if (target.track) setTrack(target.id, (t) => ({ ...t, p: fn(t.p) }), 'live'); else setItem(target.id, (i) => ({ ...i, p: fn(i.p) }), 'live'); };
+  const startP = useRef<Props>({});
+  const pickAt = (x: number, y: number) => {
+    for (const t of [...doc.tracks].reverse()) {
+      if (t.hidden) continue;
+      const inside = (b: ReturnType<typeof boxOf>) => !!b && Math.abs(x - b.x) <= b.w / 2 && Math.abs(y - b.y) <= b.h / 2;
+      if (t.kind === 'captions') { if (current && inside(boxOf('captions', t.p))) return setSel({ kind: 'caption', id: current.id }); continue; }
+      const it = t.items.find((i) => ms >= i.start && ms <= i.end && inside(boxOf(i.type, i.p)));
+      if (it) return setSel({ kind: 'item', id: it.id });
+    }
     setSel(null);
   };
 
@@ -246,9 +363,10 @@ export function Loaded({ project, onBack }: { project: Project; me: Me; onBack: 
       const typing = el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT';
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { if (typing) return; e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { if (typing) return; e.preventDefault(); redo(); return; }
-      if (typing || document.querySelector('.dialog-back')) return;
+      if (typing || document.querySelector('.dialog-back, .overlay')) return;
       if (e.code === 'Space') { e.preventDefault(); toggle(); }
       else if (e.key === 'Delete' || e.key === 'Backspace') remove();
+      else if (e.key === 'Escape') setSel(null);
       else if (e.key === 'ArrowLeft') seek(((player.current?.getCurrentFrame() ?? 0) - (e.shiftKey ? FPS : 1)) / FPS * 1000);
       else if (e.key === 'ArrowRight') seek(((player.current?.getCurrentFrame() ?? 0) + (e.shiftKey ? FPS : 1)) / FPS * 1000);
     };
@@ -256,26 +374,38 @@ export function Loaded({ project, onBack }: { project: Project; me: Me; onBack: 
     return () => window.removeEventListener('keydown', on);
   }, [toggle, remove, seek, undo, redo]);
 
-  // ---- SRT in and out, captions again from the transcript
+  // ---- SRT in and out, captions from the transcript
   const file = useRef<HTMLInputElement>(null);
+  const media = useRef<HTMLInputElement>(null);
+  const withCapTrack = (d: ClipDoc): ClipDoc => (d.tracks.some((t) => t.kind === 'captions') ? d : { ...d, tracks: [...d.tracks, captionsTrack()] });
   const importSrt = async (f: File) => {
     const cues = parseSrt(await f.text());
     const { captions, inEpisodeTime } = captionsFromCues(cues, doc);
-    if (!captions.length) return say(cues.length ? 'V súbore nie sú titulky, ktoré by patrili do tohto úseku.' : 'V súbore sa nenašli žiadne titulky (čakám .srt).');
-    if (!await confirmBox({ title: `Nahradiť titulky (${doc.captions.length}) titulkami zo súboru (${captions.length})?`, text: inEpisodeTime ? 'Časy v súbore sú v čase celej epizódy: posunú sa na začiatok klipu.' : undefined, ok: 'Nahradiť' })) return;
-    commit((d) => ({ ...d, captions }));
+    if (!captions.length) return say(cues.length ? 'V súbore nie sú titulky, ktoré by patrili do tohto klipu.' : 'V súbore sa nenašli žiadne titulky (čakám .srt).');
+    if (doc.captions.length && !await confirmBox({ title: `Nahradiť titulky (${doc.captions.length}) titulkami zo súboru (${captions.length})?`, text: inEpisodeTime ? 'Časy v súbore sú v čase celej epizódy: posunú sa na začiatok klipu.' : undefined, ok: 'Nahradiť' })) return;
+    commit((d) => withCapTrack({ ...d, captions }));
     setSel(null);
   };
   const exportSrt = () => saveBlob(new Blob([toSrt(doc.captions)], { type: 'application/x-subrip;charset=utf-8' }), `${fileName(name)}.srt`);
   const fromTranscript = async () => {
+    if (!doc.episode) return say('Titulky z prepisu potrebujú epizódu: vyber ju v karte Projekt alebo ceruzkou pri zvuku na časovej osi.');
     try {
       const t = await loadTranscript(doc.episode.id);
       const captions = captionsFromSentences(t.sentences, doc.source.from, doc.source.to);
       if (!captions.length) return say('Prepis v tomto úseku nemá žiadne slová.');
-      if (!await confirmBox({ title: 'Vyrobiť titulky znova z prepisu?', text: `Tvojich ${doc.captions.length} titulkov sa nahradí. Dá sa to vrátiť cez Späť.`, ok: 'Vyrobiť' })) return;
-      commit((d) => ({ ...d, captions, speakers: { ...t.speakerNames, ...d.speakers } }));
+      if (doc.captions.length && !await confirmBox({ title: 'Vyrobiť titulky znova z prepisu?', text: `Tvojich ${doc.captions.length} titulkov sa nahradí. Dá sa to vrátiť cez Späť.`, ok: 'Vyrobiť' })) return;
+      commit((d) => withCapTrack({ ...d, captions, speakers: { ...t.speakerNames, ...d.speakers } }));
       setSel(null);
     } catch (e) { say((e as Error).message); }
+  };
+
+  // ---- the episode and the part of it
+  const picked = (p: Picked) => {
+    setPicking(false);
+    const lost = doc.captions.length > 0 && (doc.episode?.id !== p.episode.id || doc.source.from !== p.source.from);
+    commit((d) => ({ ...withSource(d, p.episode, p.source), description: d.description || [p.episode.show, p.episode.title].filter(Boolean).join(' · ') }));
+    seek(0);
+    if (lost) say('Titulky patrili k inému úseku, preto zmizli. Nové vyrobíš v karte Titulky → Z prepisu.');
   };
 
   // ---- render
@@ -299,14 +429,35 @@ export function Loaded({ project, onBack }: { project: Project; me: Me; onBack: 
       if (next.state === 'done') downloadRender(next).catch((e: Error) => say(e.message));
     }, 2000);
     return () => clearInterval(t);
-  }, [jobId, jobState]);
+  }, [jobId, jobState, say]);
   const busy = job?.state === 'queued' || job?.state === 'rendering';
 
   const [thumbFrame, setThumbFrame] = useState(0);
+  // a template card shows the moment under the playhead; at the very start that is before the first word, so the first caption is shown instead
   const openTab = (t: Tab) => { if (t === 'templates') setThumbFrame(frame || Math.round(((caps[0]?.start ?? 0) / 1000) * FPS) + 12); setTab(t); };
   const speakers = speakerOrder(doc);
   const zoomBy = useCallback((k: number) => setPps((p) => Math.min(400, Math.max(10, p * k))), []);
-  const top = [...doc.layers].reverse();
+  const top = [...doc.tracks].reverse();
+
+  /** One setting, drawn by its kind. `set` is given 'live' while typing so a word is one undo step. */
+  const control = (f: Field, p: Props, set: (v: string | number | boolean, how?: 'commit' | 'live') => void) => {
+    const v = p[f.key];
+    if (f.kind === 'toggle') return <Switch key={f.key} on={v !== false} onChange={(on) => set(on)}>{f.label}</Switch>;
+    return (
+      <label key={f.key}>{f.label}
+        {f.kind === 'select' && <Select value={String(v ?? f.options[0].value)} options={f.options} onChange={(x) => set(x)} />}
+        {f.kind === 'number' && <Num value={typeof v === 'number' ? v : f.def} min={f.min} max={f.max} step={f.step} unit={f.unit} onChange={(x) => set(x)} />}
+        {f.kind === 'color' && <Color value={typeof v === 'string' ? v : '#FFFFFF'} onChange={(x) => set(x)} />}
+        {f.kind === 'text' && <textarea className="field" rows={3} value={String(v ?? '')} onFocus={mark} onChange={(e) => set(e.target.value, 'live')} />}
+        {f.kind === 'asset' && <Select value={String(v ?? '')} onChange={(x) => set(x)} options={[{ value: '', label: 'Vyber z médií…' }, ...assets.filter((a) => a.kind === f.of).map((a) => ({ value: a.id, label: a.name }))]} />}
+      </label>
+    );
+  };
+  const placeGrid = (kind: Kind, p: Props, set: (key: string) => (v: string | number | boolean, how?: 'commit' | 'live') => void) => {
+    const list = placeFields(kind);
+    if (!list.length) return null;
+    return <><div className="section-title">Umiestnenie</div><div className="two">{list.map((f) => control(f, p, set(f.key)))}</div><div className="hint">Dá sa aj v náhľade: potiahni rámik, alebo bodku v rohu.</div></>;
+  };
 
   return (
     <div className="editor">
@@ -318,7 +469,7 @@ export function Loaded({ project, onBack }: { project: Project; me: Me; onBack: 
           {save === 'error' && <button className="btn" onClick={flush}>Uložiť znova</button>}
           {note && <span className="note">{note}</span>}
         </div>
-        <input className="name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Názov klipu" spellCheck={false} />
+        <input className="name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Názov projektu" spellCheck={false} />
         <div className="top-side end">
           {embedded && <a className="icon-btn" href={`/editor?project=${project.id}`} target="_blank" rel="noreferrer" title="Otvoriť na celú obrazovku"><FontAwesomeIcon icon={faArrowUpRightFromSquare} /></a>}
           {job?.state === 'done' && <button className="btn" onClick={() => downloadRender(job).catch((e: Error) => say(e.message))}><FontAwesomeIcon icon={faDownload} />Stiahnuť znova</button>}
@@ -327,7 +478,7 @@ export function Loaded({ project, onBack }: { project: Project; me: Me; onBack: 
           ) : (
             <>
               <Select value={quality} onChange={setQuality} title="Rozlíšenie videa" options={[{ value: '1080', label: '1080 × 1920' }, { value: '720', label: '720 × 1280 (rýchlejšie)' }]} />
-              <button className="btn-primary" onClick={startRender} disabled={!audioUrl}><FontAwesomeIcon icon={faFilm} />Exportovať MP4</button>
+              <button className="btn-primary" onClick={startRender} disabled={(!!doc.episode && !audioUrl) || !doc.tracks.length}><FontAwesomeIcon icon={faFilm} />Exportovať MP4</button>
             </>
           )}
         </div>
@@ -342,30 +493,50 @@ export function Loaded({ project, onBack }: { project: Project; me: Me; onBack: 
             {TABS.map((t) => <button key={t.id} className={tab === t.id ? 'on' : ''} onClick={() => openTab(t.id)}><FontAwesomeIcon icon={t.icon} /><span>{t.label}</span></button>)}
           </div>
 
-          {tab === 'templates' && (
-            <div className="scroll pad">
-              <div className="hint">Šablóna je hotová sada vrstiev. Po použití sa dá každá vrstva zmeniť, zmazať alebo doplniť ďalšou.</div>
-              <TemplateCards value={doc.template} doc={doc} frame={thumbFrame} onChange={applyTemplate} />
-            </div>
+          {tab === 'media' && (
+            <>
+              <div className="panel-tools one">
+                <input ref={media} type="file" multiple hidden accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,video/quicktime,audio/mpeg,audio/wav,audio/mp4,audio/ogg,.mp3,.wav,.m4a,.ogg,.mov"
+                  onChange={(e) => { upload(e.target.files); e.target.value = ''; }} />
+                <button className="btn-primary" onClick={() => media.current?.click()}><FontAwesomeIcon icon={faArrowUpFromBracket} />{uploading ? `Nahrávam (${uploading})…` : 'Nahrať súbory'}</button>
+              </div>
+              <div className="scroll pad" onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); upload(e.dataTransfer.files); }}>
+                {!assets.length && <div className="drop">Pretiahni sem obrázky, videá alebo zvuky (png, jpg, webp, gif, mp4, webm, mov, mp3, wav, m4a).<br />Klik na nahraný súbor ho položí na časovú os tam, kde je prehrávacia hlava.</div>}
+                <div className="assets">
+                  {assets.map((a) => (
+                    <div key={a.id} className="asset" onClick={() => addAsset(a)} title={`Pridať na časovú os: ${a.name}`}>
+                      <div className="asset-thumb">
+                        {a.kind === 'image' ? <img src={a.url} alt="" loading="lazy" /> : <FontAwesomeIcon icon={a.kind === 'video' ? faVideo : faMusic} />}
+                        <button className="icon-btn sm" title="Zmazať z médií" onClick={(e) => { e.stopPropagation(); removeAsset(a); }}><FontAwesomeIcon icon={faTrash} /></button>
+                      </div>
+                      <div className="asset-name">{a.name}</div>
+                      <div className="asset-meta">{a.kind === 'image' ? 'obrázok' : a.kind === 'video' ? 'video' : 'zvuk'} · {mb(a.size)}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </>
           )}
 
-          {tab === 'layers' && (
+          {tab === 'elements' && (
             <div className="scroll">
               <div className="pad">
-                <div className="section-title">Pridať vrstvu</div>
+                <div className="section-title">Pridať na časovú os</div>
                 <div className="add-grid">
-                  {LAYER_TYPES.map((t) => <button key={t} onClick={() => addLayer(t)}><FontAwesomeIcon icon={LAYER_ICON[t]} /><span>{LAYER_LABEL[t]}</span></button>)}
+                  {ELEMENTS.map((t) => <button key={t} onClick={() => addElement(t)}><FontAwesomeIcon icon={ITEM_ICON[t]} /><span>{ITEM_LABEL[t]}</span></button>)}
+                  <button onClick={addCaptionsTrack}><FontAwesomeIcon icon={ITEM_ICON.captions} /><span>Titulky</span></button>
                 </div>
-                <div className="section-title">Vrstvy projektu <span className="dim">(horná je navrchu)</span></div>
+                <div className="hint">Prvok pribudne na vybranú stopu, ak je na nej pri prehrávacej hlave miesto, inak na novú stopu navrchu.</div>
+                <div className="section-title">Stopy <span className="dim">(horná je navrchu)</span></div>
               </div>
-              {!top.length && <div className="dim pad">Projekt nemá žiadnu vrstvu.</div>}
-              {top.map((l, i) => (
-                <div key={l.id} className={`layer-row${selLayer?.id === l.id ? ' on' : ''}${l.hidden ? ' off' : ''}`} onClick={() => setSel({ kind: 'layer', id: l.id })}>
-                  <FontAwesomeIcon icon={LAYER_ICON[l.type]} className="layer-icon" />
-                  <span className="grow">{l.name}</span>
-                  <button className="icon-btn sm" disabled={i === 0} title="Vyššie" onClick={(e) => { e.stopPropagation(); shift(l.id, 1); }}><FontAwesomeIcon icon={faArrowUp} /></button>
-                  <button className="icon-btn sm" disabled={i === top.length - 1} title="Nižšie" onClick={(e) => { e.stopPropagation(); shift(l.id, -1); }}><FontAwesomeIcon icon={faArrowDown} /></button>
-                  <button className="icon-btn sm" title={l.hidden ? 'Zobraziť' : 'Skryť'} onClick={(e) => { e.stopPropagation(); setLayer(l.id, (x) => ({ ...x, hidden: !x.hidden })); }}><FontAwesomeIcon icon={l.hidden ? faEyeSlash : faEye} /></button>
+              {!top.length && <div className="dim pad">Projekt je prázdny. Pridaj prvok hore, médiá v karte Médiá, alebo použi šablónu.</div>}
+              {top.map((t, i) => (
+                <div key={t.id} className={`layer-row${selTrack?.id === t.id ? ' on' : ''}${t.hidden ? ' off' : ''}`} onClick={() => setSel({ kind: 'track', id: t.id })}>
+                  <FontAwesomeIcon icon={trackIcon(t)} className="layer-icon" />
+                  <span className="grow">{t.name}</span>
+                  <button className="icon-btn sm" disabled={i === 0} title="Vyššie" onClick={(e) => { e.stopPropagation(); shift(t.id, 1); }}><FontAwesomeIcon icon={faArrowUp} /></button>
+                  <button className="icon-btn sm" disabled={i === top.length - 1} title="Nižšie" onClick={(e) => { e.stopPropagation(); shift(t.id, -1); }}><FontAwesomeIcon icon={faArrowDown} /></button>
+                  <button className="icon-btn sm" title={t.hidden ? 'Zobraziť' : 'Skryť'} onClick={(e) => { e.stopPropagation(); setTrack(t.id, (x) => ({ ...x, hidden: !x.hidden })); }}><FontAwesomeIcon icon={t.hidden ? faEyeSlash : faEye} /></button>
                 </div>
               ))}
             </div>
@@ -375,13 +546,13 @@ export function Loaded({ project, onBack }: { project: Project; me: Me; onBack: 
             <>
               <div className="panel-tools">
                 <input ref={file} type="file" accept=".srt,text/plain" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) importSrt(f); }} />
-                <button className="btn" onClick={() => file.current?.click()} title="Nahradiť titulky titulkami zo súboru .srt"><FontAwesomeIcon icon={faFileImport} />Import</button>
-                <button className="btn" onClick={exportSrt} title="Stiahnuť titulky ako .srt (dajú sa vložiť do iného projektu)"><FontAwesomeIcon icon={faFileExport} />Export</button>
-                <button className="btn" onClick={fromTranscript} title="Vyrobiť titulky znova z prepisu epizódy"><FontAwesomeIcon icon={faClosedCaptioning} />Z prepisu</button>
+                <button className="btn" onClick={() => file.current?.click()} title="Titulky zo súboru .srt"><FontAwesomeIcon icon={faFileImport} />Import</button>
+                <button className="btn" onClick={exportSrt} disabled={!caps.length} title="Stiahnuť titulky ako .srt (dajú sa vložiť do iného projektu)"><FontAwesomeIcon icon={faFileExport} />Export</button>
+                <button className="btn" onClick={fromTranscript} title="Vyrobiť titulky z prepisu epizódy"><FontAwesomeIcon icon={faClosedCaptioning} />Z prepisu</button>
               </div>
               <div className="scroll">
-                {!doc.layers.some((l) => l.type === 'captions' && !l.hidden) && <div className="warn">Titulky vo videu nevidno: projekt nemá zapnutú vrstvu Titulky. <button className="link" onClick={() => addLayer('captions')}>Pridať ju</button></div>}
-                {!caps.length && <div className="dim pad">Žiadne titulky. Dvojklikom na riadok titulkov dole pridáš nový, alebo ich vyrob „Z prepisu“.</div>}
+                {caps.length > 0 && !doc.tracks.some((t) => t.kind === 'captions' && !t.hidden) && <div className="warn">Titulky vo videu nevidno: projekt nemá zapnutú stopu titulkov. <button className="link" onClick={addCaptionsTrack}>Pridať ju</button></div>}
+                {!caps.length && <div className="dim pad">Projekt nemá titulky. Vyrob ich „Z prepisu“ (treba mať vybranú epizódu), nahraj .srt, alebo ich píš ručne: tlačidlo Titulok nad časovou osou.</div>}
                 {caps.map((c) => (
                   <CaptionRow key={c.id} c={c} on={c.id === selCap?.id} now={c === current} color={speakerColor(doc, c.speaker, ON_DARK)} name={c.speaker ? doc.speakers[c.speaker] || c.speaker : ''}
                     onPick={() => { setSel({ kind: 'caption', id: c.id }); seek(c.start + 1); }} onFocus={mark} onText={(text) => patch(c.id, (x) => withText(x, text), 'live')} />
@@ -390,11 +561,33 @@ export function Loaded({ project, onBack }: { project: Project; me: Me; onBack: 
             </>
           )}
 
+          {tab === 'templates' && (
+            <div className="scroll pad">
+              <div className="hint">Šablóna je hotová sada stôp. Po použití sa dá každý prvok zmeniť, rozstrihať, zmazať alebo doplniť ďalšími.</div>
+              <TemplateCards value={doc.template} doc={doc} frame={thumbFrame} onChange={applyTemplate} />
+            </div>
+          )}
+
           {tab === 'project' && (
             <div className="scroll pad form">
-              <label>Popis príspevku
-                <textarea className="field" rows={5} value={doc.description} onFocus={mark} onChange={(e) => live((d) => ({ ...d, description: e.target.value }))} placeholder="Text pod reel. Vo videu nie je, vidno ho v náhľade Instagramu." />
-              </label>
+              <div className="section-title">Zvuk a dĺžka</div>
+              {doc.episode ? (
+                <>
+                  <div className="hint"><b>{doc.episode.title}</b><br />{doc.episode.show ? `${doc.episode.show} · ` : ''}{clock(doc.source.from)} – {clock(doc.source.to)} z epizódy · {Math.round(dur / 1000)} s</div>
+                  <div className="actions">
+                    <button className="btn" onClick={() => setPicking(true)}>Zmeniť úsek</button>
+                    <button className="btn danger" onClick={() => commit((d) => withSource(d, null, { from: 0, to: durationMs(d) }))}>Odobrať zvuk</button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="hint">Projekt nemá zvuk z epizódy. Dĺžku si nastav sám, alebo vyber epizódu a úsek: dĺžka sa podľa neho nastaví.</div>
+                  <label>Dĺžka klipu<Num value={dur} scale={1000} digits={1} step={1} unit="s" min={1000} max={MAX_MS} onChange={(v) => commit((d) => withSource(d, null, { from: 0, to: v }))} /></label>
+                  <button className="btn" onClick={() => setPicking(true)}><FontAwesomeIcon icon={faPlus} />Vybrať epizódu a úsek</button>
+                </>
+              )}
+              <div className="section-title">Popis príspevku</div>
+              <textarea className="field" rows={5} value={doc.description} onFocus={mark} onChange={(e) => live((d) => ({ ...d, description: e.target.value }))} placeholder="Text pod reel. Vo videu nie je, vidno ho v náhľade Instagramu." />
               <button className="btn" onClick={() => navigator.clipboard.writeText(doc.description).then(() => say('Popis je v schránke.'), () => {})}><FontAwesomeIcon icon={faCopy} />Kopírovať popis</button>
               <div className="section-title">Hlasy</div>
               <div className="hint">Meno sa ukazuje nad titulkom, každý hlas má svoju farbu.</div>
@@ -404,8 +597,6 @@ export function Loaded({ project, onBack }: { project: Project; me: Me; onBack: 
                 </div>
               ))}
               <button className="btn" onClick={() => commit((d) => { let n = 1; while (speakerOrder(d).includes(`S${n}`)) n++; return { ...d, speakers: { ...d.speakers, [`S${n}`]: '' } }; })}><FontAwesomeIcon icon={faPlus} />Pridať hlas</button>
-              <div className="section-title">Zdroj</div>
-              <div className="hint">{doc.episode.show ? `${doc.episode.show} · ` : ''}{doc.episode.title}<br />{clock(doc.source.from)} – {clock(doc.source.to)} z epizódy · {Math.round(dur / 1000)} s</div>
             </div>
           )}
         </section>
@@ -414,9 +605,14 @@ export function Loaded({ project, onBack }: { project: Project; me: Me; onBack: 
         <section className="player">
           <div className="panel-head"><span>Prehrávač</span><span className="dim">1080 × 1920 · {FPS} fps</span></div>
           <div className="stage-wrap">
-            <div className="stage" ref={stage} onClick={toggle}>
+            <div className="stage" ref={stage}>
               <Player ref={player} component={Clip} inputProps={inputProps} durationInFrames={frames} fps={FPS} compositionWidth={WIDTH} compositionHeight={HEIGHT}
                 style={{ width: '100%', height: '100%' }} acknowledgeRemotionLicense spaceKeyToPlayOrPause={false} clickToPlay={false} doubleClickToFullscreen={false} />
+              {!doc.tracks.length && <div className="stage-empty">Prázdny projekt<span>Pridaj prvok, médium alebo šablónu vľavo.</span></div>}
+              <StageEdit scale={scale} box={target ? boxOf(target.kind, target.p) : null} rot={typeof target?.p.rot === 'number' ? target.p.rot : 0} onPickAt={pickAt}
+                onMark={() => { mark(); startP.current = target?.p ?? {}; }}
+                onMove={(x, y) => setTarget((p) => ({ ...p, x, y }))}
+                onScale={(f) => { if (target) setTarget(() => scaled(target.kind, startP.current, f)); }} />
               <InstaOverlay scale={scale} description={doc.description} insta={insta} zone={zone} />
             </div>
           </div>
@@ -434,12 +630,12 @@ export function Loaded({ project, onBack }: { project: Project; me: Me; onBack: 
         <section className="panel right">
           {selCap ? (
             <>
-              <div className="panel-head"><span>Titulok</span><span className="dim">{clock(selCap.start, true)}</span></div>
+              <div className="panel-head"><span><FontAwesomeIcon icon={ITEM_ICON.captions} /> Titulok</span><span className="dim">{clock(selCap.start, true)}</span></div>
               <div className="scroll pad form">
                 <label>Text<textarea className="field" rows={3} value={selCap.text} onFocus={mark} onChange={(e) => patch(selCap.id, (x) => withText(x, e.target.value), 'live')} /></label>
                 <div className="two">
-                  <label>Začiatok<Num value={selCap.start} scale={1000} digits={2} step={0.05} unit="s" min={caps[caps.indexOf(selCap) - 1]?.end ?? 0} max={selCap.end - MIN_CAPTION_MS} onChange={(v) => patch(selCap.id, (x) => resized(x, v, x.end))} /></label>
-                  <label>Koniec<Num value={selCap.end} scale={1000} digits={2} step={0.05} unit="s" min={selCap.start + MIN_CAPTION_MS} max={caps[caps.indexOf(selCap) + 1]?.start ?? dur} onChange={(v) => patch(selCap.id, (x) => resized(x, x.start, v))} /></label>
+                  <label>Začiatok<Num value={selCap.start} scale={1000} digits={2} step={0.05} unit="s" min={caps[caps.indexOf(selCap) - 1]?.end ?? 0} max={selCap.end - MIN_MS} onChange={(v) => patch(selCap.id, (x) => resized(x, v, x.end))} /></label>
+                  <label>Koniec<Num value={selCap.end} scale={1000} digits={2} step={0.05} unit="s" min={selCap.start + MIN_MS} max={caps[caps.indexOf(selCap) + 1]?.start ?? dur} onChange={(v) => patch(selCap.id, (x) => resized(x, x.start, v))} /></label>
                 </div>
                 <label>Hlas
                   <Select value={selCap.speaker ?? ''} onChange={(v) => patch(selCap.id, (x) => ({ ...x, speaker: v || null }))}
@@ -451,36 +647,53 @@ export function Loaded({ project, onBack }: { project: Project; me: Me; onBack: 
                   <button className="btn" onClick={mergeNext} disabled={caps.indexOf(selCap) === caps.length - 1}><FontAwesomeIcon icon={faObjectGroup} />Spojiť s ďalším</button>
                   <button className="btn danger" onClick={remove}><FontAwesomeIcon icon={faTrash} />Zmazať</button>
                 </div>
-                <div className="hint">Slová: {tokenize(selCap.text).length} · {((selCap.end - selCap.start) / 1000).toFixed(2)} s. Oprava preklepu nemení časy slov; iný počet slov ich rozloží nanovo.</div>
+                <div className="hint">Slová: {tokenize(selCap.text).length} · {((selCap.end - selCap.start) / 1000).toFixed(2)} s. Oprava preklepu nemení časy slov; iný počet slov ich rozloží nanovo. Ako titulky vyzerajú a kde sú, nastavíš na stope titulkov{capTrack && <> (<button className="link" onClick={() => setSel({ kind: 'track', id: capTrack.id })}>otvoriť</button>)</>}.</div>
               </div>
             </>
-          ) : selLayer ? (
+          ) : selItem ? (
             <>
-              <div className="panel-head"><span><FontAwesomeIcon icon={LAYER_ICON[selLayer.type]} /> {LAYER_LABEL[selLayer.type]}</span><span className="dim">vrstva</span></div>
+              <div className="panel-head"><span><FontAwesomeIcon icon={ITEM_ICON[selItem.type]} /> {ITEM_LABEL[selItem.type]}</span><span className="dim">{selHit?.track.name}</span></div>
               <div className="scroll pad form">
-                <label>Názov<input className="field" value={selLayer.name} onFocus={mark} onChange={(e) => setLayer(selLayer.id, (x) => ({ ...x, name: e.target.value }), 'live')} /></label>
-                {fieldsOf(selLayer).map((f) => {
-                  const v = selLayer.p[f.key];
-                  const set = (val: string | number | boolean, how: 'commit' | 'live' = 'commit') => setLayer(selLayer.id, (x) => ({ ...x, p: { ...x.p, [f.key]: val } }), how);
-                  if (f.kind === 'toggle') return <Switch key={f.key} on={v !== false} onChange={(on) => set(on)}>{f.label}</Switch>;
-                  return (
-                    <label key={f.key}>{f.label}
-                      {f.kind === 'select' && <Select value={String(v ?? f.options[0].value)} options={f.options} onChange={(x) => set(x)} />}
-                      {f.kind === 'number' && <Num value={typeof v === 'number' ? v : f.min} min={f.min} max={f.max} step={f.step} unit={f.unit} onChange={(x) => set(x)} />}
-                      {f.kind === 'color' && <Color value={typeof v === 'string' ? v : '#FFFFFF'} onChange={(x) => set(x)} />}
-                      {f.kind === 'text' && <textarea className="field" rows={3} value={String(v ?? '')} onFocus={mark} onChange={(e) => set(e.target.value, 'live')} />}
-                    </label>
-                  );
-                })}
+                {fieldsOf(selItem.type, selItem.p).map((f) => control(f, selItem.p, (val, how) => setItem(selItem.id, (x) => ({ ...x, p: { ...x.p, [f.key]: val } }), how)))}
+                {placeGrid(selItem.type, selItem.p, (key) => (val, how) => setItem(selItem.id, (x) => ({ ...x, p: { ...x.p, [key]: val } }), how))}
                 <div className="section-title">Kedy je vo videu</div>
                 <div className="two">
-                  <label>Od<Num value={selLayer.start} scale={1000} digits={2} step={0.1} unit="s" min={0} max={Math.min(selLayer.end, dur) - MIN_CAPTION_MS} onChange={(v) => setLayer(selLayer.id, (x) => ({ ...x, start: v }))} /></label>
-                  <label>Do<Num value={Math.min(selLayer.end, dur)} scale={1000} digits={2} step={0.1} unit="s" min={selLayer.start + MIN_CAPTION_MS} max={dur} onChange={(v) => setLayer(selLayer.id, (x) => ({ ...x, end: v }))} /></label>
+                  <label>Od<Num value={selItem.start} scale={1000} digits={2} step={0.1} unit="s" min={0} max={selItem.end - MIN_MS} onChange={(v) => setItem(selItem.id, (x) => ({ ...x, start: v }))} /></label>
+                  <label>Do<Num value={Math.min(selItem.end, dur)} scale={1000} digits={2} step={0.1} unit="s" min={selItem.start + MIN_MS} max={dur} onChange={(v) => setItem(selItem.id, (x) => ({ ...x, end: v }))} /></label>
                 </div>
                 <div className="actions">
-                  <button className="btn" onClick={() => setLayer(selLayer.id, (x) => ({ ...x, start: 0, end: dur }))}>Celý klip</button>
-                  <button className="btn" onClick={() => setLayer(selLayer.id, (x) => ({ ...x, hidden: !x.hidden }))}><FontAwesomeIcon icon={selLayer.hidden ? faEye : faEyeSlash} />{selLayer.hidden ? 'Zobraziť' : 'Skryť'}</button>
+                  <button className="btn" onClick={splitAt}><FontAwesomeIcon icon={faScissors} />Rozdeliť</button>
+                  <button className="btn" onClick={duplicate}><FontAwesomeIcon icon={faCopy} />Duplikovať</button>
+                  <button className="btn" onClick={() => { if (selHit && isFree(selHit.track, 0, dur, selItem.id)) setItem(selItem.id, (x) => ({ ...x, start: 0, end: dur })); else say('Na stope sú ďalšie prvky: celý klip by ich prekryl.'); }}>Celý klip</button>
                   <button className="btn danger" onClick={remove}><FontAwesomeIcon icon={faTrash} />Zmazať</button>
+                </div>
+              </div>
+            </>
+          ) : selTrack ? (
+            <>
+              <div className="panel-head"><span><FontAwesomeIcon icon={trackIcon(selTrack)} /> Stopa</span><span className="dim">{selTrack.kind === 'captions' ? 'titulky' : `${selTrack.items.length} prvkov`}</span></div>
+              <div className="scroll pad form">
+                <label>Názov<input className="field" value={selTrack.name} onFocus={mark} onChange={(e) => setTrack(selTrack.id, (x) => ({ ...x, name: e.target.value }), 'live')} /></label>
+                {selTrack.kind === 'captions' && (
+                  <>
+                    <div className="section-title">Ako vyzerajú titulky</div>
+                    {fieldsOf('captions', selTrack.p).map((f) => control(f, selTrack.p, (val, how) => setTrack(selTrack.id, (x) => ({ ...x, p: { ...x.p, [f.key]: val } }), how)))}
+                    {placeGrid('captions', selTrack.p, (key) => (val, how) => setTrack(selTrack.id, (x) => ({ ...x, p: { ...x.p, [key]: val } }), how))}
+                  </>
+                )}
+                {selTrack.kind === 'items' && (
+                  <>
+                    <div className="hint">Na stope môže byť ľubovoľne veľa prvkov za sebou. Vyber prvok na časovej osi a nastavíš ho tu.</div>
+                    {sorted(selTrack.items).map((i) => (
+                      <button key={i.id} className="item-row" onClick={() => { setSel({ kind: 'item', id: i.id }); seek(i.start + 1); }}>
+                        <FontAwesomeIcon icon={ITEM_ICON[i.type]} /><span className="grow">{itemLabel(i)}</span><span className="dim">{clock(i.start, true)} – {clock(i.end, true)}</span>
+                      </button>
+                    ))}
+                  </>
+                )}
+                <div className="actions">
+                  <button className="btn" onClick={() => setTrack(selTrack.id, (x) => ({ ...x, hidden: !x.hidden }))}><FontAwesomeIcon icon={selTrack.hidden ? faEye : faEyeSlash} />{selTrack.hidden ? 'Zobraziť' : 'Skryť'}</button>
+                  <button className="btn danger" onClick={remove}><FontAwesomeIcon icon={faTrash} />Zmazať stopu</button>
                 </div>
               </div>
             </>
@@ -488,14 +701,14 @@ export function Loaded({ project, onBack }: { project: Project; me: Me; onBack: 
             <>
               <div className="panel-head"><span>Vlastnosti</span></div>
               <div className="scroll pad">
-                <div className="hint">Vyber vrstvu alebo titulok (na časovej osi alebo vľavo) a tu sa ukáže, čo sa na ňom dá zmeniť.</div>
+                <div className="hint">Klikni na vec v náhľade alebo na časovej osi a tu sa ukáže, čo sa na nej dá zmeniť. V náhľade ju posunieš potiahnutím a zväčšíš bodkou v rohu.</div>
                 <ul className="keys">
                   <li><kbd>Medzerník</kbd> prehrať / stop</li>
                   <li><kbd>←</kbd> <kbd>→</kbd> o snímku, so <kbd>Shift</kbd> o sekundu</li>
                   <li><kbd>Delete</kbd> zmazať vybrané</li>
                   <li><kbd>Ctrl</kbd> <kbd>Z</kbd> späť, <kbd>Ctrl</kbd> <kbd>Y</kbd> znova</li>
                   <li><kbd>Ctrl</kbd> + koliesko: priblížiť časovú os</li>
-                  <li>dvojklik v riadku titulkov: nový titulok</li>
+                  <li><kbd>Alt</kbd> pri posúvaní: bez prichytávania na stred</li>
                 </ul>
               </div>
             </>
@@ -509,10 +722,12 @@ export function Loaded({ project, onBack }: { project: Project; me: Me; onBack: 
           <button className="icon-btn" onClick={undo} disabled={!canUndo} title="Späť (Ctrl+Z)"><FontAwesomeIcon icon={faArrowRotateLeft} /></button>
           <button className="icon-btn" onClick={redo} disabled={!canRedo} title="Znova (Ctrl+Y)"><FontAwesomeIcon icon={faArrowRotateRight} /></button>
           <i className="sep" />
-          <button className="tool" onClick={splitAt} title="Rozdeliť titulok na prehrávacej hlave"><FontAwesomeIcon icon={faScissors} />Rozdeliť</button>
-          <button className="tool" onClick={() => addCaption(ms)} title="Nový titulok na prehrávacej hlave"><FontAwesomeIcon icon={faPlus} />Titulok</button>
-          <button className="tool" onClick={() => addLayer('text')} title="Nový text na prehrávacej hlave"><FontAwesomeIcon icon={LAYER_ICON.text} />Text</button>
+          <button className="tool" onClick={splitAt} title="Rozdeliť vybraný prvok alebo titulok na prehrávacej hlave"><FontAwesomeIcon icon={faScissors} />Rozdeliť</button>
+          <button className="tool" onClick={duplicate} disabled={!selItem} title="Duplikovať vybraný prvok"><FontAwesomeIcon icon={faCopy} />Duplikovať</button>
           <button className="tool" onClick={remove} disabled={!sel} title="Zmazať vybrané (Delete)"><FontAwesomeIcon icon={faTrash} />Zmazať</button>
+          <i className="sep" />
+          <button className="tool" onClick={() => addElement('text')} title="Nový text na prehrávacej hlave"><FontAwesomeIcon icon={ITEM_ICON.text} />Text</button>
+          <button className="tool" onClick={() => addCaption(ms)} title="Nový titulok na prehrávacej hlave"><FontAwesomeIcon icon={faPlus} />Titulok</button>
         </div>
         <div className="tool-group">
           <button className="icon-btn" onClick={() => zoomBy(1 / 1.4)} title="Oddialiť"><FontAwesomeIcon icon={faMagnifyingGlassMinus} /></button>
@@ -520,7 +735,13 @@ export function Loaded({ project, onBack }: { project: Project; me: Me; onBack: 
           <button className="icon-btn" onClick={() => zoomBy(1.4)} title="Priblížiť"><FontAwesomeIcon icon={faMagnifyingGlassPlus} /></button>
         </div>
       </div>
-      <Timeline doc={doc} ms={ms} playing={playing} pps={pps} sel={sel} peaks={peaks} onSel={setSel} onSeek={seek} onMark={mark} onLive={live} onCommit={commit} onAdd={addCaption} onZoom={zoomBy} />
+      <Timeline doc={doc} ms={ms} playing={playing} pps={pps} sel={sel} peaks={peaks} onSel={setSel} onSeek={seek} onMark={mark} onLive={live} onCommit={commit} onAddCaption={addCaption} onZoom={zoomBy} onPickSource={() => setPicking(true)} />
+
+      {picking && (
+        <div className="overlay">
+          <SourcePicker title="Z ktorej epizódy a ktorý úsek?" ok="Použiť úsek" init={doc.episode ? { episode: doc.episode.id, from: doc.source.from, to: doc.source.to } : undefined} onCancel={() => setPicking(false)} onDone={picked} />
+        </div>
+      )}
     </div>
   );
 }

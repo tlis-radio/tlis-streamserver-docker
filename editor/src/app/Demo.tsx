@@ -4,7 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Player } from '@remotion/player';
 import { FPS, HEIGHT, WIDTH, durationFrames, sampleDoc } from '../doc';
 import { Clip } from '../remotion/Clip';
-import { PRESETS, newLayer } from '../doc';
+import { PRESETS, newItem, newTrack } from '../doc';
 import { InstaOverlay } from './Insta';
 import { Loaded } from './Editor';
 import { DialogHost } from './ui';
@@ -31,7 +31,7 @@ export function Demo() {
       <div style={{ flex: 1, minHeight: 0, display: 'flex', gap: 12, justifyContent: 'center' }}>
         {PRESETS.map((t, i) => {
           const base = sampleDoc(t.id);
-          const doc = { ...base, layers: headline ? [...base.layers, newLayer('text', 8000, { text: headline })] : base.layers, description: 'Ukážkový popis príspevku, ktorý je dlhší než jeden riadok, aby bolo vidno, ako sa skráti. #tlis #radio' };
+          const doc = { ...base, tracks: headline ? [...base.tracks, newTrack('Nadpis', [newItem('text', 0, 8000, { text: headline })])] : base.tracks, description: 'Ukážkový popis príspevku, ktorý je dlhší než jeden riadok, aby bolo vidno, ako sa skráti. #tlis #radio' };
           return (
             <div key={t.id} className="stage-wrap" style={{ padding: 0, background: 'none' }}><div ref={i === 0 ? box : undefined} className="stage" style={{ cursor: 'default' }}>
               <Player component={Clip} inputProps={{ doc, audioUrl: null }} durationInFrames={durationFrames(doc)} fps={FPS} compositionWidth={WIDTH} compositionHeight={HEIGHT}
