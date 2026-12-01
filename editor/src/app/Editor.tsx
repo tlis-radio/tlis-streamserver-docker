@@ -395,7 +395,7 @@ export function Loaded({ project, me, onBack }: { project: Project; me: Me; onBa
     setSel({ kind: 'item', id: copy.id });
   };
   const remove = useCallback(() => {
-    if (!sel) return;
+    if (!sel || sel.kind === 'audio') return; // the episode's audio is taken off with its own button, not by Delete
     if (sel.kind === 'caption') commit((d) => ({ ...d, captions: d.captions.filter((x) => x.id !== sel.id) }));
     else if (sel.kind === 'track') commit((d) => ({ ...d, tracks: d.tracks.filter((t) => t.id !== sel.id) }));
     // an item goes, and its track with it when that was the last one on it
@@ -749,6 +749,30 @@ export function Loaded({ project, me, onBack }: { project: Project; me: Me; onBa
                   <button className="btn" onClick={() => { if (selHit && isFree(selHit.track, 0, dur, selItem.id)) setItem(selItem.id, (x) => ({ ...x, start: 0, end: dur })); else say('Na vrstve sú ďalšie prvky: celý klip by ich prekryl.'); }}>Celý klip</button>
                   <button className="btn danger" onClick={remove}><FontAwesomeIcon icon={faTrash} />Zmazať</button>
                 </div>
+              </div>
+            </>
+          ) : sel?.kind === 'audio' ? (
+            <>
+              <div className="panel-head"><span><FontAwesomeIcon icon={faMusic} /> Zvuk epizódy</span><span className="dim">{doc.episode ? `${Math.round(dur / 1000)} s` : 'žiadny'}</span></div>
+              <div className="scroll pad form">
+                {doc.episode ? (
+                  <>
+                    <div className="hint"><b>{doc.episode.title}</b><br />{doc.episode.show ? `${doc.episode.show} · ` : ''}{clock(doc.source.from)} – {clock(doc.source.to)} z epizódy</div>
+                    <div className="section-title">Titulky</div>
+                    <div className="hint">{caps.length ? `Projekt má ${caps.length} titulkov.` : 'Projekt zatiaľ nemá titulky.'} Z prepisu tejto epizódy sa vyrobia pre presne tento úsek, s časom každého slova a s hlasmi.</div>
+                    <button className="btn-primary" onClick={fromTranscript}><FontAwesomeIcon icon={faClosedCaptioning} />{caps.length ? 'Vygenerovať titulky znova' : 'Vygenerovať titulky'}</button>
+                    <div className="section-title">Úsek</div>
+                    <div className="actions">
+                      <button className="btn" onClick={() => setPicking(true)}>Zmeniť úsek</button>
+                      <button className="btn danger" onClick={() => commit((d) => withSource(d, null, { from: 0, to: durationMs(d) }))}>Odobrať zvuk</button>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="hint">Projekt nemá zvuk z epizódy. Vyber epizódu a úsek: dĺžka klipu sa podľa neho nastaví a z jej prepisu sa potom dajú vygenerovať titulky.</div>
+                    <button className="btn-primary" onClick={() => setPicking(true)}><FontAwesomeIcon icon={faPlus} />Vybrať epizódu a úsek</button>
+                  </>
+                )}
               </div>
             </>
           ) : selTrack ? (

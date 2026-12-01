@@ -372,3 +372,6 @@ textarea.field { resize: none; line-height: 1.4; display: block; }
 .count { background: var(--g700); border-radius: 8px; padding: 0 6px; font-size: 10px; margin-left: 3px; color: var(--g300); }
 .seg button.on .count { background: var(--g600); }
 .asset-field { color: var(--g200); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: default; }
+
+.tl-row.audio.on { background: rgb(220 38 38 / .1); }
+.tl-row.audio.on .tl-lane { outline: 1px solid var(--red-l); }

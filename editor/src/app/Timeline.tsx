@@ -16,7 +16,8 @@ import { clock } from './api';
 import { ITEM_ICON } from './fields';
 import { HScroll } from './ui';
 
-export type Sel = { kind: 'caption' | 'item' | 'track'; id: string } | null;
+/** 'audio' = the episode's audio (the bottom row); its id is always 'episode' */
+export type Sel = { kind: 'caption' | 'item' | 'track' | 'audio'; id: string } | null;
 
 interface Props {
   doc: ClipDoc; ms: number; playing: boolean; pps: number; sel: Sel; peaks: number[] | null;
@@ -229,9 +230,9 @@ export function Timeline({ doc, ms, playing, pps, sel, peaks, onSel, onSeek, onM
               <button type="button" title={t.hidden ? 'Zobraziť vrstvu' : 'Skryť vrstvu'} onClick={(e) => { e.stopPropagation(); onCommit((d) => mapTrack(d, t.id, (x) => ({ ...x, hidden: !x.hidden }))); }}><FontAwesomeIcon icon={t.hidden ? faEyeSlash : faEye} /></button>
             </div>
           ))}
-          <div className="tl-head audio" onClick={onPickSource} title={doc.episode ? 'Zmeniť epizódu alebo úsek' : 'Pridať zvuk: vybrať epizódu a úsek'}>
+          <div className={`tl-head audio${sel?.kind === 'audio' ? ' on' : ''}`} onClick={() => onSel({ kind: 'audio', id: 'episode' })} title="Zvuk epizódy: klikni a vpravo sú titulky z prepisu, zmena úseku a ďalšie">
             <FontAwesomeIcon icon={faVolumeHigh} className="tl-icon" /><span>{doc.episode ? 'Zvuk epizódy' : 'Bez epizódy'}</span>
-            <button type="button"><FontAwesomeIcon icon={doc.episode ? faSliders : faPlus} /></button>
+            <button type="button" title={doc.episode ? 'Zmeniť epizódu alebo úsek' : 'Pridať zvuk: vybrať epizódu a úsek'} onClick={(e) => { e.stopPropagation(); onPickSource(); }}><FontAwesomeIcon icon={doc.episode ? faSliders : faPlus} /></button>
           </div>
         </div>
         <div className="tl-resize" onPointerDown={resizeHeads} title="Potiahni: šírka stĺpca s názvami" />
@@ -257,7 +258,7 @@ export function Timeline({ doc, ms, playing, pps, sel, peaks, onSel, onSeek, onM
                 </div>
               );
             })}
-            <div className="tl-row audio" {...(doc.episode ? seek : {})}>
+            <div className={`tl-row audio${sel?.kind === 'audio' ? ' on' : ''}`} {...(doc.episode ? seek : {})} onPointerDown={(e) => { onSel({ kind: 'audio', id: 'episode' }); if (doc.episode) seek.onPointerDown(e); }}>
               <div className="tl-lane" style={{ left: PAD, width }}>
                 {!doc.episode ? <span className="track-note">Klip nemá zvuk z epizódy. Pridáš ho tlačidlom + vľavo.</span>
                   : peaks ? <Wave peaks={peaks} width={width} height={40} /> : <span className="track-note">Načítavam zvuk…</span>}
