@@ -21,7 +21,7 @@ import {
 } from '../doc';
 import { Clip } from '../remotion/Clip';
 import { ON_DARK, speakerColor } from '../remotion/parts';
-import { api, authFetch, clock, downloadRender, fileName, loadAudio, loadTranscript, saveBlob, type Me, type Project, type RenderJob } from './api';
+import { api, authFetch, clock, downloadRender, fileName, loadAudio, loadTranscript, saveBlob, type CmsFile, type LibTrack, type Me, type Project, type RenderJob } from './api';
 import { SourcePicker, TemplateCards, type Picked } from './App';
 import { ITEM_ICON, fieldsOf, placeFields, type Field, type Kind } from './fields';
 import { InstaOverlay } from './Insta';
@@ -69,15 +69,39 @@ async function peaksOf(url: string): Promise<number[]> {
   } finally { ctx.close(); }
 }
 
-// ---------- uploaded media ----------
+// ---------- media ----------
+// Everything a clip can use comes from two places: the curator's library (the whole of it: songs, jingles,
+// recordings, and the pictures and videos kept there for clips) and the files of the CMS. An item remembers its
+// file as 'lib:<track id>' or 'cms:<file id>'.
 
-export interface Asset { id: string; name: string; kind: 'image' | 'video' | 'audio'; size: number; url: string }
+export interface Asset { id: string; name: string; kind: 'image' | 'video' | 'audio'; url: string; thumb?: string; sub: string; sec?: number; w?: number; h?: number }
 
-/** How long a video or a sound is and how big a picture or a video is, read by the browser. */
+const hms = (sec: number) => (sec >= 3600 ? `${Math.floor(sec / 3600)}:${String(Math.floor(sec / 60) % 60).padStart(2, '0')}:${String(Math.floor(sec) % 60).padStart(2, '0')}` : `${Math.floor(sec / 60)}:${String(Math.floor(sec) % 60).padStart(2, '0')}`);
+const LIB_KIND: Record<LibTrack['kind'], string> = { song: 'skladba', jingle: 'jingle', recording: 'nahrávka', image: 'obrázok', video: 'video' };
+
+const fromLibrary = (t: LibTrack): Asset => ({
+  id: `lib:${t.id}`, name: t.artist ? `${t.artist} – ${t.title}` : t.title, kind: t.kind === 'image' || t.kind === 'video' ? t.kind : 'audio', url: t.previewUrl,
+  thumb: t.kind === 'image' ? t.previewUrl : undefined, sec: t.durationSec || undefined,
+  sub: [LIB_KIND[t.kind], t.durationSec ? hms(t.durationSec) : '', t.folder].filter(Boolean).join(' · '),
+});
+
+function fromCms(x: CmsFile, cms: string): Asset | null {
+  const type = x.type ?? '';
+  const kind = type.startsWith('image/') ? 'image' : type.startsWith('video/') ? 'video' : type.startsWith('audio/') ? 'audio' : null;
+  if (!kind || type === 'image/svg+xml') return null;
+  const sec = x.duration ? x.duration / 1000 : undefined; // Directus keeps milliseconds
+  return {
+    id: `cms:${x.id}`, name: x.title || x.filename_download || x.id, kind, url: `${cms}/assets/${x.id}`, thumb: kind === 'image' ? `${cms}/assets/${x.id}?width=200&height=200&fit=cover&quality=70` : undefined,
+    sec, w: x.width ?? undefined, h: x.height ?? undefined, sub: [kind === 'image' ? 'obrázok' : kind === 'video' ? 'video' : 'zvuk', sec ? hms(sec) : '', 'CMS'].filter(Boolean).join(' · '),
+  };
+}
+
+/** How long a video or a sound is and how big a picture or a video is, read by the browser (when it is not known already). */
 function measure(a: Asset): Promise<{ sec: number; w: number; h: number }> {
   return new Promise((resolve) => {
-    const done = (sec: number, w: number, h: number) => resolve({ sec: Number.isFinite(sec) ? sec : 0, w, h });
-    if (a.kind === 'image') { const i = new Image(); i.onload = () => done(0, i.naturalWidth, i.naturalHeight); i.onerror = () => done(0, 0, 0); i.src = a.url; return; }
+    const done = (sec: number, w: number, h: number) => resolve({ sec: a.sec ?? (Number.isFinite(sec) ? sec : 0), w: a.w ?? w, h: a.h ?? h });
+    if (a.kind === 'audio' && a.sec) return done(a.sec, 0, 0);
+    if (a.kind === 'image') { if (a.w && a.h) return done(0, a.w, a.h); const i = new Image(); i.onload = () => done(0, i.naturalWidth, i.naturalHeight); i.onerror = () => done(0, 0, 0); i.src = a.url; return; }
     const m = document.createElement(a.kind === 'video' ? 'video' : 'audio');
     m.preload = 'metadata';
     m.onloadedmetadata = () => done(m.duration, (m as HTMLVideoElement).videoWidth ?? 0, (m as HTMLVideoElement).videoHeight ?? 0);
@@ -85,8 +109,6 @@ function measure(a: Asset): Promise<{ sec: number; w: number; h: number }> {
     m.src = a.url;
   });
 }
-
-const mb = (n: number) => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1000))} kB`);
 
 // ---------- the screen ----------
 
@@ -109,7 +131,7 @@ const ELEMENTS: ItemType[] = ['background', 'visualizer', 'header', 'text', 'pro
 /** these run for the whole clip unless told otherwise; the others get a length when they are added */
 const WHOLE: ItemType[] = ['background', 'visualizer', 'header', 'progress'];
 
-export function Loaded({ project, onBack }: { project: Project; me: Me; onBack: () => void }) {
+export function Loaded({ project, me, onBack }: { project: Project; me: Me; onBack: () => void }) {
   const { doc, commit, live, mark, undo, redo, canUndo, canRedo } = useDoc(project.doc);
   const [name, setName] = useState(project.name);
   const [sel, setSel] = useState<Sel>(null);
@@ -154,25 +176,58 @@ export function Loaded({ project, onBack }: { project: Project; me: Me; onBack: 
     return () => { alive = false; if (url) URL.revokeObjectURL(url); };
   }, [episodeId, from, to]);
 
-  // ---- uploaded media
-  const [assets, setAssets] = useState<Asset[]>([]);
+  // ---- media: the curator's library and the CMS's files
+  const cms = (me.cmsUrl ?? 'https://cms.tlis.sk').replace(/\/$/, '');
+  const [library, setLibrary] = useState<Asset[]>([]);
+  const [libErr, setLibErr] = useState('');
   const [uploading, setUploading] = useState(0);
-  useEffect(() => { api<Asset[]>('/editor/api/assets').then(setAssets, () => {}); }, []);
-  const assetUrls = useMemo(() => Object.fromEntries(assets.map((a) => [a.id, a.url])), [assets]);
+  const loadLibrary = useCallback(() => api<LibTrack[]>('/api/tracks?all=1').then((t) => { setLibrary(t.map(fromLibrary)); setLibErr(''); }, (e: Error) => setLibErr(e.message)), []);
+  useEffect(() => { loadLibrary(); }, [loadLibrary]);
+  const [src, setSrc] = useState<'lib' | 'cms'>('lib');
+  const [mKind, setMKind] = useState<'all' | Asset['kind']>('all');
+  const [mq, setMq] = useState('');
+  const [cmsFiles, setCmsFiles] = useState<Asset[] | null>(null);
+  const [cmsErr, setCmsErr] = useState('');
+  useEffect(() => {
+    if (src !== 'cms' || tab !== 'media') return;
+    let alive = true;
+    const t = setTimeout(() => {
+      const q = new URLSearchParams({ limit: '90', sort: '-uploaded_on', fields: 'id,title,filename_download,type,filesize,duration,width,height' });
+      q.set('filter', JSON.stringify({ type: { _starts_with: mKind === 'all' ? '' : `${mKind}/` } }));
+      if (mKind === 'all') q.set('filter', JSON.stringify({ _or: [{ type: { _starts_with: 'image/' } }, { type: { _starts_with: 'video/' } }, { type: { _starts_with: 'audio/' } }] }));
+      if (mq.trim()) q.set('search', mq.trim());
+      api<{ data: CmsFile[] }>(`/api/cms/files?${q}`).then((r) => { if (alive) { setCmsFiles(r.data.map((x) => fromCms(x, cms)).filter((x): x is Asset => !!x)); setCmsErr(''); } }, (e: Error) => { if (alive) setCmsErr(e.message); });
+    }, 250);
+    return () => { alive = false; clearTimeout(t); };
+  }, [src, tab, mKind, mq, cms]);
+  const shownMedia = useMemo(() => {
+    if (src === 'cms') return cmsFiles ?? [];
+    const words = mq.toLowerCase().split(/\s+/).filter(Boolean);
+    return library.filter((a) => (mKind === 'all' || a.kind === mKind) && words.every((w) => `${a.name} ${a.sub}`.toLowerCase().includes(w)));
+  }, [src, cmsFiles, library, mKind, mq]);
+  /** where each file used by this project can be loaded from right now */
+  const assetUrls = useMemo(() => {
+    const lib = new Map(library.map((a) => [a.id, a.url]));
+    const out: Record<string, string> = {};
+    for (const t of doc.tracks) for (const i of t.items) {
+      const id = typeof i.p.asset === 'string' ? i.p.asset : '';
+      if (id.startsWith('cms:')) out[id] = `${cms}/assets/${id.slice(4)}`;
+      else if (lib.has(id)) out[id] = lib.get(id)!;
+    }
+    return out;
+  }, [library, doc.tracks, cms]);
+  /** A new file goes into the curator's library (folder Strih), where everyone finds it again. */
   const upload = async (files: FileList | null) => {
     for (const f of Array.from(files ?? [])) {
       setUploading((n) => n + 1);
       try {
-        const r = await authFetch(`/editor/api/assets?name=${encodeURIComponent(f.name)}`, { method: 'POST', body: f, headers: { 'Content-Type': f.type || 'application/octet-stream' } });
-        const j = await r.json() as Asset & { error?: string };
+        const r = await authFetch(`/api/tracks?kind=recording&folder=Strih&name=${encodeURIComponent(f.name)}`, { method: 'POST', body: f, headers: { 'Content-Type': f.type || 'application/octet-stream' } });
+        const j = await r.json() as LibTrack & { error?: string };
         if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
-        setAssets((list) => [j, ...list]);
+        setLibrary((list) => [fromLibrary(j), ...list]);
+        setSrc('lib');
       } catch (e) { say(`${f.name}: ${(e as Error).message}`); } finally { setUploading((n) => n - 1); }
     }
-  };
-  const removeAsset = async (a: Asset) => {
-    if (!await confirmBox({ title: `Zmazať „${a.name}“ z médií?`, text: 'Zmizne zo všetkých projektov, ktoré ho používajú. Nedá sa to vrátiť.', ok: 'Zmazať', danger: true })) return;
-    try { await api(`/editor/api/assets/${encodeURIComponent(a.id)}`, { method: 'DELETE' }); setAssets((l) => l.filter((x) => x.id !== a.id)); } catch (e) { say((e as Error).message); }
   };
 
   // ---- player
@@ -277,11 +332,11 @@ export function Loaded({ project, onBack }: { project: Project; me: Me; onBack: 
   const addElement = (type: ItemType) => place(type, {}, WHOLE.includes(type) ? null : 4000);
   const addAsset = async (a: Asset) => {
     const m = await measure(a);
-    if (a.kind === 'audio') return place('audio', { asset: a.id }, m.sec ? m.sec * 1000 : 10_000, a.name);
-    if (a.kind === 'video') return place('video', { asset: a.id }, m.sec ? m.sec * 1000 : 10_000, a.name);
+    if (a.kind === 'audio') return place('audio', { asset: a.id, name: a.name }, m.sec ? m.sec * 1000 : 10_000, a.name);
+    if (a.kind === 'video') return place('video', { asset: a.id, name: a.name }, m.sec ? m.sec * 1000 : 10_000, a.name);
     // a picture comes in at its own shape, 720 px wide at most
     const w = Math.min(720, m.w || 720);
-    place('image', { asset: a.id, w, h: m.w ? Math.round((w * m.h) / m.w) : 720 }, 5000, a.name);
+    place('image', { asset: a.id, name: a.name, w, h: m.w ? Math.round((w * m.h) / m.w) : 720 }, 5000, a.name);
   };
   const addCaptionsTrack = () => {
     if (capTrack) return say('Stopa titulkov už v projekte je.');
@@ -414,7 +469,7 @@ export function Loaded({ project, onBack }: { project: Project; me: Me; onBack: 
   const startRender = async () => {
     try {
       await flush();
-      setJob(await api<RenderJob>('/editor/api/render', { method: 'POST', json: { doc: latest.current.doc, name: fileName(name), quality } }));
+      setJob(await api<RenderJob>('/editor/api/render', { method: 'POST', json: { doc: latest.current.doc, name: fileName(name), quality, assets: assetUrls } }));
     } catch (e) { say((e as Error).message); }
   };
   const jobId = job?.id, jobState = job?.state;
@@ -449,7 +504,7 @@ export function Loaded({ project, onBack }: { project: Project; me: Me; onBack: 
         {f.kind === 'number' && <Num value={typeof v === 'number' ? v : f.def} min={f.min} max={f.max} step={f.step} unit={f.unit} onChange={(x) => set(x)} />}
         {f.kind === 'color' && <Color value={typeof v === 'string' ? v : '#FFFFFF'} onChange={(x) => set(x)} />}
         {f.kind === 'text' && <textarea className="field" rows={3} value={String(v ?? '')} onFocus={mark} onChange={(e) => set(e.target.value, 'live')} />}
-        {f.kind === 'asset' && <Select value={String(v ?? '')} onChange={(x) => set(x)} options={[{ value: '', label: 'Vyber z médií…' }, ...assets.filter((a) => a.kind === f.of).map((a) => ({ value: a.id, label: a.name }))]} />}
+        {f.kind === 'asset' && <div className="field asset-field">{String(p.name ?? '') || (v ? String(v) : 'Nevybrané: klikni na súbor v karte Médiá')}</div>}
       </label>
     );
   };
@@ -495,25 +550,34 @@ export function Loaded({ project, onBack }: { project: Project; me: Me; onBack: 
 
           {tab === 'media' && (
             <>
-              <div className="panel-tools one">
-                <input ref={media} type="file" multiple hidden accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,video/quicktime,audio/mpeg,audio/wav,audio/mp4,audio/ogg,.mp3,.wav,.m4a,.ogg,.mov"
-                  onChange={(e) => { upload(e.target.files); e.target.value = ''; }} />
-                <button className="btn-primary" onClick={() => media.current?.click()}><FontAwesomeIcon icon={faArrowUpFromBracket} />{uploading ? `Nahrávam (${uploading})…` : 'Nahrať súbory'}</button>
+              <div className="media-tools">
+                <div className="seg">
+                  <button className={src === 'lib' ? 'on' : ''} onClick={() => setSrc('lib')}>Knižnica <span className="count">{library.length}</span></button>
+                  <button className={src === 'cms' ? 'on' : ''} onClick={() => setSrc('cms')}>CMS</button>
+                </div>
+                <input ref={media} type="file" multiple hidden accept="audio/*,image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,video/quicktime" onChange={(e) => { upload(e.target.files); e.target.value = ''; }} />
+                <button className="btn-primary" onClick={() => media.current?.click()} title="Nahrať do knižnice Kurátora (priečinok Strih): obrázky, videá, zvuky"><FontAwesomeIcon icon={faArrowUpFromBracket} />{uploading ? `Nahrávam (${uploading})…` : 'Nahrať'}</button>
+              </div>
+              <div className="media-tools">
+                <label className="search grow"><input placeholder={src === 'lib' ? 'Hľadať v knižnici…' : 'Hľadať v CMS…'} value={mq} onChange={(e) => setMq(e.target.value)} spellCheck={false} /></label>
+              </div>
+              <div className="media-tools chips">
+                {([['all', 'Všetko'], ['image', 'Obrázky'], ['video', 'Videá'], ['audio', 'Zvuk']] as const).map(([k, label]) => <button key={k} className={mKind === k ? 'chip on' : 'chip'} onClick={() => setMKind(k)}>{label}</button>)}
               </div>
               <div className="scroll pad" onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); upload(e.dataTransfer.files); }}>
-                {!assets.length && <div className="drop">Pretiahni sem obrázky, videá alebo zvuky (png, jpg, webp, gif, mp4, webm, mov, mp3, wav, m4a).<br />Klik na nahraný súbor ho položí na časovú os tam, kde je prehrávacia hlava.</div>}
+                {(src === 'lib' ? libErr : cmsErr) && <div className="warn">{src === 'lib' ? libErr : cmsErr}</div>}
+                {src === 'cms' && !cmsFiles && !cmsErr && <div className="dim">Načítavam súbory z CMS…</div>}
+                {!shownMedia.length && !(src === 'cms' && !cmsFiles) && <div className="drop">{mq || mKind !== 'all' ? 'Nič tomu nezodpovedá.' : src === 'lib' ? 'Knižnica je prázdna.' : 'V CMS nie sú žiadne súbory, ktoré vidíš.'}<br />Súbor sem môžeš aj pretiahnuť: nahrá sa do knižnice.</div>}
                 <div className="assets">
-                  {assets.map((a) => (
-                    <div key={a.id} className="asset" onClick={() => addAsset(a)} title={`Pridať na časovú os: ${a.name}`}>
-                      <div className="asset-thumb">
-                        {a.kind === 'image' ? <img src={a.url} alt="" loading="lazy" /> : <FontAwesomeIcon icon={a.kind === 'video' ? faVideo : faMusic} />}
-                        <button className="icon-btn sm" title="Zmazať z médií" onClick={(e) => { e.stopPropagation(); removeAsset(a); }}><FontAwesomeIcon icon={faTrash} /></button>
-                      </div>
+                  {shownMedia.slice(0, 180).map((a) => (
+                    <div key={a.id} className="asset" onClick={() => addAsset(a)} title={`Položiť na časovú os: ${a.name}`}>
+                      <div className="asset-thumb">{a.thumb ? <img src={a.thumb} alt="" loading="lazy" /> : <FontAwesomeIcon icon={a.kind === 'video' ? faVideo : a.kind === 'image' ? ITEM_ICON.image : faMusic} />}</div>
                       <div className="asset-name">{a.name}</div>
-                      <div className="asset-meta">{a.kind === 'image' ? 'obrázok' : a.kind === 'video' ? 'video' : 'zvuk'} · {mb(a.size)}</div>
+                      <div className="asset-meta">{a.sub}</div>
                     </div>
                   ))}
                 </div>
+                {shownMedia.length > 180 && <div className="hint">Zobrazených je prvých 180 z {shownMedia.length}. Zúž to hľadaním.</div>}
               </div>
             </>
           )}

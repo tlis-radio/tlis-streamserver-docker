@@ -88,7 +88,7 @@ function Wave({ peaks, width, height }: { peaks: number[]; width: number; height
 const PAD = 10; // space before 0:00, so the first block's grip is not on the edge
 
 export const itemLabel = (i: Item) => (i.type === 'text' ? String(i.p.text ?? '').replace(/\s+/g, ' ') || 'Text'
-  : i.type === 'image' || i.type === 'video' || i.type === 'audio' ? String(i.p.asset ?? '').replace(/^[a-f0-9]{8}-/, '') || ITEM_LABEL[i.type] : ITEM_LABEL[i.type]);
+  : i.type === 'image' || i.type === 'video' || i.type === 'audio' ? String(i.p.name ?? '') || ITEM_LABEL[i.type] : ITEM_LABEL[i.type]);
 export const trackIcon = (t: Track) => (t.kind === 'captions' ? ITEM_ICON.captions : t.items.length && t.items.every((i) => i.type === t.items[0].type) ? ITEM_ICON[t.items[0].type] : faLayerGroup);
 
 export function Timeline({ doc, ms, playing, pps, sel, peaks, onSel, onSeek, onMark, onLive, onCommit, onAddCaption, onZoom, onPickSource }: Props) {

@@ -5,7 +5,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import type { IconDefinition } from '@fortawesome/fontawesome-svg-core';
-import { faCheck, faChevronDown, faChevronLeft, faChevronRight, faMinus, faPlus, faXmark, faMusic, faBell, faCalendarDay, faClock, faMagnifyingGlass, faMicrophoneLines } from '@fortawesome/free-solid-svg-icons';
+import { faBell, faCalendarDay, faCheck, faChevronDown, faChevronLeft, faChevronRight, faClock, faImage, faMagnifyingGlass, faMicrophoneLines, faMinus, faMusic, faPlus, faVideo, faXmark } from '@fortawesome/free-solid-svg-icons';
 import type { Track } from './api';
 
 // ---------- popover ----------
@@ -320,7 +320,14 @@ export const TRACK_KINDS: { value: Track['kind']; label: string; plural: string;
   { value: 'jingle', label: 'Jingle', plural: 'Jingle', icon: faBell, tint: 'bg-orange-500/15 text-orange-400' },
   { value: 'recording', label: 'Nahrávka', plural: 'Nahrávky', icon: faMicrophoneLines, tint: 'bg-sky-500/15 text-sky-400' },
 ];
-export const kindInfo = (kind: Track['kind']) => TRACK_KINDS.find((k) => k.value === kind) ?? TRACK_KINDS[0];
+/** What the library also keeps, for clips (Strih). These never go on air, and a file does not change into one. */
+export const MEDIA_KINDS: typeof TRACK_KINDS = [
+  { value: 'image', label: 'Obrázok', plural: 'Obrázky', icon: faImage, tint: 'bg-emerald-500/15 text-emerald-400' },
+  { value: 'video', label: 'Video', plural: 'Videá', icon: faVideo, tint: 'bg-violet-500/15 text-violet-400' },
+];
+export const LIBRARY_KINDS = [...TRACK_KINDS, ...MEDIA_KINDS];
+export const isMedia = (kind: Track['kind']) => kind === 'image' || kind === 'video';
+export const kindInfo = (kind: Track['kind']) => LIBRARY_KINDS.find((k) => k.value === kind) ?? TRACK_KINDS[0];
 
 /** Song, jingle or recording, told apart at a glance. */
 export function KindIcon({ kind, className = '' }: { kind: Track['kind']; className?: string }) {

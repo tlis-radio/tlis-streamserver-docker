@@ -109,6 +109,7 @@ services:
       - ./.env
     environment:
       CURATOR_URL: http://scheduler:3000
+      CMS_URL: https://cms.tlis.sk
     cpus: 3
     mem_limit: 3000m
     volumes:

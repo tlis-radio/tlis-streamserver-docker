@@ -1,16 +1,17 @@
 // TLIS Strih, the server half. It is reached only through the curator (which forwards /editor/* here), and does
-// four things:
+// three things:
 //   1. serves the editor's web app (dist/)
 //   2. cuts the chosen part out of an episode's audio (ffmpeg), for the preview and for the render
 //   3. renders a project into an MP4 (Remotion: headless Chrome draws the frames from bundle/)
-//   4. keeps the media people upload for their clips (pictures, videos, sounds): one shelf shared by everyone
+// Media in a clip (pictures, videos, sounds) are not kept here: they live in the curator's library or in the CMS, and
+// the renderer reads them from there.
 // It keeps no projects and no logins: projects live in the curator (/api/clips), and every request here carries the
 // user's curator login, which is checked by asking the curator who that is (/api/me).
 // Episode audio comes from the curator's worker endpoint with the stack's service token, like the transcribe worker.
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createHmac, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -28,29 +29,25 @@ const MAX_MS = 125_000; // two minutes and a little slack
 const BASE = '/editor';
 const DIST = path.resolve('dist');
 const BUNDLE = path.resolve('bundle');
-const MAX_ASSET = Number(process.env.MAX_ASSET_MB ?? 300) * 1_000_000;
-const DIRS = { episodes: path.join(CACHE, 'episodes'), cuts: path.join(CACHE, 'cuts'), renders: path.join(CACHE, 'renders'), assets: path.join(CACHE, 'assets') };
+const CMS = (process.env.CMS_URL ?? 'https://cms.tlis.sk').replace(/\/$/, '');
+const DIRS = { episodes: path.join(CACHE, 'episodes'), cuts: path.join(CACHE, 'cuts'), renders: path.join(CACHE, 'renders') };
 for (const d of Object.values(DIRS)) fs.mkdirSync(d, { recursive: true });
 // Chrome (inside this container) fetches the cut audio from this server; the key keeps that address private
 const KEY = randomBytes(24).toString('hex');
 
-// ---------- uploaded media ----------
-// A <video> or <img> cannot send the login, so every file has an address signed with a key that lives on the volume
-// (the address stays the same, so the browser can cache the file). Only someone logged in gets to see the addresses.
+// ---------- media of a clip ----------
+// The editor sends, with a render, where each used file is: a signed address in the curator's library
+// (/api/tracks/<id>/audio?exp=…&sig=…) or a public file of the CMS. Nothing else is let through, and the library
+// ones are read from the curator inside this stack.
 
-const KINDS = { '.png': ['image', 'image/png'], '.jpg': ['image', 'image/jpeg'], '.jpeg': ['image', 'image/jpeg'], '.webp': ['image', 'image/webp'], '.gif': ['image', 'image/gif'], '.mp4': ['video', 'video/mp4'], '.webm': ['video', 'video/webm'], '.mov': ['video', 'video/quicktime'], '.mp3': ['audio', 'audio/mpeg'], '.wav': ['audio', 'audio/wav'], '.m4a': ['audio', 'audio/mp4'], '.ogg': ['audio', 'audio/ogg'] };
-const SECRET_FILE = path.join(DIRS.assets, '.key');
-if (!fs.existsSync(SECRET_FILE)) fs.writeFileSync(SECRET_FILE, randomBytes(32).toString('hex'), { mode: 0o600 });
-const SECRET = fs.readFileSync(SECRET_FILE, 'utf8').trim();
-const sigOf = (id) => createHmac('sha256', SECRET).update(id).digest('base64url').slice(0, 32);
-const assetOk = (id) => /^[A-Za-z0-9._-]{1,140}$/.test(id) && !id.startsWith('.') && KINDS[path.extname(id).toLowerCase()];
-
-/** Everything on the shelf, newest first. `base` is put in front of each address ('' for the browser). */
-function listAssets(base = '') {
-  return fs.readdirSync(DIRS.assets).filter(assetOk).map((id) => {
-    const st = fs.statSync(path.join(DIRS.assets, id));
-    return { id, name: id.replace(/^[a-f0-9]{8}-/, ''), kind: KINDS[path.extname(id).toLowerCase()][0], size: st.size, at: st.mtimeMs, url: `${base}${BASE}/asset/${id}?s=${sigOf(id)}` };
-  }).sort((a, b) => b.at - a.at);
+function cleanAssets(map) {
+  const out = {};
+  for (const [id, u] of Object.entries(map && typeof map === 'object' ? map : {}).slice(0, 300)) {
+    if (typeof u !== 'string' || u.length > 400) continue;
+    if (/^\/api\/tracks\/\d+\/audio\?[A-Za-z0-9=&_.-]+$/.test(u)) out[id] = CURATOR + u;
+    else if (u.startsWith(`${CMS}/assets/`) && /^[A-Za-z0-9/_.:-]+$/.test(u)) out[id] = u;
+  }
+  return out;
 }
 
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
@@ -178,9 +175,7 @@ async function runNext() {
       await prepareCut(ep, from, to);
       audioUrl = `http://127.0.0.1:${PORT}${BASE}/internal/cut/${cutName(ep, from, to)}?k=${KEY}`;
     }
-    // uploaded media, at addresses the Chrome in this container can reach
-    const assets = Object.fromEntries(listAssets(`http://127.0.0.1:${PORT}`).map((a) => [a.id, a.url]));
-    const inputProps = { doc, audioUrl, assets };
+    const inputProps = { doc, audioUrl, assets: job.assets };
     const composition = await selectComposition({ serveUrl: BUNDLE, id: 'Clip', inputProps });
     await renderMedia({
       composition, serveUrl: BUNDLE, codec: 'h264', inputProps, outputLocation: job.file,
@@ -228,43 +223,8 @@ async function handle(req, res) {
     return sendFile(req, res, file, 'audio/mpeg');
   }
 
-  // an uploaded file, by its signed address (the browser's <img>/<video>, and Chrome during a render)
-  if (p.startsWith('/asset/')) {
-    const id = path.basename(p);
-    const file = path.join(DIRS.assets, id);
-    if (!assetOk(id) || url.searchParams.get('s') !== sigOf(id) || !fs.existsSync(file)) return json(res, 404, { error: 'not found' });
-    return sendFile(req, res, file, KINDS[path.extname(id).toLowerCase()][1]);
-  }
-
   if (p.startsWith('/api/')) {
     await requireUser(req);
-
-    if (p === '/api/assets' && req.method === 'GET') return json(res, 200, listAssets());
-
-    // the file is the body of the request, its name in ?name= ; it is written straight to disk
-    if (p === '/api/assets' && req.method === 'POST') {
-      const raw = String(url.searchParams.get('name') ?? 'subor');
-      const ext = path.extname(raw).toLowerCase();
-      if (!KINDS[ext]) throw new HttpError(400, `Tento typ súboru sa nahrať nedá. Ide: ${Object.keys(KINDS).join(' ')}`);
-      if (Number(req.headers['content-length'] ?? 0) > MAX_ASSET) throw new HttpError(413, `Súbor je priveľký (najviac ${MAX_ASSET / 1_000_000} MB).`);
-      const base = path.basename(raw, path.extname(raw)).normalize('NFD').replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^[-.]+|-+$/g, '').slice(0, 80) || 'subor';
-      const id = `${randomBytes(4).toString('hex')}-${base}${ext}`;
-      const file = path.join(DIRS.assets, id);
-      let size = 0;
-      try {
-        await pipeline(req, async function* (src) { for await (const c of src) { size += c.length; if (size > MAX_ASSET) throw new HttpError(413, 'Súbor je priveľký.'); yield c; } }, fs.createWriteStream(file));
-      } catch (e) { fs.rmSync(file, { force: true }); throw e; }
-      if (!size) { fs.rmSync(file, { force: true }); throw new HttpError(400, 'Prázdny súbor.'); }
-      return json(res, 201, listAssets().find((a) => a.id === id));
-    }
-
-    const del = /^\/api\/assets\/([^/]+)$/.exec(p);
-    if (del && req.method === 'DELETE') {
-      const id = decodeURIComponent(del[1]);
-      if (!assetOk(id)) throw new HttpError(404, 'not found');
-      fs.rmSync(path.join(DIRS.assets, id), { force: true });
-      res.writeHead(204); return res.end();
-    }
 
     // the part of the episode the clip is made of: 202 while it is being fetched and cut, then the mp3
     if (p === '/api/audio' && req.method === 'GET') {
@@ -288,7 +248,7 @@ async function handle(req, res) {
       cleanRange(doc.source.from, doc.source.to);
       const id = randomBytes(8).toString('hex');
       const job = {
-        id, state: 'queued', progress: 0, error: null, doc, scale: b.quality === '720' ? 2 / 3 : 1,
+        id, state: 'queued', progress: 0, error: null, doc, assets: cleanAssets(b.assets), scale: b.quality === '720' ? 2 / 3 : 1,
         name: `${String(b.name ?? 'klip').slice(0, 80)}.mp4`, by: me.name, createdAt: Date.now(), file: path.join(DIRS.renders, `${id}.mp4`),
       };
       renders.set(id, job); queue.push(job); runNext();

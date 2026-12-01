@@ -1,10 +1,11 @@
-// Streams an audio file with HTTP Range support (seeking in <audio>).
+// Streams a library file (audio, picture, video) with HTTP Range support (seeking in <audio> and <video>).
 import fs from 'node:fs';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 
 const TYPES: Record<string, string> = {
   '.mp3': 'audio/mpeg', '.flac': 'audio/flac', '.ogg': 'audio/ogg', '.opus': 'audio/ogg', '.wav': 'audio/wav', '.m4a': 'audio/mp4', '.aac': 'audio/aac',
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime',
 };
 
 /** `abs` must already be checked to lie inside the allowed folder. `cache` = Cache-Control (a file still being written must not be cached).

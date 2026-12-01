@@ -2,7 +2,8 @@
 //
 //   users            everyone who logged in through the CMS (Directus); only id/name/role are kept
 //   role_permissions which Directus roles may use the app (set by an admin on the settings screen)
-//   tracks           audio files in the library volume: songs and jingles, with duration and last played time
+//   tracks           files in the library volume: songs, jingles and recordings (with duration and last played time),
+//                    and pictures and videos, which never go on air: they are material for clips (Strih)
 //   segments         a named block of music, e.g. "Chill Music": its songs, its jingles, start/end jingle, jingle ratio.
 //                    One of them is the Default (is_default): it runs 24/7 below every rule.
 //                    kind = playlist (the normal one) | single (one file from start to end, made by dropping a track or a CMS
@@ -46,7 +47,8 @@ export const rolePermissions = sqliteTable('role_permissions', {
 export const tracks = sqliteTable('tracks', {
   id: integer('id').primaryKey({ autoIncrement: true }),
   // 'episode' = a temporary copy of a CMS episode, fetched to be played once; never listed in the library
-  kind: text('kind', { enum: ['song', 'jingle', 'recording', 'episode'] }).notNull().default('song'), // recording = speech (podcast, talk show, news)
+  // recording = speech (podcast, talk show, news); image / video = material for clips, never played on air
+  kind: text('kind', { enum: ['song', 'jingle', 'recording', 'episode', 'image', 'video'] }).notNull().default('song'),
   episodeId: text('episode_id'), // CMS episode this file is a copy of
   title: text('title').notNull(),
   artist: text('artist'),

@@ -78,7 +78,11 @@ export async function api<T = unknown>(path: string, init: RequestInit & { json?
 
 // ---------- what the curator returns ----------
 
-export interface Me { id: string; name: string; allowed: boolean; manageAll: boolean; admin: boolean; roleName: string | null }
+export interface Me { id: string; name: string; allowed: boolean; manageAll: boolean; admin: boolean; roleName: string | null; cmsUrl?: string }
+/** A file of the curator's library (GET /api/tracks?all=1): audio, and pictures and videos kept for clips. */
+export interface LibTrack { id: number; kind: 'song' | 'jingle' | 'recording' | 'image' | 'video'; title: string; artist: string | null; folder: string; file: string; durationSec: number; previewUrl: string }
+/** A file of the CMS (Directus /files). */
+export interface CmsFile { id: string; title: string | null; filename_download: string | null; type: string | null; filesize: string | number | null; duration: number | null; width: number | null; height: number | null }
 export interface ProjectRow {
   id: number; name: string; episodeId: string | null; template: string; ownerId: string | null; ownerName: string | null; updatedByName: string | null;
   createdAt: number; updatedAt: number; episodeTitle: string | null; durationMs: number; captions: number;

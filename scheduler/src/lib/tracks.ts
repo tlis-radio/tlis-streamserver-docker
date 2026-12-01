@@ -29,7 +29,8 @@ export function patchTrack(u: User, t: TrackRow, b: TrackPatch) {
     artist: b.artist === undefined ? t.artist : b.artist?.trim() || null,
     // `genre` (one name) is still accepted from older MCP clients
     genres: b.genres !== undefined ? JSON.stringify(cleanGenres(b.genres)) : b.genre !== undefined ? JSON.stringify(cleanGenres(b.genre ?? '')) : t.genres,
-    kind: b.kind && TRACK_KINDS.includes(b.kind) ? b.kind : t.kind,
+    // only audio changes between song, jingle and recording: a picture or a video stays what it is
+    kind: b.kind && TRACK_KINDS.includes(b.kind) && (TRACK_KINDS as readonly string[]).includes(t.kind) ? b.kind : t.kind,
     folder: b.folder === undefined ? t.folder : cleanPath(b.folder),
     tags: b.tags === undefined ? t.tags : JSON.stringify(cleanTags(b.tags)),
   }).where(eq(schema.tracks.id, t.id)).returning().get();

@@ -7,7 +7,8 @@ import { tokens, type Track } from './api';
 
 export interface UploadItem { name: string; pct: number; err?: string }
 
-const AUDIO = /\.(mp3|flac|ogg|opus|wav|m4a|aac)$/i;
+// what the library takes: audio, and pictures and videos (material for clips)
+const AUDIO = /\.(mp3|flac|ogg|opus|wav|m4a|aac|png|jpe?g|webp|gif|mp4|webm|mov)$/i;
 
 function uploadOne(file: File, kind: Track['kind'], folder: string, onPct: (p: number) => void): Promise<Track> {
   return new Promise((resolve, reject) => {
@@ -30,7 +31,7 @@ export function useUploader() {
   const busy = items.some((i) => i.pct < 100 && !i.err);
 
   const upload = useCallback(async (files: File[], kind: Track['kind'], folder = ''): Promise<Track[]> => {
-    const start = files.map((f) => ({ name: f.name, pct: 0, err: AUDIO.test(f.name) ? undefined : 'nie je audio súbor' }));
+    const start = files.map((f) => ({ name: f.name, pct: 0, err: AUDIO.test(f.name) ? undefined : 'tento typ súboru knižnica neberie' }));
     setItems(start);
     const done: Track[] = [];
     for (let i = 0; i < files.length; i++) {

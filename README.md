@@ -42,6 +42,8 @@ Deployment on Coolify uses `compose.coolify.yaml` with the images built by `.git
   after `REPLAY_KEEP_DAYS` (default 3).
 
 - `editor-cache` (`/cache`): the editor's cache of episode audio, cut parts and rendered videos (cleaned by itself).
+  Media used in clips are not here: they are files of the curator's library (which also keeps pictures and videos
+  for that) or of the CMS.
 
 ## TODO
 

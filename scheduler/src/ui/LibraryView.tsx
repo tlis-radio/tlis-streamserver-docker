@@ -11,7 +11,7 @@ import { api, dur, type Folder, type Me, type Track } from './api';
 import { FilterBar, type Crumb } from './kit';
 import { DropTarget, DropZone, UploadProgress, usePreventWindowDrop, useUploader } from './upload';
 import { PlayButton, PreviewBar } from './preview';
-import { Checkbox, ChipPicker, Drawer, Field, KindIcon, SearchBox, Segmented, Select, TRACK_KINDS, kindInfo, type ChipState } from './controls';
+import { Checkbox, ChipPicker, Drawer, Field, KindIcon, SearchBox, LIBRARY_KINDS, Segmented, Select, TRACK_KINDS, isMedia, kindInfo, type ChipState } from './controls';
 import { confirmDialog, promptDialog, toast } from './dialogs';
 
 const DRAG = 'application/x-tlis-tracks';
@@ -35,7 +35,7 @@ export default function LibraryView({ me }: { me: Me }) {
 
   const load = useCallback(async () => {
     try {
-      const [t, f] = await Promise.all([api<Track[]>('/api/tracks'), api<Folder[]>('/api/folders')]);
+      const [t, f] = await Promise.all([api<Track[]>('/api/tracks?all=1'), api<Folder[]>('/api/folders')]);
       setTracks(t); setFolders(f);
     } catch (e) { toast((e as Error).message, 'err'); }
   }, []);
@@ -51,8 +51,8 @@ export default function LibraryView({ me }: { me: Me }) {
     && (searching ? true : t.folder === dir)
     && (!f || `${t.title} ${t.artist ?? ''} ${t.folder}`.toLowerCase().includes(f))
     && (!genre || t.genres.includes(genre)) && (!tag || t.tags.includes(tag)));
-  // songs first, then jingles, then recordings: kinds never mix in one run of rows
-  const groups = TRACK_KINDS.map((k) => ({ kind: k.value, list: shown.filter((t) => t.kind === k.value) })).filter((g) => g.list.length);
+  // songs first, then jingles, recordings, pictures, videos: kinds never mix in one run of rows
+  const groups = LIBRARY_KINDS.map((k) => ({ kind: k.value, list: shown.filter((t) => t.kind === k.value) })).filter((g) => g.list.length);
   const subfolders = searching ? [] : folders.filter((x) => parent(x.path) === dir && x.path !== '');
   const mine = (t: Track) => me.manageAll || t.uploadedBy === me.id;
 
@@ -90,7 +90,7 @@ export default function LibraryView({ me }: { me: Me }) {
         <button className="btn" onClick={newFolder}><FontAwesomeIcon icon={faFolderPlus} /> Priečinok</button>
         <label className="btn-primary py-1.5 text-xs">
           <FontAwesomeIcon icon={faUpload} /> Nahrať
-          <input type="file" accept="audio/*" multiple hidden onChange={(e) => { upload([...(e.target.files ?? [])]); e.target.value = ''; }} />
+          <input type="file" accept="audio/*,image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,video/quicktime" multiple hidden onChange={(e) => { upload([...(e.target.files ?? [])]); e.target.value = ''; }} />
         </label>
       </FilterBar>
 
@@ -102,7 +102,7 @@ export default function LibraryView({ me }: { me: Me }) {
         <div className="space-y-3 min-w-0 pb-16">
           <div className="flex flex-wrap items-center gap-2">
             <Segmented value={kind} onChange={setKind} className="bg-gray-800"
-              options={[{ value: 'all', label: 'Všetko', icon: faLayerGroup }, ...TRACK_KINDS.map((k) => ({ value: k.value, label: k.plural, icon: k.icon }))]} />
+              options={[{ value: 'all', label: 'Všetko', icon: faLayerGroup }, ...LIBRARY_KINDS.map((k) => ({ value: k.value, label: k.plural, icon: k.icon }))]} />
             <Select small icon={faGuitar} className="w-44 bg-gray-800 border-gray-800" value={genre} onChange={setGenre}
               options={[{ value: '', label: 'Všetky žánre' }, ...genres.map((g) => ({ value: g, label: g }))]} />
             <Select small icon={faHashtag} className="w-44 bg-gray-800 border-gray-800" value={tag} onChange={setTag}
@@ -137,7 +137,7 @@ export default function LibraryView({ me }: { me: Me }) {
                       {kind === 'all' && (
                         <tr className="!bg-transparent">
                           <td colSpan={cols} className="!py-1.5 !bg-gray-900/40 text-[11px] font-semibold uppercase tracking-wide !text-gray-400">
-                            <FontAwesomeIcon icon={kindInfo(g.kind).icon} className={`mr-2 ${{ song: '', jingle: 'text-orange-400', recording: 'text-sky-400' }[g.kind]}`} />
+                            <FontAwesomeIcon icon={kindInfo(g.kind).icon} className={`mr-2 ${{ song: '', jingle: 'text-orange-400', recording: 'text-sky-400', image: 'text-emerald-400', video: 'text-violet-400' }[g.kind]}`} />
                             {kindInfo(g.kind).plural} · {g.list.length}
                           </td>
                         </tr>
@@ -146,7 +146,7 @@ export default function LibraryView({ me }: { me: Me }) {
                         <tr key={t.id} draggable={mine(t)} className={sel.has(t.id) ? 'bg-red-500/5' : ''}
                           onDragStart={(e) => { const ids = sel.has(t.id) ? [...sel] : [t.id]; e.dataTransfer.setData(DRAG, JSON.stringify(ids)); e.dataTransfer.effectAllowed = 'move'; }}>
                           <td><Checkbox checked={sel.has(t.id)} onChange={() => toggle(t.id)} /></td>
-                          <td><PlayButton track={t} /></td>
+                          <td>{t.kind === 'image' ? null : <PlayButton track={t} />}</td>
                           <td className="min-w-[200px]">
                             <div className="flex items-center gap-2.5">
                               <KindIcon kind={t.kind} />
@@ -307,7 +307,7 @@ function TrackDrawer({ tracks, genres, tags, folders, onClose, onSaved }: {
           <PreviewBar track={one} />
           <Field label="Názov"><input className="field" value={d.title} onChange={(e) => setD({ ...d, title: e.target.value })} /></Field>
           <Field label="Interpret"><input className="field" value={d.artist} placeholder="neuvedený" onChange={(e) => setD({ ...d, artist: e.target.value })} /></Field>
-          <Field label="Druh"><Segmented value={d.kind} onChange={(v) => setD({ ...d, kind: v })} options={TRACK_KINDS.map((k) => ({ value: k.value, label: k.label, icon: k.icon }))} /></Field>
+          {!isMedia(one.kind) && <Field label="Druh"><Segmented value={d.kind} onChange={(v) => setD({ ...d, kind: v })} options={TRACK_KINDS.map((k) => ({ value: k.value, label: k.label, icon: k.icon }))} /></Field>}
           <div className="grid grid-cols-1 gap-3">
             <Field label="Priečinok">
               <Select value={d.folder} icon={faFolder} onChange={(v) => setD({ ...d, folder: v })}

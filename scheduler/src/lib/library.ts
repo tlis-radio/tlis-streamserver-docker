@@ -1,4 +1,5 @@
-// Audio files on the data volume. Uploads are streamed straight to disk (DJ sets can be hundreds of MB).
+// Files on the data volume: audio, and pictures and videos for clips. Uploads are streamed straight to disk (DJ sets
+// and videos can be hundreds of MB).
 import fs from 'node:fs';
 import path from 'node:path';
 import { Readable } from 'node:stream';
@@ -7,9 +8,16 @@ import { parseFile } from 'music-metadata';
 import { LIBRARY_DIR } from '@/db';
 
 export const AUDIO_EXT = ['.mp3', '.flac', '.ogg', '.opus', '.wav', '.m4a', '.aac'];
+export const IMAGE_EXT = ['.png', '.jpg', '.jpeg', '.webp', '.gif'];
+export const VIDEO_EXT = ['.mp4', '.webm', '.mov'];
+/** What a file is by its ending: a picture, a video, or (anything in AUDIO_EXT) audio. Null = not accepted. */
+export const fileKind = (name: string): 'image' | 'video' | 'audio' | null => {
+  const ext = path.extname(name).toLowerCase();
+  return IMAGE_EXT.includes(ext) ? 'image' : VIDEO_EXT.includes(ext) ? 'video' : AUDIO_EXT.includes(ext) ? 'audio' : null;
+};
 
 /** Safe, unique relative path inside the library: "<kind>s/<timestamp>-<clean name>". */
-export function libraryPath(kind: 'song' | 'jingle' | 'recording' | 'episode', originalName: string): string {
+export function libraryPath(kind: 'song' | 'jingle' | 'recording' | 'episode' | 'image' | 'video', originalName: string): string {
   const ext = path.extname(originalName).toLowerCase();
   const base = path.basename(originalName, path.extname(originalName))
     .normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-zA-Z0-9._ -]+/g, '').trim().slice(0, 100) || 'audio';

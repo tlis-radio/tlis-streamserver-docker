@@ -133,6 +133,7 @@ services:
     environment:
       CURATOR_URL: http://scheduler:3000
       WORKER_TOKEN: ${SCHEDULER_TOKEN}
+      CMS_URL: ${CMS_URL:-https://cms.tlis.sk} # media of the CMS may be used in a clip
       RENDER_CONCURRENCY: ${EDITOR_RENDER_CONCURRENCY:-2}
     cpus: ${EDITOR_CPUS:-3}
     cpu_shares: 256

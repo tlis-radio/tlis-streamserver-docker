@@ -352,3 +352,16 @@ textarea.field { resize: none; line-height: 1.4; display: block; }
 .dot.tr { right: -6px; top: -6px; cursor: nesw-resize; } .dot.bl { left: -6px; bottom: -6px; cursor: nesw-resize; }
 .guide { position: absolute; background: #22d3ee; pointer-events: none; }
 .guide.v { top: 0; bottom: 0; width: 1px; } .guide.h { left: 0; right: 0; height: 1px; }
+
+/* ---------- media: library and CMS ---------- */
+.media-tools { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; padding: 8px 10px 0; }
+.media-tools.chips { padding-bottom: 8px; border-bottom: 1px solid var(--line); gap: 5px; flex-wrap: wrap; }
+.media-tools .chip { height: 24px; padding: 0 9px; font-size: 11px; }
+.media-tools .search { padding: 5px 9px; }
+.seg { flex: 1 1 auto; display: grid; grid-template-columns: 1fr 1fr; padding: 2px; border-radius: 7px; background: var(--g900); }
+.seg button { height: 26px; border-radius: 5px; font-size: 12px; color: var(--g400); transition: background .12s, color .12s; }
+.seg button:hover { color: #fff; }
+.seg button.on { background: var(--g700); color: #fff; }
+.count { background: var(--g700); border-radius: 8px; padding: 0 6px; font-size: 10px; margin-left: 3px; color: var(--g300); }
+.seg button.on .count { background: var(--g600); }
+.asset-field { color: var(--g200); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: default; }
