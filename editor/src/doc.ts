@@ -139,7 +139,7 @@ const DEFAULTS: Record<ItemType, Props> = {
   shape: { shape: 'rect', fill: '#E5261C', stroke: '#FFFFFF', strokeW: 0, radius: 0, x: WIDTH / 2, y: HEIGHT / 2, w: 400, h: 400 },
   effect: { style: 'vignette', amount: 0.6 },
 };
-export const CAPTION_STYLE: Props = { style: 'tlis', x: SAFE_CX, y: 1480, scale: 1, size: 80, color: '#FFFFFF', names: false, upper: true };
+export const CAPTION_STYLE: Props = { style: 'tlis', x: SAFE_CX, y: 1480, scale: 1, size: 92, color: '#FFFFFF', names: false, upper: true };
 
 export const newItem = (type: ItemType, start: number, end: number, p: Props = {}): Item => ({ id: uid(), type, start: Math.round(start), end: Math.round(end), p: { ...DEFAULTS[type], ...p } });
 export const newTrack = (name: string, items: Item[] = []): Track => ({ id: uid(), name, kind: 'items', p: {}, items });

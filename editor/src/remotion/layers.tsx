@@ -394,12 +394,16 @@ const Captions: React.FC<LP> = ({ layer, s }) => {
   if (style === 'tlis') {
     // the radio's reels rules (Edits app look): capitals in TLISfont with a hard black edge, no motion; words said
     // so far are white, the rest of the line light grey
-    const edge = '0 0 2px #000, 3px 3px 0 #000, -2px 2px 0 #000, 2px -2px 0 #000, -2px -2px 0 #000, 0 6px 14px rgba(0,0,0,.55)';
+    // a thin black outline, then a solid black block shadow stepping down-right (like the letters stand out of the
+    // picture), then a soft shade under it
+    const k = size / 80;
+    const block = Array.from({ length: 7 }, (_, i) => `${((i + 1) * k).toFixed(1)}px ${((i + 1) * k).toFixed(1)}px 0 #000`).join(', ');
+    const edge = `-${(1.5 * k).toFixed(1)}px -${(1.5 * k).toFixed(1)}px 0 #000, ${(1.5 * k).toFixed(1)}px -${(1.5 * k).toFixed(1)}px 0 #000, -${(1.5 * k).toFixed(1)}px ${(1.5 * k).toFixed(1)}px 0 #000, ${block}, 0 ${(10 * k).toFixed(0)}px ${(18 * k).toFixed(0)}px rgba(0,0,0,.5)`;
     return (
       <div style={box}>
         {name}
         <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', columnGap: 18, rowGap: 0, fontFamily: TLIS, fontWeight: 400, fontSize: size, lineHeight: 1.08, textTransform: upper ? 'uppercase' : 'none', textShadow: edge }}>
-          {words.map((x, i) => <span key={i} style={{ color: wordState(x, ms) === 'next' ? '#C9C9C9' : ink }}>{x[0]}</span>)}
+          {words.map((x, i) => <span key={i} style={{ color: wordState(x, ms) === 'next' ? '#B9B9B9' : ink }}>{x[0]}</span>)}
         </div>
       </div>
     );
