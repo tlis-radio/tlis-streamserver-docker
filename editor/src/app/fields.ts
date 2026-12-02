@@ -24,7 +24,7 @@ const num = (key: string, label: string, min: number, max: number, step: number,
 const has = (k: string) => (p: Props) => typeof p[k] === 'number' ? (p[k] as number) > 0 : !!p[k];
 
 export const FONT_OPTIONS = [
-  { value: 'anton', label: 'Anton' }, { value: 'inter', label: 'Inter' }, { value: 'bebas', label: 'Bebas Neue' }, { value: 'montserrat', label: 'Montserrat' },
+  { value: 'tlis', label: 'TLIS' }, { value: 'anton', label: 'Anton' }, { value: 'inter', label: 'Inter' }, { value: 'bebas', label: 'Bebas Neue' }, { value: 'montserrat', label: 'Montserrat' },
   { value: 'oswald', label: 'Oswald' }, { value: 'poppins', label: 'Poppins' }, { value: 'playfair', label: 'Playfair' }, { value: 'caveat', label: 'Caveat (ručné)' }, { value: 'mono', label: 'Roboto Mono' },
 ];
 

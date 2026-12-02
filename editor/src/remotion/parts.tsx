@@ -1,7 +1,8 @@
 // What every layer is built from: fonts, the logo, the audio spectrum, and the helpers
 // that say which caption and which word is being spoken at a given moment.
 import React from 'react';
-import { spring } from 'remotion';
+import { continueRender, delayRender, spring } from 'remotion';
+import tlisFontUrl from './fonts/TLISfont-Regular.ttf';
 import { useAudioData, visualizeAudio } from '@remotion/media-utils';
 import { loadFont as loadInter } from '@remotion/google-fonts/Inter';
 import { loadFont as loadAnton } from '@remotion/google-fonts/Anton';
@@ -18,8 +19,17 @@ import { FPS, SAFE, SAFE_CX, SAFE_W, speakerName, speakerOrder, type Caption, ty
 export const INTER = loadInter('normal', { weights: ['500', '700', '800', '900'], subsets: ['latin', 'latin-ext'] }).fontFamily;
 export const ANTON = loadAnton('normal', { weights: ['400'], subsets: ['latin', 'latin-ext'] }).fontFamily;
 const LL: ('latin' | 'latin-ext')[] = ['latin', 'latin-ext'];
+
+/** The radio's own font (one weight, has the Slovak letters). Captions are always in it. */
+export const TLIS = 'TLISfont';
+if (typeof document !== 'undefined' && typeof FontFace !== 'undefined') {
+  const wait = delayRender('TLIS font');
+  const face = new FontFace(TLIS, `url(${tlisFontUrl})`, { weight: '400', style: 'normal' });
+  face.load().then((f) => { document.fonts.add(f); continueRender(wait); }, (e) => { console.error('TLIS font', e); continueRender(wait); });
+}
 /** Fonts a text can have: id → family and the weight it is drawn in. All of them have the Slovak letters. */
 export const FONTS: Record<string, { family: string; weight: number }> = {
+  tlis: { family: TLIS, weight: 400 },
   anton: { family: ANTON, weight: 400 },
   inter: { family: INTER, weight: 800 },
   bebas: { family: loadBebas('normal', { weights: ['400'], subsets: LL }).fontFamily, weight: 400 },

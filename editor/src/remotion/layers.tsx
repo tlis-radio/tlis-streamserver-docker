@@ -18,7 +18,7 @@ import { AbsoluteFill, Audio, Freeze, Img, OffthreadVideo, Sequence, random } fr
 import { HEIGHT, WIDTH, boxOf, fxOf, keyValue, propsAt, type Caption, type ClipDoc, type Item, type ItemType, type Props } from '../doc';
 import { ANIMS, easeOut, effectKind, gradeCss, gradeOf, hash, isPlainGrade, lookAt, maskCss, sourceSec, type Look } from '../fx';
 import {
-  ANTON, BANDS, FONTS, INTER, Logo, LogoPaths, ON_DARK, ON_LIGHT, RED, RED_HOT, SAFE, SAFE_CX, SAFE_W,
+  ANTON, BANDS, FONTS, INTER, TLIS, Logo, LogoPaths, ON_DARK, ON_LIGHT, RED, RED_HOT, SAFE, SAFE_CX, SAFE_W,
   captionAt, clamp, fit, isDark, pop, speakerColor, speakerName, wordState, type SceneProps,
 } from './parts';
 
@@ -321,7 +321,7 @@ const Wrap: React.FC<{ item: Item; s: SceneProps; children: React.ReactNode }> =
 const Name: React.FC<{ doc: ClipDoc; c: Caption; color: string; shadow: boolean }> = ({ doc, c, color, shadow }) => {
   const name = speakerName(doc, c.speaker);
   if (!name) return null;
-  return <div style={{ textAlign: 'center', marginBottom: 14, fontFamily: INTER, fontWeight: 800, fontSize: 38, letterSpacing: 4, textTransform: 'uppercase', lineHeight: 1.1, color, textShadow: shadow ? '0 3px 16px rgba(0,0,0,.55)' : 'none' }}>{name}</div>;
+  return <div style={{ textAlign: 'center', marginBottom: 14, fontFamily: TLIS, fontWeight: 400, fontSize: 38, letterSpacing: 4, textTransform: 'uppercase', lineHeight: 1.1, color, textShadow: shadow ? '0 3px 16px rgba(0,0,0,.55)' : 'none' }}>{name}</div>;
 };
 
 const Captions: React.FC<LP> = ({ layer, s }) => {
@@ -343,7 +343,7 @@ const Captions: React.FC<LP> = ({ layer, s }) => {
     return (
       <div style={{ ...box, transform: `translateY(${(1 - p) * 20}px)` }}>
         {name}
-        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', columnGap: 10, rowGap: 10, fontFamily: INTER, fontWeight: 800, fontSize: size, lineHeight: 1.12, letterSpacing: -1.5, textTransform: upper ? 'uppercase' : 'none' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', columnGap: 10, rowGap: 10, fontFamily: TLIS, fontWeight: 400, fontSize: size, lineHeight: 1.12, letterSpacing: 0, textTransform: upper ? 'uppercase' : 'none' }}>
           {words.map((x, i) => {
             const st = wordState(x, ms);
             return <span key={i} style={{ padding: '2px 12px', borderRadius: 14, color: st === 'now' ? (dark ? '#fff' : '#111') : ink, background: st === 'now' ? color : 'transparent', opacity: st === 'next' ? 0.42 : 1, display: 'inline-block' }}>{x[0]}</span>;
@@ -358,7 +358,7 @@ const Captions: React.FC<LP> = ({ layer, s }) => {
       <div style={{ ...box, transform: `translateY(${(1 - p) * 20}px)` }}>
         {name}
         <div style={{ display: 'flex', justifyContent: 'center' }}>
-          <div style={{ background: dark ? 'rgba(255,255,255,.88)' : 'rgba(10,10,12,.78)', borderRadius: 22, padding: '14px 28px', display: 'flex', flexWrap: 'wrap', justifyContent: 'center', columnGap: 18, rowGap: 2, fontFamily: INTER, fontWeight: 800, fontSize: size * 0.9, lineHeight: 1.15, textTransform: upper ? 'uppercase' : 'none' }}>
+          <div style={{ background: dark ? 'rgba(255,255,255,.88)' : 'rgba(10,10,12,.78)', borderRadius: 22, padding: '14px 28px', display: 'flex', flexWrap: 'wrap', justifyContent: 'center', columnGap: 18, rowGap: 2, fontFamily: TLIS, fontWeight: 400, fontSize: size * 0.9, lineHeight: 1.15, textTransform: upper ? 'uppercase' : 'none' }}>
             {words.map((x, i) => <span key={i} style={{ color: wordState(x, ms) === 'now' ? color : ink }}>{x[0]}</span>)}
           </div>
         </div>
@@ -369,7 +369,7 @@ const Captions: React.FC<LP> = ({ layer, s }) => {
     return (
       <div style={{ ...box, transform: `scale(${0.9 + p * 0.1})` }}>
         {name}
-        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', columnGap: 22, rowGap: 4, fontFamily: ANTON, fontSize: size * 1.05, lineHeight: 1.1, textTransform: upper ? 'uppercase' : 'none', letterSpacing: 1 }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', columnGap: 22, rowGap: 4, fontFamily: TLIS, fontWeight: 400, fontSize: size * 1.05, lineHeight: 1.1, textTransform: upper ? 'uppercase' : 'none', letterSpacing: 1 }}>
           {words.map((x, i) => {
             const st = wordState(x, ms);
             return <span key={i} style={{ color: st === 'now' ? color : 'transparent', WebkitTextStroke: `4px ${st === 'now' ? color : ink}`, display: 'inline-block', transform: st === 'now' ? 'scale(1.08)' : 'none' }}>{x[0]}</span>;
@@ -382,7 +382,7 @@ const Captions: React.FC<LP> = ({ layer, s }) => {
     return (
       <div style={box}>
         {name}
-        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', columnGap: 24, rowGap: 2, fontFamily: ANTON, fontSize: size, lineHeight: 1.1, textTransform: upper ? 'uppercase' : 'none', letterSpacing: 1 }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', columnGap: 24, rowGap: 2, fontFamily: TLIS, fontWeight: 400, fontSize: size, lineHeight: 1.1, textTransform: upper ? 'uppercase' : 'none', letterSpacing: 1 }}>
           {words.map((x, i) => {
             const st = wordState(x, ms);
             return <span key={i} style={{ color: st === 'now' ? color : ink, opacity: st === 'next' ? 0.14 : 1, transform: `translateY(${st === 'next' ? 16 : (1 - clamp((ms - x[1]) / 110)) * 16}px)`, display: 'inline-block' }}>{x[0]}</span>;
@@ -394,7 +394,7 @@ const Captions: React.FC<LP> = ({ layer, s }) => {
   return (
     <div style={{ ...box, transform: `translateY(${(1 - p) * 26}px) scale(${0.94 + p * 0.06})` }}>
       {name}
-      <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', columnGap: 22, rowGap: 4, fontFamily: INTER, fontWeight: 900, fontSize: size, lineHeight: 1.12, textTransform: upper ? 'uppercase' : 'none', letterSpacing: -1, textShadow: dark ? 'none' : '0 6px 28px rgba(0,0,0,.5)' }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', columnGap: 22, rowGap: 4, fontFamily: TLIS, fontWeight: 400, fontSize: size, lineHeight: 1.12, textTransform: upper ? 'uppercase' : 'none', letterSpacing: 0, textShadow: dark ? 'none' : '0 6px 28px rgba(0,0,0,.5)' }}>
         {words.map((x, i) => {
           const st = wordState(x, ms);
           return <span key={i} style={{ color: st === 'now' ? color : ink, opacity: st === 'next' ? 0.55 : 1, transform: st === 'now' ? 'translateY(-5px) scale(1.07)' : 'none', display: 'inline-block' }}>{x[0]}</span>;
