@@ -49,5 +49,5 @@ export function Demo() {
  *  audio and the save state show errors; it is for looking at the layout. */
 export function DemoEditor() {
   const me = { id: 'demo', name: 'Demo', allowed: true, manageAll: true, admin: true, roleName: null };
-  return <><DialogHost /><Loaded project={{ id: 0, name: 'Ukážkový klip', doc: sampleDoc('eter'), ownerId: null, ownerName: null, updatedAt: 0 }} me={me} onBack={() => {}} /></>;
+  return <><DialogHost /><Loaded project={{ id: 0, name: 'Ukážkový klip', doc: sampleDoc('eter'), folder: '', ownerId: null, ownerName: null, updatedAt: 0, updatedByName: null, updatedByAgent: false }} me={me} onBack={() => {}} /></>;
 }

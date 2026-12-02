@@ -12,6 +12,7 @@ import { listFolders, cleanPath, cleanTags, parseTags } from './folders';
 import { loadTrack, patchTrack, type TrackPatch } from './tracks';
 import { STAT_TOOLS } from './mcpStats';
 import { TRANSCRIPT_TOOLS } from './mcpTranscripts';
+import { CLIP_TOOLS } from './mcpClips';
 
 type Json = Record<string, unknown>;
 interface Tool { name: string; description: string; inputSchema: Json; run: (u: User, a: Json) => unknown | Promise<unknown> }
@@ -316,6 +317,8 @@ type "zostava" instead makes a Zostava: ${ZOSTAVA_HINT}`,
   ...STAT_TOOLS,
   // Prepisovňa: transcripts of the archive and highlights (mcpTranscripts.ts)
   ...TRANSCRIPT_TOOLS,
+  // Strih: clip projects, edited live (mcpClips.ts)
+  ...CLIP_TOOLS,
 ];
 
 export const INSTRUCTIONS = `TLIS Kurátor: plans what the TLIS radio stream plays.
@@ -337,6 +340,9 @@ set_transcript_speaker, split_transcript_sentence, merge_transcript_sentences, i
 Sentences are addressed by idx and are renumbered after an insert, split, merge or delete: read the transcript again between such edits.
 list_highlights / add_highlight / update_highlight keep the best lines (jokes, punch lines, quotes) for clips, each with a status and tags;
 mark_highlights_extracted records that an episode has been gone through.
+Strih is the clip editor (1080×1920 reels): list_clip_projects / list_clip_folders / get_clip_project read projects, create_clip_project makes one, duplicate_clip_project copies one,
+edit_clip_project changes it by small edits (tracks, items, captions), update_clip_project renames, moves or replaces it, move_clip_projects and
+rename_clip_folder file projects into folders. Every change is saved at once and shows live to whoever has the project open in the editor.
 To upload audio, POST the raw file to /api/tracks?kind=song|jingle|recording&name=<file name> with the same Bearer key.`;
 
 export async function callTool(u: User, name: string, args: Json) {

@@ -81,6 +81,8 @@ function cleanRange(from, to) {
   return [a, b];
 }
 /** nr = with the noise taken out (ffmpeg afftdn) */
+/** a sound item that is a part of an episode: ep:<episode id>:<fromMs>-<toMs> (the same rule as EP_ASSET in src/doc.ts) */
+const EP_ASSET = /^ep:([A-Za-z0-9_-]{1,64}):(\d+)-(\d+)$/;
 const cutName = (ep, from, to, nr = false) => `${ep}-${from}-${to}${nr ? '-nr' : ''}.mp3`;
 
 const downloads = new Map(); // episode id -> promise
@@ -219,7 +221,17 @@ async function runNext() {
       await prepareCut(ep, from, to, nr);
       audioUrl = `http://127.0.0.1:${PORT}${BASE}/internal/cut/${cutName(ep, from, to, nr)}?k=${KEY}`;
     }
-    const inputProps = { doc, audioUrl, assets: job.assets, fps: opts.fps };
+    // a sound item made of a part of an episode (asset ep:<episode>:<fromMs>-<toMs>) is cut here like the clip's own audio
+    const assets = { ...job.assets };
+    for (const t of Array.isArray(doc.tracks) ? doc.tracks : []) for (const i of Array.isArray(t.items) ? t.items : []) {
+      const m = EP_ASSET.exec(typeof i.p?.asset === 'string' ? i.p.asset : '');
+      if (!m || assets[m[0]]) continue;
+      const ep = cleanId(m[1]);
+      const [a, b] = cleanRange(m[2], m[3]);
+      await prepareCut(ep, a, b);
+      assets[m[0]] = `http://127.0.0.1:${PORT}${BASE}/internal/cut/${cutName(ep, a, b)}?k=${KEY}`;
+    }
+    const inputProps = { doc, audioUrl, assets, fps: opts.fps };
     const composition = await selectComposition({ serveUrl: BUNDLE, id: 'Clip', inputProps });
     const last = composition.durationInFrames - 1;
     const frameRange = opts.range ? [Math.min(last, Math.round(opts.range[0] / 1000 * opts.fps)), Math.min(last, Math.max(0, Math.round(opts.range[1] / 1000 * opts.fps) - 1))] : null;

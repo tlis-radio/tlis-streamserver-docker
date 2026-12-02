@@ -38,6 +38,8 @@ interface Props {
   range: Range;
   /** ends catch on things nearby */
   magnet: boolean;
+  /** items and captions that someone else (an agent) just changed: they flash once */
+  changed?: string[];
   onSel: (s: Sel) => void;
   onSeek: (ms: number) => void;
   /** called once before a drag changes anything (one undo step per drag) */
@@ -81,9 +83,9 @@ export const pruned = (d: ClipDoc): ClipDoc => (d.tracks.some((t) => t.kind === 
 
 const numP = (i: Item, k: string) => (typeof i.p[k] === 'number' ? (i.p[k] as number) : 0);
 
-function Bar({ start, end, pps, on, picked, color, label, cls, onDown, fade, keys, badge, fx, drop }: {
-  /** the item's stack, drawn as strips; drop = something dragged is about to land on it */
-  fx?: Fx[]; drop?: boolean;
+function Bar({ start, end, pps, on, picked, color, label, cls, onDown, fade, keys, badge, fx, drop, flash }: {
+  /** the item's stack, drawn as strips; drop = something dragged is about to land on it; flash = just changed by someone else */
+  fx?: Fx[]; drop?: boolean; flash?: boolean;
   start: number; end: number; pps: number; on: boolean; picked?: boolean; color?: string; label: string; cls: string; onDown: (mode: Mode, e: React.PointerEvent) => void;
   /** fade in / out in ms, and what dragging their dots does */
   fade?: { in: number; out: number; onDown: (side: 'in' | 'out', e: React.PointerEvent) => void };
@@ -94,7 +96,7 @@ function Bar({ start, end, pps, on, picked, color, label, cls, onDown, fade, key
   const w = Math.max(8, ((end - start) / 1000) * pps);
   const fi = fade ? Math.min(w, (fade.in / 1000) * pps) : 0, fo = fade ? Math.min(w, (fade.out / 1000) * pps) : 0;
   return (
-    <div className={`bar-item ${cls}${on ? ' on' : ''}${picked ? ' picked' : ''}${drop ? ' drop' : ''}`} style={{ left: (start / 1000) * pps, width: w, ['--c' as string]: color ?? '#fff' }} onPointerDown={(e) => onDown('move', e)} title={label}>
+    <div className={`bar-item ${cls}${on ? ' on' : ''}${picked ? ' picked' : ''}${drop ? ' drop' : ''}${flash ? ' changed' : ''}`} style={{ left: (start / 1000) * pps, width: w, ['--c' as string]: color ?? '#fff' }} onPointerDown={(e) => onDown('move', e)} title={label}>
       <div className="grip l" onPointerDown={(e) => onDown('left', e)} />
       {fi > 0 && <i className="fade-shade in" style={{ width: fi }} />}
       {fo > 0 && <i className="fade-shade out" style={{ width: fo }} />}
@@ -147,7 +149,7 @@ const badgeOf = (i: Item) => {
   return [i.p.curve ? '⤳' : '', i.p.reverse ? '◀' : '', sp !== 1 ? `${+sp.toFixed(2)}×` : ''].filter(Boolean).join(' ');
 };
 
-export function Timeline({ doc, ms, playing, pps, sel, peaks, multi, onMulti, beats, range, magnet, onSel, onSeek, onMark, onLive, onCommit, onAddCaption, onZoom, onPickSource, onDropFx, onDropNew }: Props) {
+export function Timeline({ doc, ms, playing, pps, sel, peaks, multi, onMulti, beats, range, magnet, changed, onSel, onSeek, onMark, onLive, onCommit, onAddCaption, onZoom, onPickSource, onDropFx, onDropNew }: Props) {
   const dur = durationMs(doc);
   const width = (dur / 1000) * pps;
   const scroller = useRef<HTMLDivElement>(null);
@@ -444,14 +446,14 @@ export function Timeline({ doc, ms, playing, pps, sel, peaks, multi, onMulti, be
                   onDoubleClick={(e) => { if (t.kind === 'captions' && e.target === e.currentTarget) onAddCaption(at(e.clientX)); }}>
                   <div className="tl-lane" style={{ left: PAD, width }}>
                     {t.kind === 'captions' ? caps.map((c) => (
-                      <Bar key={c.id} cls="cap" start={c.start} end={c.end} pps={pps} on={sel?.kind === 'caption' && sel.id === c.id} color={speakerColor(doc, c.speaker, ON_DARK)} label={c.text} onDown={begin('caption', c.id)} />
+                      <Bar key={c.id} cls="cap" start={c.start} end={c.end} pps={pps} on={sel?.kind === 'caption' && sel.id === c.id} flash={changed?.includes(c.id)} color={speakerColor(doc, c.speaker, ON_DARK)} label={c.text} onDown={begin('caption', c.id)} />
                     )) : items.map((it, k) => {
                       const next = items[k + 1];
                       const cut = next && Math.abs(next.start - it.end) <= 1 && next.p.inT && !ANIMS.find((a) => a.id === next.p.inT)?.textOnly && numP(next, 'inMs') > 0;
                       const kt = it.kf ? [...new Set(Object.values(it.kf).flatMap((keys) => keys.map((x) => x[0])))] : [];
                       return (
                         <React.Fragment key={it.id}>
-                          <Bar cls={`lay ${it.type}`} start={it.start} end={Math.min(it.end, dur)} pps={pps} on={sel?.kind === 'item' && sel.id === it.id} picked={multi.includes(it.id)} label={itemLabel(it)} onDown={begin('item', it.id)}
+                          <Bar cls={`lay ${it.type}`} start={it.start} end={Math.min(it.end, dur)} pps={pps} on={sel?.kind === 'item' && sel.id === it.id} flash={changed?.includes(it.id)} picked={multi.includes(it.id)} label={itemLabel(it)} onDown={begin('item', it.id)}
                             fx={fxOf(it)} drop={!!drop && 'item' in drop && drop.item === it.id}
                             badge={badgeOf(it)} fade={{ in: numP(it, 'inMs'), out: numP(it, 'outMs'), onDown: fadeDrag(it.id) }}
                             keys={kt.length ? { at: kt, onPick: (x) => { onSel({ kind: 'item', id: it.id }); onSeek(it.start + x); } } : undefined} />

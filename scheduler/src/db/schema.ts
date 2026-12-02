@@ -357,6 +357,10 @@ export const clipProjects = sqliteTable('clip_projects', {
   ownerId: text('owner_id'),
   ownerName: text('owner_name'),
   updatedByName: text('updated_by_name'),
+  /** the last change came through an API key (an agent), not from someone in the editor */
+  updatedByAgent: integer('updated_by_agent', { mode: 'boolean' }).notNull().default(false),
+  /** virtual folder like the library's: "Relácie/Ranné", '' = top level. A folder exists while a project is in it. */
+  folder: text('folder').notNull().default(''),
   createdAt: integer('created_at').notNull(),
   updatedAt: integer('updated_at').notNull(),
-}, (t) => [index('clip_projects_episode').on(t.episodeId)]);
+}, (t) => [index('clip_projects_episode').on(t.episodeId), index('clip_projects_folder').on(t.folder)]);

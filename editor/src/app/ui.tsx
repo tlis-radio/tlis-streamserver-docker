@@ -15,9 +15,27 @@ export function Select<T extends string>({ value, options, onChange, disabled, t
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  // the list is drawn over everything (in a portal), so no panel around the control can cut it off; it opens
+  // upwards when there is no room below, and closes when something scrolls under it
+  const [at, setAt] = useState<React.CSSProperties | null>(null);
+  useLayoutEffect(() => {
+    if (!open || !ref.current) { setAt(null); return; }
+    const r = ref.current.getBoundingClientRect();
+    const below = window.innerHeight - r.bottom - 8, above = r.top - 8;
+    const goUp = up || (below < Math.min(260, options.length * 33 + 10) && above > below);
+    const maxHeight = Math.max(120, Math.min(260, goUp ? above : below));
+    setAt(goUp ? { left: r.left, minWidth: r.width, bottom: window.innerHeight - r.top + 4, maxHeight } : { left: r.left, minWidth: r.width, top: r.bottom + 4, maxHeight });
+  }, [open, up, options.length]);
   useEffect(() => {
     if (!open) return;
-    const off = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    const close = (e: Event) => { if (!menu.current?.contains(e.target as Node)) setOpen(false); };
+    window.addEventListener('scroll', close, true); window.addEventListener('resize', close);
+    return () => { window.removeEventListener('scroll', close, true); window.removeEventListener('resize', close); };
+  }, [open]);
+  useEffect(() => {
+    if (!open) return;
+    const off = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node) && !menu.current?.contains(e.target as Node)) setOpen(false); };
     const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
     window.addEventListener('mousedown', off); window.addEventListener('keydown', esc);
     return () => { window.removeEventListener('mousedown', off); window.removeEventListener('keydown', esc); };
@@ -27,14 +45,15 @@ export function Select<T extends string>({ value, options, onChange, disabled, t
       <button type="button" className="select-btn" disabled={disabled} onClick={() => setOpen(!open)}>
         <span>{options.find((o) => o.value === value)?.label ?? value}</span><FontAwesomeIcon icon={faChevronDown} />
       </button>
-      {open && (
-        <div className={`select-menu${up ? ' up' : ''}`}>
+      {open && at && createPortal(
+        <div className="select-menu" ref={menu} style={at}>
           {options.map((o) => (
             <button type="button" key={o.value} className={o.value === value ? 'on' : ''} onClick={() => { onChange(o.value); setOpen(false); }}>
               <span>{o.label}</span>{o.value === value && <FontAwesomeIcon icon={faCheck} />}
             </button>
           ))}
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );
@@ -136,7 +155,7 @@ export function Slider({ label, value, min, max, step, def = 0, onChange, onStar
 
 // ---------- confirm ----------
 
-interface Ask { title: string; text?: string; ok: string; danger?: boolean; done: (v: boolean) => void }
+interface Ask { title: string; text?: string; ok: string; danger?: boolean; input?: string; done: (v: boolean, text?: string) => void }
 let show: ((a: Ask | null) => void) | null = null;
 
 /** "Are you sure?" in the editor's own dialog. Resolves true when confirmed. */
@@ -147,25 +166,35 @@ export function confirmBox(o: { title: string; text?: string; ok?: string; dange
   });
 }
 
+/** A short text (a folder's name) in the editor's own dialog. Resolves null when cancelled. */
+export function inputBox(o: { title: string; value?: string; ok?: string }): Promise<string | null> {
+  return new Promise((resolve) => {
+    if (!show) return resolve(window.prompt(o.title, o.value ?? ''));
+    show({ title: o.title, ok: o.ok ?? 'OK', input: o.value ?? '', done: (v, t) => resolve(v ? (t ?? '').trim() || null : null) });
+  });
+}
+
 export function DialogHost() {
   const [ask, setAsk] = useState<Ask | null>(null);
-  useEffect(() => { show = setAsk; return () => { show = null; }; }, []);
+  const [text, setText] = useState('');
+  useEffect(() => { show = (a) => { setText(a?.input ?? ''); setAsk(a); }; return () => { show = null; }; }, []);
   useEffect(() => {
     if (!ask) return;
-    const on = (e: KeyboardEvent) => { if (e.key === 'Escape') { ask.done(false); setAsk(null); } if (e.key === 'Enter') { ask.done(true); setAsk(null); } };
+    const on = (e: KeyboardEvent) => { if (e.key === 'Escape') { ask.done(false); setAsk(null); } if (e.key === 'Enter') { ask.done(true, text); setAsk(null); } };
     window.addEventListener('keydown', on, true);
     return () => window.removeEventListener('keydown', on, true);
-  }, [ask]);
+  }, [ask, text]);
   if (!ask) return null;
-  const close = (v: boolean) => { ask.done(v); setAsk(null); };
+  const close = (v: boolean) => { ask.done(v, text); setAsk(null); };
   return (
     <div className="dialog-back" onMouseDown={() => close(false)}>
       <div className="dialog" onMouseDown={(e) => e.stopPropagation()}>
         <b>{ask.title}</b>
         {ask.text && <p>{ask.text}</p>}
+        {ask.input !== undefined && <input className="dialog-input" value={text} onChange={(e) => setText(e.target.value)} autoFocus spellCheck={false} />}
         <div className="dialog-row">
           <button type="button" className="btn" onClick={() => close(false)}>Zrušiť</button>
-          <button type="button" className={ask.danger ? 'btn-primary' : 'btn-primary'} autoFocus onClick={() => close(true)}>{ask.ok}</button>
+          <button type="button" className="btn-primary" autoFocus={ask.input === undefined} onClick={() => close(true)}>{ask.ok}</button>
         </div>
       </div>
     </div>

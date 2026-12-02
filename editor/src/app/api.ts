@@ -84,10 +84,13 @@ export interface LibTrack { id: number; kind: 'song' | 'jingle' | 'recording' | 
 /** A file of the CMS (Directus /files). */
 export interface CmsFile { id: string; title: string | null; filename_download: string | null; type: string | null; filesize: string | number | null; duration: number | null; width: number | null; height: number | null }
 export interface ProjectRow {
-  id: number; name: string; episodeId: string | null; template: string; ownerId: string | null; ownerName: string | null; updatedByName: string | null;
-  createdAt: number; updatedAt: number; episodeTitle: string | null; durationMs: number; captions: number;
+  id: number; name: string; folder: string; episodeId: string | null; template: string; ownerId: string | null; ownerName: string | null; updatedByName: string | null;
+  updatedByAgent: boolean; createdAt: number; updatedAt: number; episodeTitle: string | null; durationMs: number; captions: number;
 }
-export interface Project { id: number; name: string; doc: ClipDoc; ownerId: string | null; ownerName: string | null; updatedAt: number }
+export interface Project {
+  id: number; name: string; folder: string; doc: ClipDoc; ownerId: string | null; ownerName: string | null; updatedAt: number;
+  updatedByName: string | null; updatedByAgent: boolean;
+}
 export interface ArchiveRow { id: string; title: string; show: string | null; date: string | null; durationSec: number; transcript: { status: string } | null }
 export interface TranscriptData {
   episode: { id: string; title: string; show: string | null; durationSec: number };

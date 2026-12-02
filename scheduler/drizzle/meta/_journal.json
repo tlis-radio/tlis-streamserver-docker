@@ -1,76 +1,83 @@
 {
-  "version": "7",
-  "dialect": "sqlite",
-  "entries": [
-    {
-      "idx": 0,
-      "version": "6",
-      "when": 1795723564117,
-      "tag": "0000_init",
-      "breakpoints": true
-    },
-    {
-      "idx": 1,
-      "version": "6",
-      "when": 1795726125247,
-      "tag": "0001_streams_keys_library",
-      "breakpoints": true
-    },
-    {
-      "idx": 2,
-      "version": "6",
-      "when": 1795727896324,
-      "tag": "0002_genres",
-      "breakpoints": true
-    },
-    {
-      "idx": 3,
-      "version": "6",
-      "when": 1795732459597,
-      "tag": "0003_blocks_live",
-      "breakpoints": true
-    },
-    {
-      "idx": 4,
-      "version": "6",
-      "when": 1795819253743,
-      "tag": "0004_diagnostics",
-      "breakpoints": true
-    },
-    {
-      "idx": 5,
-      "version": "6",
-      "when": 1795829742312,
-      "tag": "0005_sequences_recordings",
-      "breakpoints": true
-    },
-    {
-      "idx": 6,
-      "version": "6",
-      "when": 1796050939392,
-      "tag": "0006_transcripts",
-      "breakpoints": true
-    },
-    {
-      "idx": 7,
-      "version": "6",
-      "when": 1796054063150,
-      "tag": "0007_transcribe_options",
-      "breakpoints": true
-    },
-    {
-      "idx": 8,
-      "version": "6",
-      "when": 1796066985413,
-      "tag": "0008_transcript_edits",
-      "breakpoints": true
-    },
-    {
-      "idx": 9,
-      "version": "6",
-      "when": 1796133123458,
-      "tag": "0009_clip_projects",
-      "breakpoints": true
-    }
-  ]
+    "version":  "7",
+    "dialect":  "sqlite",
+    "entries":  [
+                    {
+                        "idx":  0,
+                        "version":  "6",
+                        "when":  1795723564117,
+                        "tag":  "0000_init",
+                        "breakpoints":  true
+                    },
+                    {
+                        "idx":  1,
+                        "version":  "6",
+                        "when":  1795726125247,
+                        "tag":  "0001_streams_keys_library",
+                        "breakpoints":  true
+                    },
+                    {
+                        "idx":  2,
+                        "version":  "6",
+                        "when":  1795727896324,
+                        "tag":  "0002_genres",
+                        "breakpoints":  true
+                    },
+                    {
+                        "idx":  3,
+                        "version":  "6",
+                        "when":  1795732459597,
+                        "tag":  "0003_blocks_live",
+                        "breakpoints":  true
+                    },
+                    {
+                        "idx":  4,
+                        "version":  "6",
+                        "when":  1795819253743,
+                        "tag":  "0004_diagnostics",
+                        "breakpoints":  true
+                    },
+                    {
+                        "idx":  5,
+                        "version":  "6",
+                        "when":  1795829742312,
+                        "tag":  "0005_sequences_recordings",
+                        "breakpoints":  true
+                    },
+                    {
+                        "idx":  6,
+                        "version":  "6",
+                        "when":  1796050939392,
+                        "tag":  "0006_transcripts",
+                        "breakpoints":  true
+                    },
+                    {
+                        "idx":  7,
+                        "version":  "6",
+                        "when":  1796054063150,
+                        "tag":  "0007_transcribe_options",
+                        "breakpoints":  true
+                    },
+                    {
+                        "idx":  8,
+                        "version":  "6",
+                        "when":  1796066985413,
+                        "tag":  "0008_transcript_edits",
+                        "breakpoints":  true
+                    },
+                    {
+                        "idx":  9,
+                        "version":  "6",
+                        "when":  1796133123458,
+                        "tag":  "0009_clip_projects",
+                        "breakpoints":  true
+                    },
+                    {
+                        "idx":  10,
+                        "version":  "6",
+                        "when":  1796220000000,
+                        "tag":  "0010_clip_folders",
+                        "breakpoints":  true
+                    }
+                ]
 }

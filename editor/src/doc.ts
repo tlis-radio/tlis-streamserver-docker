@@ -27,6 +27,9 @@ export const SAFE_CX = (SAFE.left + SAFE.right) / 2;
 export const SAFE_W = SAFE.right - SAFE.left;
 
 /** [text, startMs, endMs] in clip time */
+/** A sound item's asset that is a part of an episode, cut exactly on the server: ep:<episode id>:<fromMs>-<toMs>. */
+export const EP_ASSET = /^ep:([A-Za-z0-9_-]{1,64}):(\d+)-(\d+)$/;
+
 export type Word = [string, number, number];
 export interface Caption { id: string; start: number; end: number; text: string; speaker: string | null; words: Word[] }
 

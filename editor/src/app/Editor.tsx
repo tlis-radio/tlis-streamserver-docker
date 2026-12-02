@@ -16,13 +16,13 @@ import {
   faPhotoFilm, faPlay, faPlus, faRightLeft, faScissors, faTrash, faTrashCan, faVideo, faWandMagicSparkles, faDrum,
 } from '@fortawesome/free-solid-svg-icons';
 import {
-  AUDIO0, FPS, HEIGHT, ITEM_LABEL, MAX_MS, MIN_MS, WIDTH, addFx, boxOf, captionsFromCues, captionsFromSentences, captionsTrack, durationFrames, durationMs, findItem, isFree, mapItem, mapTrack,
+  AUDIO0, EP_ASSET, FPS, HEIGHT, ITEM_LABEL, MAX_MS, MIN_MS, WIDTH, addFx, boxOf, captionsFromCues, captionsFromSentences, captionsTrack, durationFrames, durationMs, findItem, isFree, mapItem, mapTrack,
   merged, migrate, moved, newItem, newTrack, parseSrt, propsAt, resized, scaled, sorted, speakerOrder, split, splitItem, spread, toSrt, tokenize, uid, withSource, withText,
   type Caption, type ClipDoc, type Ease, type Item, type ItemType, type Key, type Props, type Track,
 } from '../doc';
 import { Clip } from '../remotion/Clip';
 import { ON_DARK, speakerColor } from '../remotion/parts';
-import { api, authFetch, clock, downloadRender, fileName, loadAudio, loadTranscript, saveBlob, type CmsFile, type LibTrack, type Me, type Project, type RenderJob } from './api';
+import { ApiError, api, authFetch, clock, downloadRender, fileName, loadAudio, loadTranscript, saveBlob, type CmsFile, type LibTrack, type Me, type Project, type RenderJob } from './api';
 import { SourcePicker, type Picked } from './App';
 import { Clipper, type ClipSource } from './Clipper';
 import { dragStart, type Drag } from './drag';
@@ -146,17 +146,29 @@ function setKeyed(i: Item, key: string, val: string | number | boolean, local: n
 
 // ---------- the screen ----------
 
-export function Editor({ id, me, onBack }: { id: number; me: Me; onBack: () => void }) {
+export function Editor({ id, me, onBack, onOpen }: { id: number; me: Me; onBack: () => void; onOpen?: (id: number) => void }) {
   const [project, setProject] = useState<Project | null>(null);
   const [err, setErr] = useState('');
   useEffect(() => { api<Project>(`/api/clips/${id}`).then((p) => setProject({ ...p, doc: migrate(p.doc) }), (e: Error) => setErr(e.message)); }, [id]);
   if (err) return <div className="center"><div className="notice"><b>Projekt sa nepodarilo otvoriť</b><span>{err}</span><button className="btn" onClick={onBack}>Späť na projekty</button></div></div>;
   if (!project) return <div className="center dim">Otváram projekt…</div>;
-  return <Loaded project={project} me={me} onBack={onBack} />;
+  return <Loaded project={project} me={me} onBack={onBack} onOpen={onOpen} />;
 }
 
 type Tab = 'media' | 'elements' | 'text' | 'captions' | 'transitions' | 'effects' | 'project';
-type SaveState = 'saved' | 'dirty' | 'saving' | 'error';
+type SaveState = 'saved' | 'dirty' | 'saving' | 'error' | 'conflict';
+
+/** Items and captions that are new or different in `b`, so the timeline can show what someone else just did. */
+function changedIds(a: ClipDoc, b: ClipDoc): string[] {
+  const before = new Map<string, unknown>();
+  for (const t of a.tracks) for (const i of t.items) before.set(i.id, i);
+  for (const c of a.captions) before.set(c.id, c);
+  const out: string[] = [];
+  const see = (id: string, x: unknown) => { const o = before.get(id); if (o !== x && JSON.stringify(o) !== JSON.stringify(x)) out.push(id); };
+  for (const t of b.tracks) for (const i of t.items) see(i.id, i);
+  for (const c of b.captions) see(c.id, c);
+  return out;
+}
 const TABS: { id: Tab; label: string; icon: typeof faFilm }[] = [
   { id: 'media', label: 'Médiá', icon: faPhotoFilm }, { id: 'elements', label: 'Prvky', icon: faCubes }, { id: 'text', label: 'Text', icon: faFont },
   { id: 'captions', label: 'Titulky', icon: faClosedCaptioning }, { id: 'transitions', label: 'Prechody', icon: faRightLeft }, { id: 'effects', label: 'Efekty', icon: faWandMagicSparkles },
@@ -173,7 +185,7 @@ const KEYS: [string, string][] = [
 
 type InspTab = 'base' | 'anim' | 'speed' | 'color';
 
-export function Loaded({ project, me, onBack }: { project: Project; me: Me; onBack: () => void }) {
+export function Loaded({ project, me, onBack, onOpen }: { project: Project; me: Me; onBack: () => void; onOpen?: (id: number) => void }) {
   const { doc, commit, live, mark, undo, redo, canUndo, canRedo } = useDoc(project.doc);
   const [name, setName] = useState(project.name);
   const [sel, setSel] = useState<Sel>(null);
@@ -261,6 +273,18 @@ export function Loaded({ project, me, onBack }: { project: Project; me: Me; onBa
     return library.filter((a) => (mKind === 'all' || a.kind === mKind) && words.every((w) => `${a.name} ${a.sub}`.toLowerCase().includes(w)));
   }, [src, cmsFiles, library, mKind, mq]);
   /** where each file used by this project can be loaded from right now */
+  // sounds that are parts of an episode (ep:<episode>:<from>-<to>): the server cuts each one exactly, like the clip's own audio
+  const [epUrls, setEpUrls] = useState<Record<string, string>>({});
+  const epIds = useMemo(() => [...new Set(doc.tracks.flatMap((t) => t.items.map((i) => (typeof i.p.asset === 'string' ? i.p.asset : '')).filter((id) => EP_ASSET.test(id))))].sort().join('|'), [doc.tracks]);
+  useEffect(() => {
+    let alive = true;
+    for (const id of epIds ? epIds.split('|') : []) {
+      if (epUrls[id]) continue;
+      const m = EP_ASSET.exec(id)!;
+      loadAudio(m[1], Number(m[2]), Number(m[3]), () => alive).then((u) => { if (u && alive) setEpUrls((s) => ({ ...s, [id]: u })); }, (e: Error) => say(e.message));
+    }
+    return () => { alive = false; };
+  }, [epIds]); // eslint-disable-line react-hooks/exhaustive-deps
   const assetUrls = useMemo(() => {
     const lib = new Map(library.map((a) => [a.id, a.url]));
     const out: Record<string, string> = {};
@@ -268,9 +292,10 @@ export function Loaded({ project, me, onBack }: { project: Project; me: Me; onBa
       const id = typeof i.p.asset === 'string' ? i.p.asset : '';
       if (id.startsWith('cms:')) out[id] = `${cms}/assets/${id.slice(4)}`;
       else if (lib.has(id)) out[id] = lib.get(id)!;
+      else if (epUrls[id]) out[id] = epUrls[id];
     }
     return out;
-  }, [library, doc.tracks, cms]);
+  }, [library, doc.tracks, cms, epUrls]);
   /** A new file goes into the curator's library (folder Strih), where everyone finds it again. */
   const upload = async (files: FileList | null) => {
     for (const f of Array.from(files ?? [])) {
@@ -313,28 +338,77 @@ export function Loaded({ project, me, onBack }: { project: Project; me: Me; onBa
     return () => ro.disconnect();
   }, []);
 
-  // ---- saving
+  // ---- saving, and live: the project as someone else (an agent, a colleague) changes it
+  // `saved.at` is the version on the server this editor's doc was last in step with. A save says it (base); the
+  // server refuses it when the project changed in between, and then the person chooses whose version stays.
   const [save, setSave] = useState<SaveState>('saved');
-  const saved = useRef({ doc: project.doc, name: project.name });
+  const saved = useRef({ doc: project.doc, name: project.name, at: project.updatedAt });
   const latest = useRef({ doc, name });
   latest.current = { doc, name };
+  const saving = useRef(false);
+  /** someone else's newer version, while ours has changes not saved yet */
+  const [theirs, setTheirs] = useState<Project | null>(null);
+  const [changed, setChanged] = useState<string[]>([]);
+  const clean = () => latest.current.doc === saved.current.doc && latest.current.name === saved.current.name;
+  const take = useCallback((p: Project) => {
+    const next = migrate(p.doc);
+    setChanged(changedIds(latest.current.doc, next));
+    setTimeout(() => setChanged([]), 1800);
+    saved.current = { doc: next, name: p.name, at: p.updatedAt };
+    commit(() => next); // its own undo step: Ctrl Z takes the change back
+    setName(p.name);
+    setTheirs(null);
+    setSave('saved');
+    say(`Zmenil ${p.updatedByName ?? 'niekto iný'}${p.updatedByAgent ? ' (agent)' : ''}`);
+  }, [commit, say]);
   const flush = useCallback(async () => {
     const now = latest.current;
-    if (now.doc === saved.current.doc && now.name === saved.current.name) return;
+    if ((now.doc === saved.current.doc && now.name === saved.current.name) || saving.current) return;
+    saving.current = true;
     setSave('saving');
     try {
-      await api(`/api/clips/${project.id}`, { method: 'PUT', json: { name: now.name.trim() || 'Projekt', doc: now.doc } });
-      saved.current = now;
+      const r = await api<{ updatedAt: number }>(`/api/clips/${project.id}`, { method: 'PUT', json: { name: now.name.trim() || 'Projekt', doc: now.doc, base: saved.current.at } });
+      saved.current = { ...now, at: r.updatedAt };
       setSave(latest.current.doc === now.doc && latest.current.name === now.name ? 'saved' : 'dirty');
-    } catch { setSave('error'); }
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 409) {
+        setSave('conflict');
+        api<Project>(`/api/clips/${project.id}`).then(setTheirs, () => {});
+      } else setSave('error');
+    } finally { saving.current = false; }
   }, [project.id]);
   useEffect(() => {
     if (doc === saved.current.doc && name === saved.current.name) return;
+    if (theirs) return; // nothing is saved until the person chooses
     setSave('dirty');
     const t = setTimeout(flush, 1000);
     return () => clearTimeout(t);
-  }, [doc, name, flush]);
-  const back = async () => { await flush(); onBack(); };
+  }, [doc, name, flush, theirs]);
+  // every 1.5 s: is there a newer version? Taken at once when nothing here waits to be saved.
+  useEffect(() => {
+    let alive = true;
+    const tick = async () => {
+      if (saving.current || document.hidden) return;
+      try {
+        const p = await api<Project | undefined>(`/api/clips/${project.id}?since=${saved.current.at}`);
+        if (!alive || !p || p.updatedAt <= saved.current.at || saving.current) return;
+        if (clean()) take(p); else { setTheirs(p); setSave('conflict'); }
+      } catch { /* offline for a moment: the next tick tries again */ }
+    };
+    const t = setInterval(tick, 1500);
+    return () => { alive = false; clearInterval(t); };
+  }, [project.id, take]);
+  /** keep this editor's changes: they are saved over the other version */
+  const keepMine = () => { if (!theirs) return; saved.current = { ...saved.current, at: theirs.updatedAt }; setTheirs(null); setSave('dirty'); setTimeout(flush); };
+  const back = async () => { if (!theirs) await flush(); onBack(); };
+  /** a copy of this project (saved first), which then opens */
+  const duplicateProject = async () => {
+    if (!theirs) await flush();
+    try {
+      const p = await api<Project>('/api/clips', { method: 'POST', json: { duplicate: project.id } });
+      if (onOpen) onOpen(p.id); else say(`Kópia „${p.name}“ je v projektoch.`);
+    } catch (e) { say((e as Error).message); }
+  };
 
   // ---- captions
   const patch = useCallback((cid: string, fn: (c: Caption) => Caption, how: 'commit' | 'live' = 'commit') =>
@@ -745,13 +819,16 @@ export function Loaded({ project, me, onBack }: { project: Project; me: Me; onBa
       <header className="top">
         <div className="top-side">
           <button className="icon-btn" onClick={back} title="Späť na projekty"><FontAwesomeIcon icon={faArrowLeft} /></button>
-          <span className={`save ${save}`}>{save === 'saved' ? 'Uložené' : save === 'saving' ? 'Ukladám…' : save === 'error' ? 'Neuložené!' : 'Zmeny…'}</span>
+          <span className={`save ${save}`}>{save === 'saved' ? 'Uložené' : save === 'saving' ? 'Ukladám…' : save === 'error' ? 'Neuložené!' : save === 'conflict' ? `Zmenil ${theirs?.updatedByName ?? 'niekto iný'}${theirs?.updatedByAgent ? ' (agent)' : ''}` : 'Zmeny…'}</span>
           {save === 'error' && <button className="btn" onClick={flush}>Uložiť znova</button>}
+          {theirs && <button className="btn" onClick={() => take(theirs)} title="Tvoje neuložené zmeny sa zahodia">Vziať ich verziu</button>}
+          {theirs && <button className="btn" onClick={keepMine} title="Ich zmeny sa prepíšu tvojimi">Nechať moju</button>}
           {note && <span className="note">{note}</span>}
         </div>
         <input className="name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Názov projektu" spellCheck={false} />
         <div className="top-side end">
           <ModeSwitch project={project.id} before={flush} />
+          <button className="icon-btn" onClick={duplicateProject} title="Duplikovať projekt"><FontAwesomeIcon icon={faCopy} /></button>
           {busy && <span className="render" onClick={() => setExporting(true)}><span className="render-bar"><i style={{ width: `${Math.round((job?.progress ?? 0) * 100)}%` }} /></span>{job?.state === 'queued' ? `Čaká (${job.waiting})` : `${Math.round((job?.progress ?? 0) * 100)} %`}</span>}
           {job?.state === 'done' && <button className="btn" onClick={() => downloadRender(job).catch((e: Error) => say(e.message))}><FontAwesomeIcon icon={faDownload} />Stiahnuť</button>}
           <button className="btn-primary" onClick={() => setExporting(true)}><FontAwesomeIcon icon={faFilm} />Exportovať</button>
@@ -1063,7 +1140,7 @@ export function Loaded({ project, me, onBack }: { project: Project; me: Me; onBa
           <button className="icon-btn" onClick={() => zoomBy(1.4)} title="Priblížiť"><FontAwesomeIcon icon={faMagnifyingGlassPlus} /></button>
         </div>
       </div>
-      <Timeline doc={doc} ms={ms} playing={playing} pps={pps} sel={sel} peaks={peaks} multi={multi} onMulti={setMulti} beats={beats} range={range} magnet={magnet}
+      <Timeline doc={doc} ms={ms} playing={playing} pps={pps} sel={sel} peaks={peaks} multi={multi} onMulti={setMulti} beats={beats} range={range} magnet={magnet} changed={changed}
         onSel={selSel} onSeek={seek} onMark={mark} onLive={live} onCommit={commit} onAddCaption={addCaption} onZoom={zoomBy} onPickSource={() => setPicking(true)} onDropFx={dropFx} onDropNew={dropNew} />
 
       {picking && (

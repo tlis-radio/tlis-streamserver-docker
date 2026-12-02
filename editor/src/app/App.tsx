@@ -9,7 +9,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Player, Thumbnail } from '@remotion/player';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import { faArrowLeft, faMagnifyingGlass, faPlus, faScissors, faTrash } from '@fortawesome/free-solid-svg-icons';
+import { faArrowLeft, faChevronRight, faCopy, faFolder, faFolderOpen, faFolderPlus, faLayerGroup, faMagnifyingGlass, faPen, faPlus, faScissors, faTrash } from '@fortawesome/free-solid-svg-icons';
 import {
   BLANK, FPS, HEIGHT, MAX_MS, PRESETS, WIDTH, blankDoc, captionsFromSentences, durationFrames, durationMs, migrate, presetName, presetTracks, sampleDoc, withPreset,
   type ClipDoc, type Episode,
@@ -17,7 +17,7 @@ import {
 import { Clip } from '../remotion/Clip';
 import { api, clock, embedded, loadTranscript, onLoginChange, tokens, type ArchiveRow, type LibTrack, type Me, type Project, type ProjectRow, type TranscriptData } from './api';
 import { Editor } from './Editor';
-import { DialogHost, Help, ModeSwitch, confirmBox } from './ui';
+import { DialogHost, Help, ModeSwitch, confirmBox, inputBox } from './ui';
 
 type Given = { episode: string; from?: number; to?: number };
 type Screen = { at: 'home' } | { at: 'new'; given?: Given } | { at: 'project'; id: number };
@@ -61,7 +61,7 @@ export function App() {
   return (
     <>
       <DialogHost />
-      {screen.at === 'project' ? <Editor key={screen.id} id={screen.id} me={me} onBack={() => go({ at: 'home' })} />
+      {screen.at === 'project' ? <Editor key={screen.id} id={screen.id} me={me} onBack={() => go({ at: 'home' })} onOpen={(id) => go({ at: 'project', id })} />
         : screen.at === 'new' ? <NewProject given={screen.given} onCancel={() => go({ at: 'home' })} onCreated={(id) => go({ at: 'project', id })} />
           : <Home me={me} onOpen={(id) => go({ at: 'project', id })} onNew={() => go({ at: 'new' })} />}
     </>
@@ -70,44 +70,157 @@ export function App() {
 
 // ---------------------------------------------------------------- projects
 
+/** The folder the list was last in (also where a new project goes), remembered in this tab. */
+const DIR_KEY = 'tlis-strih-dir';
+export const lastDir = () => sessionStorage.getItem(DIR_KEY) ?? '';
+const parentOf = (p: string) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
+const baseOf = (p: string) => p.slice(p.lastIndexOf('/') + 1);
+const DRAG = 'application/x-tlis-clip';
+
+/** What can be dropped on a folder: dragged project cards (their ids). */
+function dropTarget(path: string, over: string | null, setOver: (p: string | null) => void, onDrop: (ids: number[], folder: string) => void) {
+  return {
+    'data-over': over === path ? '' : undefined,
+    onDragOver: (e: React.DragEvent) => { if (e.dataTransfer.types.includes(DRAG)) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; if (over !== path) setOver(path); } },
+    onDragLeave: () => { if (over === path) setOver(null); },
+    onDrop: (e: React.DragEvent) => { e.preventDefault(); setOver(null); const ids = (e.dataTransfer.getData(DRAG) || '').split(',').map(Number).filter(Boolean); if (ids.length) onDrop(ids, path); },
+  };
+}
+
+// Projects in folders, like the curator's library: the tree on the left, the open folder's subfolders and projects
+// on the right. A card is dragged onto a folder (in the tree, a tile or the path) to move it. The list follows
+// changes made elsewhere (an agent, a colleague) on its own.
 function Home({ me, onOpen, onNew }: { me: Me; onOpen: (id: number) => void; onNew: () => void }) {
   const [rows, setRows] = useState<ProjectRow[] | null>(null);
   const [err, setErr] = useState('');
+  const [dir, setDirState] = useState(lastDir);
+  const setDir = (p: string) => { sessionStorage.setItem(DIR_KEY, p); setDirState(p); };
+  /** folders made here that have no project in them yet */
+  const [made, setMade] = useState<string[]>([]);
+  const [over, setOver] = useState<string | null>(null);
+  const stamp = useRef('');
   const load = useCallback(() => api<ProjectRow[]>('/api/clips').then(setRows, (e: Error) => setErr(e.message)), []);
   useEffect(() => { load(); }, [load]);
+  // live: a cheap check every 2.5 s, the whole list only when something changed
+  useEffect(() => {
+    let alive = true;
+    const tick = async () => {
+      if (document.hidden) return;
+      try {
+        const r = await api<{ stamp: string }>('/api/clips?stamp=1');
+        if (alive && stamp.current && r.stamp !== stamp.current) load();
+        stamp.current = r.stamp;
+      } catch { /* the next tick tries again */ }
+    };
+    tick();
+    const t = setInterval(tick, 2500);
+    return () => { alive = false; clearInterval(t); };
+  }, [load]);
   // the library's addresses, so pictures and videos show in the thumbnails
   const [assets, setAssets] = useState<Record<string, string>>({});
   useEffect(() => { api<LibTrack[]>('/api/tracks?all=1').then((t) => setAssets(Object.fromEntries(t.map((x) => [`lib:${x.id}`, x.previewUrl]))), () => {}); }, []);
+  const cms = (me.cmsUrl ?? 'https://cms.tlis.sk').replace(/\/$/, '');
+
+  // every folder: those of the projects, their parents, and the ones made here; with how many projects are inside
+  const folders = useMemo(() => {
+    const count = new Map<string, number>();
+    const add = (path: string, n: number) => { const parts = path ? path.split('/') : []; for (let i = 1; i <= parts.length; i++) { const k = parts.slice(0, i).join('/'); count.set(k, (count.get(k) ?? 0) + n); } };
+    for (const p of rows ?? []) add(p.folder, 1);
+    for (const m of [...made, dir]) add(m, 0);
+    return [...count].map(([path, n]) => ({ path, n })).sort((a, b) => a.path.localeCompare(b.path, 'sk'));
+  }, [rows, made, dir]);
+  const here = (rows ?? []).filter((p) => p.folder === dir);
+  const subs = folders.filter((f) => f.path && parentOf(f.path) === dir);
+
+  const run = async (p: Promise<unknown>) => { try { await p; await load(); } catch (e) { setErr((e as Error).message); } };
+  const move = (ids: number[], folder: string) => run(api('/api/clips', { method: 'PATCH', json: { ids, folder } }));
   const remove = async (p: ProjectRow) => {
     if (!await confirmBox({ title: `Zmazať projekt „${p.name}“?`, text: 'Nedá sa to vrátiť.', ok: 'Zmazať', danger: true })) return;
-    try { await api(`/api/clips/${p.id}`, { method: 'DELETE' }); load(); } catch (e) { setErr((e as Error).message); }
+    run(api(`/api/clips/${p.id}`, { method: 'DELETE' }));
   };
+  const duplicate = (p: ProjectRow) => run(api('/api/clips', { method: 'POST', json: { duplicate: p.id } }));
+  const newFolder = async () => {
+    const n = await inputBox({ title: 'Nový priečinok', ok: 'Vytvoriť' });
+    if (!n) return;
+    const path = [dir, n.replace(/\//g, ' ')].filter(Boolean).join('/');
+    setMade((m) => [...m, path]);
+    setDir(path);
+  };
+  const renameFolder = async (path: string) => {
+    const n = await inputBox({ title: 'Premenovať priečinok', value: baseOf(path), ok: 'Premenovať' });
+    if (!n || n === baseOf(path)) return;
+    const to = [parentOf(path), n.replace(/\//g, ' ')].filter(Boolean).join('/');
+    setMade((m) => m.map((x) => (x === path || x.startsWith(`${path}/`) ? to + x.slice(path.length) : x)));
+    if (dir === path || dir.startsWith(`${path}/`)) setDir(to + dir.slice(path.length));
+    if ((rows ?? []).some((p) => p.folder === path || p.folder.startsWith(`${path}/`))) run(api('/api/clips', { method: 'PATCH', json: { rename: { from: path, to } } }));
+  };
+  const drop = (path: string) => dropTarget(path, over, setOver, move);
+  const crumbs = dir ? dir.split('/').map((_, i, a) => a.slice(0, i + 1).join('/')) : [];
+
   return (
     <div className="page">
       <div className="bar">
         <div className="bar-title"><FontAwesomeIcon icon={faScissors} /> Strih</div>
-        <div className="row"><ModeSwitch /><button className="btn-primary" onClick={onNew}><FontAwesomeIcon icon={faPlus} />Nový projekt</button></div>
-      </div>
-      {err && <div className="error">{err}</div>}
-      {rows && !rows.length && (
-        <div className="empty">
-          <b>Zatiaľ žiadny projekt</b>
-          <span>Začni prázdnym projektom alebo šablónou. Dá sa aj z Prepisovne: označ vety a stlač „Do strihu“.</span>
+        <div className="row">
+          <ModeSwitch />
+          <button className="btn" onClick={newFolder}><FontAwesomeIcon icon={faFolderPlus} />Priečinok</button>
           <button className="btn-primary" onClick={onNew}><FontAwesomeIcon icon={faPlus} />Nový projekt</button>
         </div>
-      )}
-      <div className="projects">
-        {rows?.map((p) => (
-          <div key={p.id} className="project" onClick={() => onOpen(p.id)}>
-            <ProjectThumb row={p} assets={assets} cms={(me.cmsUrl ?? 'https://cms.tlis.sk').replace(/\/$/, '')} />
-            <div className="project-body">
-              <div className="project-name">{p.name}</div>
-              <div className="dim small">{p.episodeTitle ?? 'bez epizódy'}</div>
-              <div className="dim small">{clock(p.durationMs)} · {p.captions} titulkov · {p.updatedByName ?? p.ownerName ?? ''} · {new Date(p.updatedAt).toLocaleString('sk-SK', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })}</div>
-            </div>
-            {(me.manageAll || p.ownerId === me.id) && <button className="icon-btn" title="Zmazať" onClick={(e) => { e.stopPropagation(); remove(p); }}><FontAwesomeIcon icon={faTrash} /></button>}
+      </div>
+      {err && <div className="error" onClick={() => setErr('')}>{err}</div>}
+      <div className="home">
+        <nav className="tree">
+          <button className={`tree-node${dir === '' ? ' on' : ''}`} onClick={() => setDir('')} {...drop('')}>
+            <FontAwesomeIcon icon={faLayerGroup} /><span>Projekty</span><em>{rows?.length ?? ''}</em>
+          </button>
+          {folders.map((f) => (
+            <button key={f.path} className={`tree-node${dir === f.path ? ' on' : ''}`} style={{ paddingLeft: 10 + f.path.split('/').length * 14 }} onClick={() => setDir(f.path)} {...drop(f.path)}>
+              <FontAwesomeIcon icon={dir === f.path ? faFolderOpen : faFolder} /><span>{baseOf(f.path)}</span><em>{f.n || ''}</em>
+            </button>
+          ))}
+        </nav>
+        <div className="home-main">
+          <div className="crumbs">
+            <button {...drop('')} onClick={() => setDir('')}>Projekty</button>
+            {crumbs.map((c) => (
+              <React.Fragment key={c}><FontAwesomeIcon icon={faChevronRight} /><button {...drop(c)} onClick={() => setDir(c)}>{baseOf(c)}</button></React.Fragment>
+            ))}
+            {dir && <button className="icon-btn" title="Premenovať priečinok" onClick={() => renameFolder(dir)}><FontAwesomeIcon icon={faPen} /></button>}
           </div>
-        ))}
+          {rows && !rows.length && !dir && (
+            <div className="empty">
+              <b>Zatiaľ žiadny projekt</b>
+              <span>Začni prázdnym projektom alebo šablónou. Dá sa aj z Prepisovne: označ vety a stlač „Do strihu“.</span>
+              <button className="btn-primary" onClick={onNew}><FontAwesomeIcon icon={faPlus} />Nový projekt</button>
+            </div>
+          )}
+          {rows && dir && !here.length && !subs.length && <div className="empty"><b>Prázdny priečinok</b><span>Pretiahni sem projekty alebo založ nový.</span></div>}
+          <div className="projects">
+            {subs.map((f) => (
+              <div key={f.path} className="project folder" onClick={() => setDir(f.path)} {...drop(f.path)}>
+                <div className="folder-icon"><FontAwesomeIcon icon={faFolder} /></div>
+                <div className="project-body">
+                  <div className="project-name">{baseOf(f.path)}</div>
+                  <div className="dim small">{f.n} {f.n === 1 ? 'projekt' : f.n >= 2 && f.n <= 4 ? 'projekty' : 'projektov'}</div>
+                </div>
+                <button className="icon-btn" title="Premenovať" onClick={(e) => { e.stopPropagation(); renameFolder(f.path); }}><FontAwesomeIcon icon={faPen} /></button>
+              </div>
+            ))}
+            {here.map((p) => (
+              <div key={p.id} className="project" onClick={() => onOpen(p.id)} draggable
+                onDragStart={(e) => { e.dataTransfer.setData(DRAG, String(p.id)); e.dataTransfer.effectAllowed = 'move'; }}>
+                <ProjectThumb row={p} assets={assets} cms={cms} />
+                <div className="project-body">
+                  <div className="project-name">{p.name}</div>
+                  <div className="dim small">{p.episodeTitle ?? 'bez epizódy'}</div>
+                  <div className="dim small">{clock(p.durationMs)} · {p.captions} titulkov · {p.updatedByName ?? p.ownerName ?? ''}{p.updatedByAgent ? ' (agent)' : ''} · {new Date(p.updatedAt).toLocaleString('sk-SK', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })}</div>
+                </div>
+                <button className="icon-btn" title="Duplikovať" onClick={(e) => { e.stopPropagation(); duplicate(p); }}><FontAwesomeIcon icon={faCopy} /></button>
+                {(me.manageAll || p.ownerId === me.id) && <button className="icon-btn" title="Zmazať" onClick={(e) => { e.stopPropagation(); remove(p); }}><FontAwesomeIcon icon={faTrash} /></button>}
+              </div>
+            ))}
+          </div>
+        </div>
       </div>
     </div>
   );
@@ -202,7 +315,7 @@ function NewProject({ given, onCancel, onCreated }: { given?: Given; onCancel: (
           captions: id === BLANK ? [] : captionsFromSentences(src.data.sentences, src.source.from, src.source.to),
         };
       }
-      const p = await api<Project>('/api/clips', { method: 'POST', json: { name, doc } });
+      const p = await api<Project>('/api/clips', { method: 'POST', json: { name, doc, folder: lastDir() } });
       onCreated(p.id);
     } catch (e) { setErr((e as Error).message); setBusy(false); }
   };
