@@ -160,18 +160,17 @@ export interface Preset { id: string; name: string; hint: string; tracks: (dur: 
 export const PRESETS: Preset[] = [
   {
     id: 'eter', name: 'Éter', hint: 'Červené svetlo, kruh zvuku okolo loga',
-    tracks: (d) => [one('background', d, { style: 'eter' }), one('visualizer', d, { style: 'ring', y: 770, color: '#FFFFFF' }), one('header', d, { tile: 'dark' }), captionsTrack(), one('progress', d), watermarkTrack(d), outroTrack(d)],
+    tracks: (d) => [one('background', d, { style: 'eter' }), one('visualizer', d, { style: 'ring', y: 770, color: '#FFFFFF' }), captionsTrack(), one('progress', d), watermarkTrack(d), outroTrack(d)],
   },
   {
     id: 'vlna', name: 'Vlna', hint: 'Čierna, stena červených pruhov',
-    tracks: (d) => [one('background', d, { style: 'vlna' }), one('visualizer', d, { style: 'bars', y: 760 }), one('header', d), captionsTrack(), one('progress', d, { color: '#E5261C' }), watermarkTrack(d), outroTrack(d)],
+    tracks: (d) => [one('background', d, { style: 'vlna' }), one('visualizer', d, { style: 'bars', y: 760 }), captionsTrack(), one('progress', d, { color: '#E5261C' }), watermarkTrack(d), outroTrack(d)],
   },
   {
     id: 'citat', name: 'Citát', hint: 'Papier, slovo zvýraznené fixkou',
     tracks: (d) => [
       one('background', d, { style: 'citat' }),
       one('text', d, { text: '“', x: 190, y: 640, size: 420, color: '#96120F', upper: false }, 'Úvodzovka'),
-      one('header', d, { color: '#171717' }),
       captionsTrack({ style: 'marker', y: 1020, size: 82, color: '#171717', upper: false }),
       one('visualizer', d, { style: 'line', y: 1348, color: '#96120F' }),
       one('progress', d, { color: '#96120F', ink: '#171717' }),
