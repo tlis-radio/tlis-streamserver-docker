@@ -38,7 +38,52 @@ export type Ease = 'linear' | 'smooth' | 'in' | 'out' | 'hold';
 export type Key = [number, number, Ease?];
 /** One thing on a track. `p` = its settings (which ones depends on the type, see app/fields.ts). `kf` = settings
  *  that change over time: for such a key the value comes from its keyframes, not from `p` (see propsAt). */
-export interface Item { id: string; type: ItemType; start: number; end: number; p: Props; kf?: Record<string, Key[]> }
+export interface Item { id: string; type: ItemType; start: number; end: number; p: Props; kf?: Record<string, Key[]>; fx?: Fx[] }
+
+/** One thing in an item's STACK of motion and effects (see fx.ts for what each `t` does). An item can have any number
+ *  of each kind, they all play together:
+ *    in / out  a way on / off: `ms` long, starting `delay` ms after the item starts (in) or ending `delay` ms before
+ *              it ends (out), moving by `ease`, `amount` times as strong
+ *    loop      a motion for the whole time: `sp` times as fast, `amount` times as strong
+ *    effect    one of the EFFECTS on this item alone (`amount` = how strong)
+ *  The first in, out and loop that are on are also written into `p` (inT/inMs, outT/outMs, loopT/loopSp): that is
+ *  what the timeline's fade corners, a transition over the previous item and a sound's volume read. Projects from
+ *  before the stack have only those in `p`: fxOf reads them as a stack. */
+export type FxKind = 'in' | 'out' | 'loop' | 'effect';
+export interface Fx { id: string; kind: FxKind; t: string; ms?: number; delay?: number; ease?: string; amount?: number; sp?: number; off?: boolean }
+
+/** The stack that the old settings in `p` stand for. */
+export function legacyFx(p: Props): Fx[] {
+  const out: Fx[] = [];
+  const s = (k: string) => (typeof p[k] === 'string' ? (p[k] as string) : ''), n = (k: string, d: number) => (typeof p[k] === 'number' ? (p[k] as number) : d);
+  if (s('inT') && n('inMs', 0) > 0) out.push({ id: 'p-in', kind: 'in', t: s('inT'), ms: n('inMs', 0) });
+  if (s('outT') && n('outMs', 0) > 0) out.push({ id: 'p-out', kind: 'out', t: s('outT'), ms: n('outMs', 0) });
+  if (s('loopT')) out.push({ id: 'p-loop', kind: 'loop', t: s('loopT'), sp: n('loopSp', 1) });
+  return out;
+}
+export const fxOf = (i: Pick<Item, 'p' | 'fx'>): Fx[] => i.fx ?? legacyFx(i.p);
+
+/** The item with this stack (and `p` kept in step with it, see Fx). */
+export function withFx(i: Item, list: Fx[]): Item {
+  const first = (kind: FxKind) => list.find((f) => f.kind === kind && !f.off && f.t && (kind === 'loop' || (f.ms ?? 0) > 0));
+  const a = first('in'), b = first('out'), l = first('loop');
+  return { ...i, fx: list, p: { ...i.p, inT: a?.t ?? '', inMs: a?.ms ?? 0, outT: b?.t ?? '', outMs: b?.ms ?? 0, loopT: l?.t ?? '', loopSp: l?.sp ?? 1 } };
+}
+
+/** One more thing on the item's stack, with the usual settings for its kind. */
+export function addFx(i: Item, kind: FxKind, t: string): Item {
+  const len = i.end - i.start;
+  const fx: Fx = kind === 'loop' ? { id: uid(), kind, t, sp: 1, amount: 1 } : kind === 'effect' ? { id: uid(), kind, t, amount: 0.6 } : { id: uid(), kind, t, ms: Math.round(Math.min(500, Math.max(100, len / 2))), delay: 0, ease: 'out', amount: 1 };
+  return withFx(i, [...fxOf(i), fx]);
+}
+
+/** The length of the item's first way in / out (dragging the corner of its block): a fade when it had none. */
+export function withEdge(i: Item, side: 'in' | 'out', ms: number): Item {
+  const list = fxOf(i);
+  const cur = list.find((f) => f.kind === side && !f.off);
+  if (cur) return withFx(i, list.map((f) => (f === cur ? { ...f, ms } : f)));
+  return ms > 0 ? withFx(i, [...list, { id: uid(), kind: side, t: 'fade', ms, delay: 0, ease: 'out', amount: 1 }]) : i;
+}
 /** kind 'captions': the items are the project's captions and `p` is how they look. */
 export interface Track { id: string; name: string; kind: 'items' | 'captions'; hidden?: boolean; p: Props; items: Item[] }
 
@@ -187,8 +232,9 @@ export function splitItem(i: Item, at: number): [Item, Item] | null {
     }
   }
   // the first part keeps the way in, the second the way out: a cut has neither
-  const a: Item = { ...i, end: cut, p: { ...i.p, outT: '', outMs: 0 }, kf: kfA };
-  const b: Item = { ...i, id: uid(), start: cut, p: { ...i.p, inT: '', inMs: 0 }, kf: kfB };
+  const stack = fxOf(i);
+  const a: Item = { ...withFx(i, stack.filter((f) => f.kind !== 'out')), end: cut, kf: kfA };
+  const b: Item = { ...withFx(i, stack.filter((f) => f.kind !== 'in').map((f) => ({ ...f, id: uid() }))), id: uid(), start: cut, kf: kfB };
   if (media) {
     // a curve or a reversed video maps the whole item onto its source: each part keeps its share of it
     const len = i.end - i.start;

@@ -10,13 +10,18 @@
 // its bottom are its keyframes. Click or drag the ruler or the waveform to move the playhead; markers sit on the
 // ruler (right click removes one); I / O mark a part of the clip (the export can take only that part).
 // Double-click empty space in the captions row for a new caption. Ctrl + wheel zooms. The scrollbar is the editor's own.
+// Things dragged out of the left panel (drag.ts) land here: a transition, loop, effect or filter on the item under
+// the pointer; an element, text, file or effect on the free part of a layer under it (a ghost shows where); and
+// on the line between two layers, above the top one or under the bottom one, on a NEW layer made right there.
+// The thin strips along the bottom of a block are its stack: ways in (green), out (orange), loops and effects.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faEye, faEyeSlash, faLayerGroup, faPen, faPlus, faSliders, faVolumeHigh } from '@fortawesome/free-solid-svg-icons';
-import { AUDIO0, ITEM_LABEL, MIN_MS, durationMs, findItem, isFree, mapItem, mapTrack, newTrack, resized, sorted, type ClipDoc, type Item, type Track } from '../doc';
+import { AUDIO0, ITEM_LABEL, MIN_MS, durationMs, findItem, fxOf, isFree, mapItem, mapTrack, newTrack, resized, sorted, withEdge, type ClipDoc, type Fx, type Item, type Track } from '../doc';
 import { ANIMS, EFFECTS } from '../fx';
 import { ON_DARK, speakerColor } from '../remotion/parts';
 import { clock } from './api';
+import { addZone, type Drag } from './drag';
 import { ITEM_ICON } from './fields';
 import { HScroll } from './ui';
 
@@ -43,7 +48,15 @@ interface Props {
   onZoom: (factor: number) => void;
   /** choose (or change) the episode and the part of it */
   onPickSource: () => void;
+  /** a transition, loop, effect or filter was dropped on an item */
+  onDropFx: (d: Drag, itemId: string) => void;
+  /** something new was dropped on a layer, or between layers */
+  onDropNew: (d: Drag, w: Where) => void;
 }
+
+/** Where a dropped thing lands: on `track`, or on a new track put at `index` of doc.tracks. `room` = ms free from `start`. */
+export interface Where { track?: string; index?: number; start: number; end: number; room: number }
+type DropAt = { item: string } | (Where & { lineY?: number });
 
 type Mode = 'move' | 'left' | 'right';
 
@@ -68,7 +81,9 @@ export const pruned = (d: ClipDoc): ClipDoc => (d.tracks.some((t) => t.kind === 
 
 const numP = (i: Item, k: string) => (typeof i.p[k] === 'number' ? (i.p[k] as number) : 0);
 
-function Bar({ start, end, pps, on, picked, color, label, cls, onDown, fade, keys, badge }: {
+function Bar({ start, end, pps, on, picked, color, label, cls, onDown, fade, keys, badge, fx, drop }: {
+  /** the item's stack, drawn as strips; drop = something dragged is about to land on it */
+  fx?: Fx[]; drop?: boolean;
   start: number; end: number; pps: number; on: boolean; picked?: boolean; color?: string; label: string; cls: string; onDown: (mode: Mode, e: React.PointerEvent) => void;
   /** fade in / out in ms, and what dragging their dots does */
   fade?: { in: number; out: number; onDown: (side: 'in' | 'out', e: React.PointerEvent) => void };
@@ -79,11 +94,17 @@ function Bar({ start, end, pps, on, picked, color, label, cls, onDown, fade, key
   const w = Math.max(8, ((end - start) / 1000) * pps);
   const fi = fade ? Math.min(w, (fade.in / 1000) * pps) : 0, fo = fade ? Math.min(w, (fade.out / 1000) * pps) : 0;
   return (
-    <div className={`bar-item ${cls}${on ? ' on' : ''}${picked ? ' picked' : ''}`} style={{ left: (start / 1000) * pps, width: w, ['--c' as string]: color ?? '#fff' }} onPointerDown={(e) => onDown('move', e)} title={label}>
+    <div className={`bar-item ${cls}${on ? ' on' : ''}${picked ? ' picked' : ''}${drop ? ' drop' : ''}`} style={{ left: (start / 1000) * pps, width: w, ['--c' as string]: color ?? '#fff' }} onPointerDown={(e) => onDown('move', e)} title={label}>
       <div className="grip l" onPointerDown={(e) => onDown('left', e)} />
       {fi > 0 && <i className="fade-shade in" style={{ width: fi }} />}
       {fo > 0 && <i className="fade-shade out" style={{ width: fo }} />}
       <span>{badge && <b className="bar-badge">{badge}</b>}{label}</span>
+      {fx?.map((f) => {
+        if (f.off) return null;
+        const timed = f.kind === 'in' || f.kind === 'out', len = end - start, ms = Math.min(f.ms ?? 0, len);
+        const from = !timed ? 0 : f.kind === 'in' ? (f.delay ?? 0) : len - (f.delay ?? 0) - ms;
+        return <i key={f.id} className={`fx-strip ${f.kind}`} style={{ left: (from / 1000) * pps, width: Math.max(3, ((timed ? ms : len) / 1000) * pps) }} />;
+      })}
       {keys?.at.map((t) => <i key={t} className="kf" style={{ left: (t / 1000) * pps }} title="Kľúčový snímok" onPointerDown={(e) => { e.stopPropagation(); keys.onPick(t); }} />)}
       {fade && <i className="fade-dot in" style={{ left: fi }} title="Potiahni: príchod (prelínanie)" onPointerDown={(e) => fade.onDown('in', e)} />}
       {fade && <i className="fade-dot out" style={{ left: w - fo }} title="Potiahni: odchod (prelínanie)" onPointerDown={(e) => fade.onDown('out', e)} />}
@@ -126,7 +147,7 @@ const badgeOf = (i: Item) => {
   return [i.p.curve ? '⤳' : '', i.p.reverse ? '◀' : '', sp !== 1 ? `${+sp.toFixed(2)}×` : ''].filter(Boolean).join(' ');
 };
 
-export function Timeline({ doc, ms, playing, pps, sel, peaks, multi, onMulti, beats, range, magnet, onSel, onSeek, onMark, onLive, onCommit, onAddCaption, onZoom, onPickSource }: Props) {
+export function Timeline({ doc, ms, playing, pps, sel, peaks, multi, onMulti, beats, range, magnet, onSel, onSeek, onMark, onLive, onCommit, onAddCaption, onZoom, onPickSource, onDropFx, onDropNew }: Props) {
   const dur = durationMs(doc);
   const width = (dur / 1000) * pps;
   const scroller = useRef<HTMLDivElement>(null);
@@ -299,12 +320,61 @@ export function Timeline({ doc, ms, playing, pps, sel, peaks, multi, onMulti, be
       const dx = ((ev.clientX - x0) / now.current.pps) * 1000 * (side === 'in' ? 1 : -1);
       const v = Math.round(Math.min(Math.max(0, v0 + dx), Math.max(0, len - other)));
       if (!it) return onLive((x) => ({ ...x, audio: { ...(x.audio ?? AUDIO0), [side]: v } }));
-      const tk = side === 'in' ? 'inT' : 'outT', mk = side === 'in' ? 'inMs' : 'outMs';
-      onLive((x) => mapItem(x, id, (i) => ({ ...i, p: { ...i.p, [mk]: v, [tk]: i.p[tk] ? i.p[tk] : v > 0 ? 'fade' : '' } })));
+      onLive((x) => mapItem(x, id, (i) => withEdge(i, side, v)));
     };
     const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up); };
     window.addEventListener('pointermove', move); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
   };
+
+  // ---- things dragged in from the left panel
+  const root = useRef<HTMLDivElement>(null);
+  const [drop, setDrop] = useState<DropAt | null>(null);
+  const dropAt = useRef<DropAt | null>(null);
+  /** Where the dragged thing would land with the pointer here, or null when it cannot. */
+  const target = (x: number, y: number, d: Drag): DropAt | null => {
+    const view = scroller.current?.getBoundingClientRect(), all = root.current?.getBoundingClientRect(), box = inner.current?.getBoundingClientRect();
+    if (!view || !all || !box || x < view.left || x > view.right || y < all.top || y > all.bottom) return null;
+    const t = at(x);
+    const rows = Array.from(inner.current!.querySelectorAll<HTMLElement>('.tl-row[data-track]'))
+      .map((el) => ({ r: el.getBoundingClientRect(), track: doc.tracks.find((k) => k.id === el.dataset.track) }))
+      .filter((o): o is { r: DOMRect; track: Track } => !!o.track);
+    const on = rows.find((o) => y >= o.r.top && y < o.r.bottom);
+    if (d.kind === 'fx' || d.kind === 'filter') {
+      const it = on?.track.kind === 'items' ? on.track.items.find((i) => t >= i.start && t < i.end) : undefined;
+      const takes = it && (d.kind === 'filter' ? it.type !== 'audio' && it.type !== 'effect' : d.fx === 'effect' ? it.type !== 'audio' && it.type !== 'effect' : d.fx === 'loop' ? it.type !== 'audio' : true);
+      // an effect can also be an item of its own: on the line between two layers it is that, not a part of the item there
+      const both = d.kind === 'fx' && d.fx === 'effect';
+      if (!both || !rows.some((o) => Math.abs(y - o.r.top) < 8)) {
+        if (it && takes) return { item: it.id };
+        if (!both || it) return null;
+      }
+    }
+    const len = d.kind === 'asset' ? (d.asset.kind !== 'image' && d.asset.sec ? d.asset.sec * 1000 : 5000) : d.kind === 'new' ? d.len : 4000;
+    const snap = (v: number) => Math.round((magnet ? near(snapPoints(new Set()), v) : null) ?? v);
+    const fresh = (index: number, lineY: number): DropAt => {
+      const start = len == null ? 0 : Math.max(0, Math.min(snap(t), dur - MIN_MS));
+      return { index, start, end: len == null ? dur : Math.min(dur, start + len), room: dur - start, lineY: lineY - box.top };
+    };
+    if (!rows.length) return fresh(doc.tracks.length, box.top + 26);
+    const EDGE = 8, idx = (o: { track: Track }) => doc.tracks.indexOf(o.track), last = rows[rows.length - 1];
+    if (y < rows[0].r.top + EDGE) return fresh(idx(rows[0]) + 1, rows[0].r.top);
+    if (y >= last.r.bottom) return fresh(idx(last), last.r.bottom);
+    const edge = rows.find((o, k) => k > 0 && Math.abs(y - o.r.top) < EDGE);
+    if (edge) return fresh(idx(edge) + 1, edge.r.top);
+    if (!on || on.track.kind !== 'items' || on.track.items.some((i) => t >= i.start && t < i.end)) return null;
+    const prev = Math.max(0, ...on.track.items.filter((i) => i.end <= t).map((i) => i.end)), next = Math.min(dur, ...on.track.items.filter((i) => i.start > t).map((i) => i.start));
+    const start = Math.min(Math.max(snap(t), prev), next - MIN_MS);
+    if (next - start < MIN_MS || start < prev) return null;
+    return { track: on.track.id, start, end: len == null ? next : Math.min(next, start + len), room: next - start };
+  };
+  const zone = useRef({ target, onDropFx, onDropNew });
+  zone.current = { target, onDropFx, onDropNew };
+  useEffect(() => addZone({
+    over: (x, y, d) => { const w = zone.current.target(x, y, d); dropAt.current = w; setDrop(w); return !!w; },
+    drop: (_x, _y, d) => { const w = dropAt.current; if (!w) return; if ('item' in w) zone.current.onDropFx(d, w.item); else zone.current.onDropNew(d, w); },
+    leave: () => { dropAt.current = null; setDrop(null); },
+  }), []);
+  const ghost = drop && !('item' in drop) ? drop : null;
 
   // while playing the playhead stays in view
   useEffect(() => {
@@ -330,7 +400,7 @@ export function Timeline({ doc, ms, playing, pps, sel, peaks, multi, onMulti, be
   const audio = doc.audio ?? AUDIO0;
 
   return (
-    <div className="tl" style={{ ['--heads' as string]: `${headW}px` }}>
+    <div className="tl" ref={root} style={{ ['--heads' as string]: `${headW}px` }}>
       <div className="tl-body">
         {/* what each row is */}
         <div className="tl-heads">
@@ -382,16 +452,24 @@ export function Timeline({ doc, ms, playing, pps, sel, peaks, multi, onMulti, be
                       return (
                         <React.Fragment key={it.id}>
                           <Bar cls={`lay ${it.type}`} start={it.start} end={Math.min(it.end, dur)} pps={pps} on={sel?.kind === 'item' && sel.id === it.id} picked={multi.includes(it.id)} label={itemLabel(it)} onDown={begin('item', it.id)}
+                            fx={fxOf(it)} drop={!!drop && 'item' in drop && drop.item === it.id}
                             badge={badgeOf(it)} fade={{ in: numP(it, 'inMs'), out: numP(it, 'outMs'), onDown: fadeDrag(it.id) }}
                             keys={kt.length ? { at: kt, onPick: (x) => { onSel({ kind: 'item', id: it.id }); onSeek(it.start + x); } } : undefined} />
                           {cut && <i className="cut-mark" style={{ left: (it.end / 1000) * pps }} title="Prechod: ďalší prvok prichádza cez tento" />}
                         </React.Fragment>
                       );
                     })}
+                    {ghost && ghost.track === t.id && <i className="bar-ghost" style={{ left: (ghost.start / 1000) * pps, width: Math.max(8, ((ghost.end - ghost.start) / 1000) * pps) }} />}
                   </div>
                 </div>
               );
             })}
+            {ghost && ghost.lineY != null && (
+              <div className="drop-line" style={{ top: ghost.lineY }}>
+                <i className="bar-ghost" style={{ left: PAD + (ghost.start / 1000) * pps, width: Math.max(8, ((ghost.end - ghost.start) / 1000) * pps) }} />
+                <span>Nová vrstva</span>
+              </div>
+            )}
             <div className={`tl-row audio${sel?.kind === 'audio' ? ' on' : ''}`} {...(doc.episode ? seek : {})} onPointerDown={(e) => { onSel({ kind: 'audio', id: 'episode' }); if (doc.episode) seek.onPointerDown(e); }}>
               <div className="tl-lane" style={{ left: PAD, width }}>
                 {!doc.episode ? <span className="track-note">Bez zvuku z epizódy</span>

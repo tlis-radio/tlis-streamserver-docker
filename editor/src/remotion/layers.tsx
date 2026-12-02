@@ -15,7 +15,7 @@
 // How things come on and go off, move in a loop, change speed and colour, are masked or keyed: see ../fx.ts.
 import React, { useCallback, useRef } from 'react';
 import { AbsoluteFill, Audio, Freeze, Img, OffthreadVideo, Sequence, random } from 'remotion';
-import { HEIGHT, WIDTH, boxOf, keyValue, propsAt, type Caption, type ClipDoc, type Item, type ItemType, type Props } from '../doc';
+import { HEIGHT, WIDTH, boxOf, fxOf, keyValue, propsAt, type Caption, type ClipDoc, type Item, type ItemType, type Props } from '../doc';
 import { ANIMS, easeOut, effectKind, gradeCss, gradeOf, hash, isPlainGrade, lookAt, maskCss, sourceSec, type Look } from '../fx';
 import {
   ANTON, BANDS, FONTS, INTER, Logo, LogoPaths, ON_DARK, ON_LIGHT, RED, RED_HOT, SAFE, SAFE_CX, SAFE_W,
@@ -295,7 +295,7 @@ const Wrap: React.FC<{ item: Item; s: SceneProps; children: React.ReactNode }> =
   const local = s.ms - item.start, len = item.end - item.start;
   let style: React.CSSProperties | undefined;
   if (local >= 0 && local < len) {
-    const look = lookAt(item.p, local, len, 0, s.bass, null, WIDTH, HEIGHT);
+    const look = lookAt(item.p, local, len, 0, s.bass, null, WIDTH, HEIGHT, fxOf(item));
     const k = (typeof item.p.amount === 'number' ? item.p.amount : 0.6) * look.opacity;
     const f = Math.floor(s.ms / 33);
     switch (item.p.style) {
@@ -507,20 +507,27 @@ const ItemView: React.FC<{ item: Item; s: SceneProps; tail: number }> = ({ item,
   const Draw = DRAW[item.type];
   if (item.type === 'audio') return <Draw layer={layer} s={s} local={local} len={len} tail={tail} />;
   const box = boxOf(item.type, p);
-  const look = lookAt(p, local, len, tail, s.bass, box, WIDTH, HEIGHT);
+  const look = lookAt(p, local, len, tail, s.bass, box, WIDTH, HEIGHT, fxOf(item));
   if (item.type === 'effect') return <Draw layer={layer} s={s} look={look} local={local} len={len} />;
   const grade = gradeOf(p);
   const g = isPlainGrade(grade) ? null : gradeCss(grade, `g-${item.id}`);
-  const filter = [g?.css ?? '', look.blur ? `blur(${look.blur}px)` : '', look.glitch ? `hue-rotate(${look.glitch * 120}deg) drop-shadow(${18 * look.glitch}px 0 0 rgba(255,0,80,.7)) drop-shadow(${-18 * look.glitch}px 0 0 rgba(0,255,255,.7))` : ''].filter(Boolean).join(' ');
-  const moved = look.tx || look.ty || look.rot || look.scale !== 1;
+  const filter = [
+    g?.css ?? '', look.gray ? `grayscale(${clamp(look.gray)})` : '', look.blur ? `blur(${look.blur}px)` : '',
+    look.rgb ? `drop-shadow(${14 * look.rgb}px 0 0 rgba(255,0,60,.65)) drop-shadow(${-14 * look.rgb}px 0 0 rgba(0,255,255,.6))` : '',
+    look.glitch ? `hue-rotate(${look.glitch * 120}deg) drop-shadow(${18 * look.glitch}px 0 0 rgba(255,0,80,.7)) drop-shadow(${-18 * look.glitch}px 0 0 rgba(0,255,255,.7))` : '',
+  ].filter(Boolean).join(' ');
+  const moved = look.tx || look.ty || look.rot || look.skew || look.scale !== 1;
+  // the item's own effects that are drawn over it stay inside its frame
+  const inBox = box ? `inset(${box.y - box.h / 2}px ${WIDTH - box.x - box.w / 2}px ${HEIGHT - box.y - box.h / 2}px ${box.x - box.w / 2}px)` : undefined;
   return (
     <>
       <AbsoluteFill style={{
-        transformOrigin: box ? `${box.x}px ${box.y}px` : '50% 50%', transform: moved ? `translate(${look.tx}px, ${look.ty}px) rotate(${look.rot}deg) scale(${look.scale})` : undefined,
+        transformOrigin: box ? `${box.x}px ${box.y}px` : '50% 50%', transform: moved ? `translate(${look.tx}px, ${look.ty}px) rotate(${look.rot}deg) skewX(${look.skew}deg) scale(${look.scale})` : undefined,
         opacity: look.opacity, filter: filter || undefined, clipPath: look.clip ?? undefined,
       }}>
         {g?.matrix && <svg width={0} height={0} style={{ position: 'absolute' }}><filter id={`g-${item.id}`} colorInterpolationFilters="sRGB"><feColorMatrix type="matrix" values={g.matrix} /></filter></svg>}
         <Placed type={item.type} p={p}><Draw layer={layer} s={s} look={look} local={local} len={len} tail={tail} /></Placed>
+        {look.over.map((o, k) => <AbsoluteFill key={k} style={{ clipPath: inBox }}><EffectOver layer={{ id: `${item.id}-fx${k}`, start: item.start, p: { style: o.t, amount: o.k } }} s={s} /></AbsoluteFill>)}
       </AbsoluteFill>
       {look.flash && <AbsoluteFill style={{ background: look.flash.color, opacity: look.flash.a }} />}
     </>

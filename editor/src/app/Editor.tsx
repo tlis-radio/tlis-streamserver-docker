@@ -16,7 +16,7 @@ import {
   faPhotoFilm, faPlay, faPlus, faRightLeft, faScissors, faTrash, faTrashCan, faVideo, faWandMagicSparkles, faDrum,
 } from '@fortawesome/free-solid-svg-icons';
 import {
-  AUDIO0, FPS, HEIGHT, ITEM_LABEL, MAX_MS, MIN_MS, WIDTH, boxOf, captionsFromCues, captionsFromSentences, captionsTrack, durationFrames, durationMs, findItem, isFree, mapItem, mapTrack,
+  AUDIO0, FPS, HEIGHT, ITEM_LABEL, MAX_MS, MIN_MS, WIDTH, addFx, boxOf, captionsFromCues, captionsFromSentences, captionsTrack, durationFrames, durationMs, findItem, isFree, mapItem, mapTrack,
   merged, migrate, moved, newItem, newTrack, parseSrt, propsAt, resized, scaled, sorted, speakerOrder, split, splitItem, spread, toSrt, tokenize, uid, withSource, withText,
   type Caption, type ClipDoc, type Ease, type Item, type ItemType, type Key, type Props, type Track,
 } from '../doc';
@@ -25,12 +25,13 @@ import { ON_DARK, speakerColor } from '../remotion/parts';
 import { api, authFetch, clock, downloadRender, fileName, loadAudio, loadTranscript, saveBlob, type CmsFile, type LibTrack, type Me, type Project, type RenderJob } from './api';
 import { SourcePicker, type Picked } from './App';
 import { Clipper, type ClipSource } from './Clipper';
+import { dragStart, type Drag } from './drag';
 import { ExportDialog } from './Export';
 import { ANIMATABLE, ITEM_ICON, fieldsOf, placeFields, type Field, type Kind } from './fields';
 import { InstaOverlay } from './Insta';
-import { AnimPanel, ColorPanel, EffectsTab, SpeedPanel, TextTab, TransitionsTab } from './Panels';
+import { ColorPanel, EffectsTab, FxStack, SpeedPanel, TextTab, TransitionsTab } from './Panels';
 import { StageEdit } from './Stage';
-import { Timeline, itemLabel, moveToTrack, pruned, trackIcon, trackName, type Range, type Sel } from './Timeline';
+import { Timeline, itemLabel, moveToTrack, pruned, trackIcon, trackName, type Range, type Sel, type Where } from './Timeline';
 import { Chip, Color, Help, ModeSwitch, Num, Section, Seg, Select, Slider, Switch, confirmBox } from './ui';
 
 // ---------- undo ----------
@@ -399,17 +400,49 @@ export function Loaded({ project, me, onBack }: { project: Project; me: Me; onBa
     selSel({ kind: 'item', id: it.id });
   };
   const addElement = (type: ItemType) => place(type, {}, WHOLE.includes(type) ? null : 4000);
-  const addAsset = async (a: Asset) => {
+  /** Puts a new item exactly where it was dropped on the timeline: on that layer, or on a new layer made there. */
+  const putAt = (type: ItemType, p: Props, w: Where) => {
+    const it = newItem(type, w.start, Math.max(w.start + MIN_MS, w.end), p);
+    commit((d) => {
+      const t = w.track ? d.tracks.find((x) => x.id === w.track) : undefined;
+      if (t && t.kind === 'items' && isFree(t, it.start, it.end)) return mapTrack(d, t.id, (x) => ({ ...x, items: [...x.items, it] }));
+      const tracks = [...d.tracks];
+      tracks.splice(Math.min(Math.max(0, w.index ?? tracks.length), tracks.length), 0, newTrack(trackName(d), [it]));
+      return { ...d, tracks };
+    });
+    selSel({ kind: 'item', id: it.id });
+  };
+  /** A file from the media list: at the playhead (a click), or where it was dropped (`at`). */
+  const addAsset = async (a: Asset, at?: Where) => {
     const m = await measure(a);
     if (a.kind === 'audio' || a.kind === 'video') {
       // first which part of it: a long recording is rarely wanted from its very start
-      const room = Math.max(MIN_MS, dur - Math.min(Math.round(ms), dur - MIN_MS));
+      const room = at ? Math.max(MIN_MS, at.room) : Math.max(MIN_MS, dur - Math.min(Math.round(ms), dur - MIN_MS));
       const type = a.kind;
-      return setClipper({ src: { name: a.name, kind: a.kind, url: a.url, sec: m.sec || a.sec }, room, onPick: (f, len) => { setClipper(null); place(type, { asset: a.id, name: a.name, from: Math.round(f * 1000) / 1000 }, len); } });
+      return setClipper({
+        src: { name: a.name, kind: a.kind, url: a.url, sec: m.sec || a.sec }, room,
+        onPick: (f, len) => {
+          setClipper(null);
+          const p = { asset: a.id, name: a.name, from: Math.round(f * 1000) / 1000 };
+          if (at) putAt(type, p, { ...at, end: at.start + Math.min(len, room) }); else place(type, p, len);
+        },
+      });
     }
     // a picture comes in at its own shape, 720 px wide at most
     const w = Math.min(720, m.w || 720);
-    place('image', { asset: a.id, name: a.name, w, h: m.w ? Math.round((w * m.h) / m.w) : 720 }, 5000);
+    const p = { asset: a.id, name: a.name, w, h: m.w ? Math.round((w * m.h) / m.w) : 720 };
+    if (at) putAt('image', p, at); else place('image', p, 5000);
+  };
+  const dropNew = (d: Drag, w: Where) => {
+    if (d.kind === 'asset') addAsset(d.asset, w);
+    else if (d.kind === 'new') putAt(d.type, d.p, w);
+    else if (d.kind === 'fx') putAt('effect', { style: d.t }, w);
+  };
+  /** A transition, loop, effect or filter dropped on an item: onto its stack (a filter: its colour). */
+  const dropFx = (d: Drag, iid: string) => {
+    if (d.kind === 'filter') { setItem(iid, (i) => ({ ...i, p: { ...i.p, filter: d.id, fAmount: num(i.p, 'fAmount', 1) } })); setInsp('color'); }
+    else if (d.kind === 'fx') { setItem(iid, (i) => addFx(i, d.fx, d.t)); setInsp('anim'); }
+    setMulti([]); setSel({ kind: 'item', id: iid });
   };
   /** The part of its file a video or a sound plays, chosen again in the same window. */
   const rePick = () => {
@@ -749,7 +782,7 @@ export function Loaded({ project, me, onBack }: { project: Project; me: Me; onBa
               </div>
               <div className="media-tools chips">
                 {([['all', 'Všetko'], ['image', 'Obrázky'], ['video', 'Videá'], ['audio', 'Zvuk']] as const).map(([k, label]) => <button key={k} className={mKind === k ? 'chip on' : 'chip'} onClick={() => setMKind(k)}>{label}</button>)}
-                <Help>Klik na súbor ho dá na časovú os. Pri zvuku a videu sa najprv otvorí okno, kde vyberieš úsek. Súbor sem môžeš aj pretiahnuť: nahrá sa do knižnice.</Help>
+                <Help>Potiahni súbor na vrstvu časovej osi (na čiaru medzi vrstvami: nová vrstva), alebo naň klikni: pribudne na prehrávaciu hlavu. Pri zvuku a videu sa najprv otvorí okno, kde vyberieš úsek. Súbor z počítača sem môžeš pretiahnuť: nahrá sa do knižnice.</Help>
               </div>
               <div className="scroll pad" onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); upload(e.dataTransfer.files); }}>
                 {(src === 'lib' ? libErr : cmsErr) && <div className="warn">{src === 'lib' ? libErr : cmsErr}</div>}
@@ -757,8 +790,8 @@ export function Loaded({ project, me, onBack }: { project: Project; me: Me; onBa
                 {!shownMedia.length && !(src === 'cms' && !cmsFiles) && <div className="drop">{mq || mKind !== 'all' ? 'Nič tomu nezodpovedá.' : 'Prázdne. Pretiahni sem súbor.'}</div>}
                 <div className="assets">
                   {shownMedia.slice(0, 180).map((a) => (
-                    <div key={a.id} className="asset" onClick={() => addAsset(a)} title={a.name}>
-                      <div className="asset-thumb">{a.thumb ? <img src={a.thumb} alt="" loading="lazy" /> : <FontAwesomeIcon icon={a.kind === 'video' ? faVideo : a.kind === 'image' ? ITEM_ICON.image : faMusic} />}</div>
+                    <div key={a.id} className="asset drag" onPointerDown={(e) => dragStart(e, { kind: 'asset', asset: a, label: a.name }, () => addAsset(a))} title={a.name}>
+                      <div className="asset-thumb">{a.thumb ? <img src={a.thumb} alt="" loading="lazy" draggable={false} /> : <FontAwesomeIcon icon={a.kind === 'video' ? faVideo : a.kind === 'image' ? ITEM_ICON.image : faMusic} />}</div>
                       <div className="asset-name">{a.name}</div>
                       <div className="asset-meta">{a.sub}</div>
                     </div>
@@ -772,9 +805,9 @@ export function Loaded({ project, me, onBack }: { project: Project; me: Me; onBa
           {tab === 'elements' && (
             <div className="scroll">
               <div className="pad">
-                <Section title="Pridať" help="Prvok pribudne na prehrávaciu hlavu. Medzi vrstvami ho presunieš ťahaním hore a dole na časovej osi." />
+                <Section title="Pridať" help="Potiahni prvok na vrstvu časovej osi (na čiaru medzi vrstvami: nová vrstva), alebo klikni: pribudne na prehrávaciu hlavu." />
                 <div className="add-grid">
-                  {ELEMENTS.map((t) => <button key={t} onClick={() => addElement(t)}><FontAwesomeIcon icon={ITEM_ICON[t]} /><span>{ITEM_LABEL[t]}</span></button>)}
+                  {ELEMENTS.map((t) => <button key={t} className="drag" onPointerDown={(e) => dragStart(e, { kind: 'new', type: t, p: {}, len: WHOLE.includes(t) ? null : 4000, label: ITEM_LABEL[t] }, () => addElement(t))}><FontAwesomeIcon icon={ITEM_ICON[t]} /><span>{ITEM_LABEL[t]}</span></button>)}
                   <button onClick={addCaptionsTrack}><FontAwesomeIcon icon={ITEM_ICON.captions} /><span>Titulky</span></button>
                 </div>
                 <Section title="Vrstvy" help="Horná vrstva je vo videu navrchu." />
@@ -901,7 +934,7 @@ export function Loaded({ project, me, onBack }: { project: Project; me: Me; onBa
               <div className="panel-head"><span><FontAwesomeIcon icon={ITEM_ICON[selItem.type]} /> {ITEM_LABEL[selItem.type]}{multi.length > 1 ? ` + ${multi.length - 1}` : ''}</span><span className="dim">{selHit?.track.name}</span></div>
               <div className="insp-tabs">
                 <Seg value={inspTab} onChange={setInsp} options={[
-                  { value: 'base', label: 'Základ' }, { value: 'anim', label: 'Animácia' },
+                  { value: 'base', label: 'Základ' }, { value: 'anim', label: 'Efekty' },
                   ...(isMedia ? [{ value: 'speed' as InspTab, label: 'Rýchlosť' }] : []), ...(visual ? [{ value: 'color' as InspTab, label: 'Farba' }] : []),
                 ]} />
               </div>
@@ -932,7 +965,7 @@ export function Loaded({ project, me, onBack }: { project: Project; me: Me; onBa
                     </div>
                   </>
                 )}
-                {inspTab === 'anim' && <AnimPanel item={selItem} set={(k, v) => setItem(selItem.id, (i) => ({ ...i, p: { ...i.p, [k]: v } }))} />}
+                {inspTab === 'anim' && <FxStack item={selItem} at={inItem ? ms - selItem.start : null} onStart={mark} change={(fn, how) => setItem(selItem.id, fn, how)} />}
                 {inspTab === 'speed' && <SpeedPanel item={selItem} set={(k, v) => setItem(selItem.id, (i) => ({ ...i, p: { ...i.p, [k]: v, ...(k === 'curve' || k === 'reverse' ? { seg0: 0, seg1: 1, segLen: i.end - i.start } : {}) } }))} onSpeed={setSpeed} />}
                 {inspTab === 'color' && <ColorPanel item={selItem} onStart={mark} set={(k, v, how) => setItem(selItem.id, (i) => ({ ...i, p: { ...i.p, [k]: v } }), how)} />}
               </div>
@@ -1031,7 +1064,7 @@ export function Loaded({ project, me, onBack }: { project: Project; me: Me; onBa
         </div>
       </div>
       <Timeline doc={doc} ms={ms} playing={playing} pps={pps} sel={sel} peaks={peaks} multi={multi} onMulti={setMulti} beats={beats} range={range} magnet={magnet}
-        onSel={selSel} onSeek={seek} onMark={mark} onLive={live} onCommit={commit} onAddCaption={addCaption} onZoom={zoomBy} onPickSource={() => setPicking(true)} />
+        onSel={selSel} onSeek={seek} onMark={mark} onLive={live} onCommit={commit} onAddCaption={addCaption} onZoom={zoomBy} onPickSource={() => setPicking(true)} onDropFx={dropFx} onDropNew={dropNew} />
 
       {picking && (
         <div className="overlay">

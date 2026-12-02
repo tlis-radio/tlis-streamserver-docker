@@ -9,7 +9,9 @@
 //   mask       pictures and videos: `mask`, `maskSize`, `feather`, `maskRot`, `maskInv`
 //   key        pictures and videos: a colour taken out (green screen): `key`, `keyColor`, `keySim`, `keySoft`
 //   effects    an 'effect' item: it changes everything on the layers under it while it is on
-import type { Props } from './doc';
+// An item has a STACK of these (Fx in doc.ts): any number of ways in, ways out, loops and effects of its own, all
+// playing together, each with its own length, delay, curve and strength.
+import { legacyFx, type Fx, type Props } from './doc';
 
 export const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 const num = (p: Props, k: string, d: number) => (typeof p[k] === 'number' ? (p[k] as number) : d);
@@ -18,6 +20,10 @@ const str = (p: Props, k: string, d = '') => (typeof p[k] === 'string' ? (p[k] a
 export const easeOut = (x: number) => 1 - Math.pow(1 - x, 3);
 export const easeIn = (x: number) => x * x * x;
 const backOut = (x: number) => { const c = 1.9; return 1 + (c + 1) * Math.pow(x - 1, 3) + c * Math.pow(x - 1, 2); };
+const smooth = (x: number) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+/** how a way in / out moves over its length */
+export const EASES = [{ id: 'out', label: 'Spomalenie' }, { id: 'linear', label: 'Rovnomerne' }, { id: 'smooth', label: 'Plynulo' }, { id: 'in', label: 'Zrýchlenie' }, { id: 'back', label: 'Odraz' }];
+const EASE: Record<string, (x: number) => number> = { out: easeOut, linear: (x) => x, smooth, in: easeIn, back: backOut };
 
 // ---------- in and out ----------
 
@@ -64,29 +70,31 @@ export interface Look {
   reveal: number; revealBy: 'char' | 'word' | null;
   /** 0..1: sound */
   volume: number;
+  /** the item's own effects: grey, colours split sideways, slant, and the ones drawn over it */
+  gray: number; rgb: number; skew: number; over: { t: string; k: number }[];
 }
 
 const hash = (n: number) => { const x = Math.sin(n * 127.1) * 43758.5453; return x - Math.floor(x); };
 
 /** `box` = where the item is (for wipes), `local` = ms since it started, `len` = how long it is, `tail` = ms it goes
  *  on under the next item that comes on over it, `bass` = 0..1, `W`/`H` = the picture. */
-export function lookAt(p: Props, local: number, len: number, tail: number, bass: number, box: { x: number; y: number; w: number; h: number } | null, W: number, H: number): Look {
-  const L: Look = { tx: 0, ty: 0, scale: 1, rot: 0, opacity: 1, blur: 0, clip: null, flash: null, glitch: 0, reveal: 1, revealBy: null, volume: 1 };
+export function lookAt(p: Props, local: number, len: number, tail: number, bass: number, box: { x: number; y: number; w: number; h: number } | null, W: number, H: number, fx?: Fx[]): Look {
+  const L: Look = { tx: 0, ty: 0, scale: 1, rot: 0, opacity: 1, blur: 0, clip: null, flash: null, glitch: 0, reveal: 1, revealBy: null, volume: 1, gray: 0, rgb: 0, skew: 0, over: [] };
   const b = box ?? { x: W / 2, y: H / 2, w: W, h: H };
-  const apply = (id: string, a: number, side: 'in' | 'out', x: number) => {
-    if (a <= 0) return;
-    L.volume *= 1 - a;
+  const apply = (id: string, a: number, side: 'in' | 'out', x: number, k: number) => {
+    if (a === 0) return;
+    L.volume *= clamp01(1 - a);
     switch (id) {
       case 'fade': L.opacity *= 1 - a; break;
-      case 'slide-l': L.tx -= W * a; break;
-      case 'slide-r': L.tx += W * a; break;
-      case 'slide-u': L.ty -= H * 0.7 * a; break;
-      case 'slide-d': L.ty += H * 0.7 * a; break;
-      case 'zoom-in': L.scale *= side === 'in' ? 1 - 0.6 * a : 1 + 0.6 * a; L.opacity *= 1 - a; break;
-      case 'zoom-out': L.scale *= side === 'in' ? 1 + 0.6 * a : 1 - 0.6 * a; L.opacity *= 1 - a; break;
+      case 'slide-l': L.tx -= W * a * k; break;
+      case 'slide-r': L.tx += W * a * k; break;
+      case 'slide-u': L.ty -= H * 0.7 * a * k; break;
+      case 'slide-d': L.ty += H * 0.7 * a * k; break;
+      case 'zoom-in': L.scale *= side === 'in' ? 1 - 0.6 * a * k : 1 + 0.6 * a * k; L.opacity *= 1 - a; break;
+      case 'zoom-out': L.scale *= side === 'in' ? 1 + 0.6 * a * k : 1 - 0.6 * a * k; L.opacity *= 1 - a; break;
       case 'pop': L.scale *= Math.max(0, backOut(x)); L.opacity *= clamp01(x * 3); break;
-      case 'blur': L.blur += 40 * a; L.opacity *= 1 - a * a; break;
-      case 'spin': L.rot += (side === 'in' ? -1 : 1) * 300 * a; L.scale *= 1 - 0.9 * a; L.opacity *= 1 - a * 0.5; break;
+      case 'blur': L.blur += 40 * a * k; L.opacity *= 1 - a * a; break;
+      case 'spin': L.rot += (side === 'in' ? -1 : 1) * 300 * a * k; L.scale *= 1 - 0.9 * a; L.opacity *= 1 - a * 0.5; break;
       case 'iris': { const r = Math.hypot(b.w, b.h) / 2 * (1 - a); L.clip = `circle(${r}px at ${b.x}px ${b.y}px)`; break; }
       case 'wipe-r': case 'wipe-l': case 'wipe-d': case 'wipe-u': {
         // the hidden part, measured on the item's own frame
@@ -102,33 +110,50 @@ export function lookAt(p: Props, local: number, len: number, tail: number, bass:
       case 'flash-b': case 'flash-w': L.flash = { color: id === 'flash-b' ? '#000' : '#fff', a: clamp01(a * 1.15) }; break;
       case 'glitch': {
         const f = Math.floor(local / 50);
-        L.glitch = a; L.tx += (hash(f) - 0.5) * 120 * a; L.opacity *= hash(f + 9) < a * 0.5 ? 0 : 1;
+        L.glitch = a; L.tx += (hash(f) - 0.5) * 120 * a * k; L.opacity *= hash(f + 9) < a * 0.5 ? 0 : 1;
         break;
       }
       case 'type': case 'words': L.reveal = Math.min(L.reveal, 1 - a); L.revealBy = id === 'type' ? 'char' : 'word'; break;
     }
   };
-  const inT = str(p, 'inT'), inMs = num(p, 'inMs', 0);
-  if (inT && inMs > 0 && local < inMs) { const x = clamp01(local / inMs); apply(inT, 1 - easeOut(x), 'in', x); }
-  const outT = str(p, 'outT'), outMs = num(p, 'outMs', 0);
-  // an item going on under the next one does not go out on its own: the next comes over it
-  if (outT && outMs > 0 && !tail && local > len - outMs) { const x = clamp01((len - local) / outMs); apply(outT, 1 - easeOut(x), 'out', x); }
-  if (tail && local > len) L.volume *= clamp01(1 - (local - len) / tail);
-
-  const loop = str(p, 'loopT');
-  if (loop) {
-    const sp = num(p, 'loopSp', 1), sec = (local / 1000) * sp;
-    switch (loop) {
-      case 'pulse': L.scale *= 1 + 0.06 * Math.sin(sec * Math.PI * 2.2); break;
-      case 'beat': L.scale *= 1 + 0.14 * bass; break;
-      case 'float': L.ty += 22 * Math.sin(sec * Math.PI); break;
-      case 'swing': L.rot += 7 * Math.sin(sec * Math.PI * 1.3); break;
-      case 'shake': { const f = Math.floor(sec * 24); L.tx += (hash(f) - 0.5) * 16; L.ty += (hash(f + 3) - 0.5) * 16; break; }
-      case 'spin': L.rot += sec * 90; break;
-      case 'blink': L.opacity *= 0.35 + 0.65 * (0.5 + 0.5 * Math.cos(sec * Math.PI * 2)); break;
-      case 'kenburns': L.scale *= 1 + 0.18 * clamp01(local / Math.max(1, len)); break;
+  for (const f of fx ?? legacyFx(p)) {
+    if (f.off || !f.t) continue;
+    if (f.kind === 'in' || f.kind === 'out') {
+      const ms = f.ms ?? 0, delay = f.delay ?? 0;
+      // an item going on under the next one does not go out on its own: the next comes over it
+      if (ms <= 0 || (f.kind === 'out' && tail)) continue;
+      const t = f.kind === 'in' ? local - delay : len - delay - local;
+      if (t >= ms) continue;
+      const x = clamp01(t / ms);
+      apply(f.t, 1 - (EASE[f.ease ?? 'out'] ?? easeOut)(x), f.kind, x, f.amount ?? 1);
+    } else if (f.kind === 'loop') {
+      const k = f.amount ?? 1, sec = (local / 1000) * (f.sp ?? 1);
+      switch (f.t) {
+        case 'pulse': L.scale *= 1 + 0.06 * k * Math.sin(sec * Math.PI * 2.2); break;
+        case 'beat': L.scale *= 1 + 0.14 * k * bass; break;
+        case 'float': L.ty += 22 * k * Math.sin(sec * Math.PI); break;
+        case 'swing': L.rot += 7 * k * Math.sin(sec * Math.PI * 1.3); break;
+        case 'shake': { const n = Math.floor(sec * 24); L.tx += (hash(n) - 0.5) * 16 * k; L.ty += (hash(n + 3) - 0.5) * 16 * k; break; }
+        case 'spin': L.rot += sec * 90; break;
+        case 'blink': L.opacity *= 1 - 0.65 * clamp01(k) * (0.5 - 0.5 * Math.cos(sec * Math.PI * 2)); break;
+        case 'kenburns': L.scale *= 1 + 0.18 * k * clamp01(local / Math.max(1, len)); break;
+      }
+    } else {
+      const k = f.amount ?? 0.6, n = Math.floor(local / 33);
+      switch (f.t) {
+        case 'shake': L.tx += (hash(n) - 0.5) * 70 * k; L.ty += (hash(n + 7) - 0.5) * 70 * k; L.rot += (hash(n + 3) - 0.5) * 3 * k; break;
+        case 'beatzoom': L.scale *= 1 + 0.16 * bass * k; break;
+        case 'push': L.scale *= 1 + 0.25 * k * clamp01(local / Math.max(1, len)); break;
+        case 'rgb': L.rgb += k; break;
+        case 'glitch': if (hash(Math.floor(local / 180)) < 0.35 * k + 0.1) { L.tx += (hash(n) - 0.5) * 140 * k; L.skew += (hash(n + 5) - 0.5) * 12 * k; L.glitch = Math.max(L.glitch, hash(n + 2) * k); } break;
+        case 'blur': L.blur += 24 * k; break;
+        case 'bw': L.gray += k; break;
+        default: L.over.push({ t: f.t, k });
+      }
     }
   }
+  if (tail && local > len) L.volume *= clamp01(1 - (local - len) / tail);
+  L.opacity = clamp01(L.opacity);
   return L;
 }
 
