@@ -147,15 +147,19 @@ export const captionsTrack = (p: Props = {}): Track => ({ id: uid(), name: 'Titu
 /** A track holding one item of that type for the whole clip. */
 const one = (type: ItemType, dur: number, p: Props = {}, name?: string) => newTrack(name ?? ITEM_LABEL[type], [newItem(type, 0, dur, p)]);
 
+/** The TLIS watermark over everything, the whole clip long (the pictures come with the editor, see remotion/brand.ts). */
+export const watermarkTrack = (dur: number, dark = false) =>
+  one('image', dur, { asset: dark ? 'tlis:watermark-dark' : 'tlis:watermark', name: 'TLIS watermark', fit: 'cover', x: WIDTH / 2, y: HEIGHT / 2, w: WIDTH, h: HEIGHT }, 'Watermark');
+
 export interface Preset { id: string; name: string; hint: string; tracks: (dur: number) => Track[] }
 export const PRESETS: Preset[] = [
   {
     id: 'eter', name: 'Éter', hint: 'Červené svetlo, kruh zvuku okolo loga',
-    tracks: (d) => [one('background', d, { style: 'eter' }), one('visualizer', d, { style: 'ring', y: 770, color: '#FFFFFF' }), one('header', d, { tile: 'dark' }), captionsTrack(), one('progress', d)],
+    tracks: (d) => [one('background', d, { style: 'eter' }), one('visualizer', d, { style: 'ring', y: 770, color: '#FFFFFF' }), one('header', d, { tile: 'dark' }), captionsTrack(), one('progress', d), watermarkTrack(d)],
   },
   {
     id: 'vlna', name: 'Vlna', hint: 'Čierna, stena červených pruhov',
-    tracks: (d) => [one('background', d, { style: 'vlna' }), one('visualizer', d, { style: 'bars', y: 760 }), one('header', d), captionsTrack({ style: 'reveal', size: 112 }), one('progress', d, { color: '#E5261C' })],
+    tracks: (d) => [one('background', d, { style: 'vlna' }), one('visualizer', d, { style: 'bars', y: 760 }), one('header', d), captionsTrack({ style: 'reveal', size: 112 }), one('progress', d, { color: '#E5261C' }), watermarkTrack(d)],
   },
   {
     id: 'citat', name: 'Citát', hint: 'Papier, slovo zvýraznené fixkou',
@@ -166,6 +170,7 @@ export const PRESETS: Preset[] = [
       captionsTrack({ style: 'marker', y: 1020, size: 82, color: '#171717', upper: false }),
       one('visualizer', d, { style: 'line', y: 1348, color: '#96120F' }),
       one('progress', d, { color: '#96120F', ink: '#171717' }),
+      watermarkTrack(d, true),
     ],
   },
 ];

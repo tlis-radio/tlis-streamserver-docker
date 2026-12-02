@@ -5,6 +5,7 @@ import { AbsoluteFill, Audio, useCurrentFrame, useVideoConfig } from 'remotion';
 import { AUDIO0, durationFrames, durationMs, type ClipDoc } from '../doc';
 import { fakeSpectrum, useSpectrum, INTER } from './parts';
 import { Layers } from './layers';
+import { BRAND } from './brand';
 
 /** audioUrl = the cut part of the episode (a blob in the preview, a local address in the render); null = silent sample.
  *  fps = the export's frame rate (the composition takes it from here); the editor always shows 30. */
@@ -41,8 +42,12 @@ const Silent: React.FC<{ doc: ClipDoc; assets: A }> = ({ doc, assets }) => {
   return <Frame doc={doc} frame={frame} fps={fps} assets={assets} {...fakeSpectrum(doc, (frame / fps) * 1000)} />;
 };
 
-export const Clip: React.FC<ClipProps> = ({ doc, audioUrl, assets = NONE }) => (
+export const Clip: React.FC<ClipProps> = ({ doc, audioUrl, assets: given = NONE }) => {
+  // the radio's own pictures (watermark) come with the editor, under tlis:<name>
+  const assets = React.useMemo(() => ({ ...BRAND, ...given }), [given]);
+  return (
   <AbsoluteFill style={{ background: '#000', fontFamily: INTER }}>
     {audioUrl ? <WithAudio doc={doc} audioUrl={audioUrl} assets={assets} /> : <Silent doc={doc} assets={assets} />}
   </AbsoluteFill>
-);
+  );
+};
