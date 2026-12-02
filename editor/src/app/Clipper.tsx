@@ -40,6 +40,7 @@ export function Clipper({ src, room, init, onCancel, onPick }: {
   const [playing, setPlaying] = useState(false);
   const [view, setView] = useState<'all' | 'detail'>('all');
   const [peaks, setPeaks] = useState<number[] | null>(null);
+  const [broken, setBroken] = useState(false);
   const strip = useRef<HTMLDivElement>(null);
   const stopAt = useRef<number | null>(null);
   const maxLen = Math.max(0.2, Math.min(room / 1000, dur || Infinity));
@@ -58,8 +59,9 @@ export function Clipper({ src, room, init, onCancel, onPick }: {
     const meta = () => { const d = Number.isFinite(m.duration) ? m.duration : src.sec ?? 0; setDur(d); if (!init) setLen((l) => Math.min(l, d, room / 1000)); m.currentTime = from; };
     const time = () => { setPos(m.currentTime); if (stopAt.current != null && m.currentTime >= stopAt.current) { m.pause(); stopAt.current = null; } };
     const play = () => setPlaying(true), pause = () => setPlaying(false);
-    m.addEventListener('loadedmetadata', meta); m.addEventListener('timeupdate', time); m.addEventListener('play', play); m.addEventListener('pause', pause);
-    return () => { m.removeEventListener('loadedmetadata', meta); m.removeEventListener('timeupdate', time); m.removeEventListener('play', play); m.removeEventListener('pause', pause); };
+    const fail = () => setBroken(true);
+    m.addEventListener('loadedmetadata', meta); m.addEventListener('timeupdate', time); m.addEventListener('play', play); m.addEventListener('pause', pause); m.addEventListener('error', fail);
+    return () => { m.removeEventListener('loadedmetadata', meta); m.removeEventListener('timeupdate', time); m.removeEventListener('play', play); m.removeEventListener('pause', pause); m.removeEventListener('error', fail); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // the position moves smoothly while playing (timeupdate comes only a few times a second)
   useEffect(() => {
@@ -75,7 +77,8 @@ export function Clipper({ src, room, init, onCancel, onPick }: {
   const toggle = () => { const m = el(); if (!m) return; if (m.paused) { stopAt.current = null; m.play().catch(() => {}); } else m.pause(); };
 
   // the strip: the whole file, or the part with a little around it
-  const win = useMemo(() => (view === 'all' || !dur ? { a: 0, b: Math.max(dur, 1) } : { a: Math.max(0, from - Math.max(5, len * 0.5)), b: Math.min(dur, from + len + Math.max(5, len * 0.5)) }), [view, dur, from, len]);
+  // while the length is not known yet the strip is as long as the chosen part, so both edges can be grabbed
+  const win = useMemo(() => (view === 'all' || !dur ? { a: 0, b: dur || Math.max(1, from + len) } : { a: Math.max(0, from - Math.max(5, len * 0.5)), b: Math.min(dur, from + len + Math.max(5, len * 0.5)) }), [view, dur, from, len]);
   const toX = (t: number) => ((t - win.a) / (win.b - win.a)) * 100;
   const fromX = (clientX: number) => { const r = strip.current!.getBoundingClientRect(); return win.a + ((clientX - r.left) / r.width) * (win.b - win.a); };
 
@@ -115,6 +118,7 @@ export function Clipper({ src, room, init, onCancel, onPick }: {
     <div className="dialog-back" onMouseDown={onCancel}>
       <div className="dialog clipper" onMouseDown={(e) => e.stopPropagation()}>
         <div className="dialog-head"><b className="grow">{src.name}</b><Help>Potiahni vyznačený úsek alebo jeho okraje. Klik na pás = počúvať odtiaľ. Medzerník prehrá, Enter použije.</Help><button className="icon-btn" onClick={onCancel} title="Zavrieť"><FontAwesomeIcon icon={faXmark} /></button></div>
+        {broken && <div className="clipper-broken">Súbor sa nedá prehrať. Je poškodený, nahraj ho znova.</div>}
         {src.kind === 'video'
           ? <video ref={media} src={src.url} className="clipper-video" preload="auto" playsInline onClick={toggle} />
           : <audio ref={media} src={src.url} preload="auto" />}

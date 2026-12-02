@@ -489,6 +489,7 @@ textarea.field { resize: none; line-height: 1.4; display: block; }
 .dialog.clipper .dialog-head { margin: 0; }
 .dialog.clipper .dialog-head b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .clipper-video { width: 100%; max-height: 46vh; background: #000; border-radius: 8px; object-fit: contain; cursor: pointer; }
+.clipper-broken { padding: 10px 12px; border-radius: 8px; background: rgba(229, 38, 28, .14); color: #ff8a80; font-size: 13px; }
 .clipper-bar { display: flex; align-items: center; gap: 12px; }
 .clipper-bar .time { color: #fff; }
 .clipper-bar .seg { flex: 0 0 160px; }
