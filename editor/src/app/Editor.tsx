@@ -325,7 +325,14 @@ export function Loaded({ project, me, onBack, onOpen }: { project: Project; me: 
   }, []);
   const seek = useCallback((t: number) => { const f = Math.min(frames - 1, Math.max(0, Math.round((t / 1000) * FPS))); player.current?.seekTo(f); setFrame(f); }, [frames]);
   const toggle = useCallback(() => { const p = player.current; if (!p) return; if (p.isPlaying()) p.pause(); else { if (p.getCurrentFrame() >= frames - 1) p.seekTo(0); p.play(); } }, [frames]);
-  const inputProps = useMemo(() => ({ doc, audioUrl, assets: assetUrls }), [doc, audioUrl, assetUrls]);
+  // the preview plays a light 720p copy of each library video (made by the editor server); the export keeps the originals
+  const previewAssets = useMemo(() => {
+    const videos = new Set(library.filter((a) => a.kind === 'video').map((a) => a.id));
+    const out = { ...assetUrls };
+    for (const [id, u] of Object.entries(out)) if (videos.has(id) && u.startsWith('/api/tracks/')) out[id] = `/editor/proxy?u=${encodeURIComponent(u)}`;
+    return out;
+  }, [assetUrls, library]);
+  const inputProps = useMemo(() => ({ doc, audioUrl, assets: previewAssets }), [doc, audioUrl, previewAssets]);
 
   // ---- the preview's size, for what is drawn over it in video pixels
   const stage = useRef<HTMLDivElement>(null);

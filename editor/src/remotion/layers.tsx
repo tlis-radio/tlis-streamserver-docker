@@ -576,7 +576,12 @@ export const Layers: React.FC<{ s: SceneProps }> = ({ s }) => {
       if (item.type === 'effect' && effectKind(String(item.p.style ?? '')) === 'wrap') { wraps.push(item); return; }
       const tail = tailOf(item, items[k + 1]);
       const from = Math.round((item.start / 1000) * s.fps), len = Math.max(1, Math.round(((item.end - item.start + tail) / 1000) * s.fps));
-      acc.push(<Sequence key={item.id} from={from} durationInFrames={len} layout="none"><ItemView item={item} s={s} tail={tail} /></Sequence>);
+      // pictures and videos are put on the page 2 s early (hidden), so they are loaded when they come on and the
+      // preview does not show black first; the render waits for every frame anyway
+      const media = item.type === 'video' || item.type === 'image';
+      acc.push(media
+        ? <Sequence key={item.id} from={from} durationInFrames={len} premountFor={Math.round(2 * s.fps)}><ItemView item={item} s={s} tail={tail} /></Sequence>
+        : <Sequence key={item.id} from={from} durationInFrames={len} layout="none"><ItemView item={item} s={s} tail={tail} /></Sequence>);
     });
     for (const w of wraps) acc = [<Wrap key={w.id} item={w} s={s}>{acc}</Wrap>];
   }

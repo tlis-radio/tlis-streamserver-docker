@@ -31,7 +31,7 @@ const BASE = '/editor';
 const DIST = path.resolve('dist');
 const BUNDLE = path.resolve('bundle');
 const CMS = (process.env.CMS_URL ?? 'https://cms.tlis.sk').replace(/\/$/, '');
-const DIRS = { episodes: path.join(CACHE, 'episodes'), cuts: path.join(CACHE, 'cuts'), renders: path.join(CACHE, 'renders') };
+const DIRS = { episodes: path.join(CACHE, 'episodes'), cuts: path.join(CACHE, 'cuts'), renders: path.join(CACHE, 'renders'), proxies: path.join(CACHE, 'proxies') };
 for (const d of Object.values(DIRS)) fs.mkdirSync(d, { recursive: true });
 // Chrome (inside this container) fetches the cut audio from this server; the key keeps that address private
 const KEY = randomBytes(24).toString('hex');
@@ -134,6 +134,26 @@ function prepareCut(ep, from, to, nr = false) {
   job.promise.catch(() => {});
   cuts.set(name, job);
   return job.promise;
+}
+
+// ---------- videos for the preview: a light 720p copy ----------
+// Stock videos are often 4K and tens of MB; the browser cannot load them in time and the preview stutters or stays
+// black. The editor plays this copy instead (made once, then kept while it is used); the render keeps the original.
+
+const LIB_URL = /^\/api\/tracks\/(\d+)\/audio\?[A-Za-z0-9=&_.-]+$/;
+const proxies = new Map(); // file name -> promise
+function prepareProxy(id, u) {
+  const out = path.join(DIRS.proxies, `${id}.mp4`);
+  if (fs.existsSync(out)) return Promise.resolve(out);
+  if (!proxies.has(out)) {
+    proxies.set(out, (async () => {
+      const tmp = `${out}.part.mp4`;
+      await ffmpeg(['-y', '-i', CURATOR + u, '-an', '-vf', "scale=-2:'min(720,ih)'", '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '28', '-g', '15', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', tmp]);
+      fs.renameSync(tmp, out);
+      return out;
+    })().finally(() => proxies.delete(out)));
+  }
+  return proxies.get(out);
 }
 
 function sendFile(req, res, file, type, download) {
@@ -295,6 +315,19 @@ async function handle(req, res) {
     return sendFile(req, res, file, 'audio/mpeg');
   }
 
+  // the preview copy of a library video; a <video> sends no login, so the curator's signed address is the permission
+  if (p === '/proxy' && (req.method === 'GET' || req.method === 'HEAD')) {
+    const u = url.searchParams.get('u') ?? '';
+    const m = LIB_URL.exec(u);
+    if (!m) return json(res, 400, { error: 'Zlá adresa.' });
+    const ok = await fetch(CURATOR + u, { method: 'GET', headers: { Range: 'bytes=0-0' } }).then((r) => { r.body?.cancel().catch(() => {}); return r.ok; }, () => false);
+    if (!ok) return json(res, 403, { error: 'Adresa už neplatí.' });
+    const file = await prepareProxy(m[1], u).catch((e) => { console.error('proxy', m[1], e.message); return null; });
+    if (!file) return json(res, 502, { error: 'Video sa nedá pripraviť.' });
+    try { const now = new Date(); fs.utimesSync(file, now, now); } catch { /* only keeps it from the sweep */ }
+    return sendFile(req, res, file, 'video/mp4');
+  }
+
   if (p.startsWith('/api/')) {
     await requireUser(req);
 
@@ -381,7 +414,7 @@ http.createServer((req, res) => {
 
 function sweep() {
   const old = Date.now() - KEEP_HOURS * 3_600_000;
-  for (const dir of [DIRS.cuts, DIRS.renders]) {
+  for (const dir of [DIRS.cuts, DIRS.renders, DIRS.proxies]) {
     for (const f of fs.readdirSync(dir)) {
       const file = path.join(dir, f);
       try { if (fs.statSync(file).mtimeMs < old) fs.rmSync(file, { force: true }); } catch { /* gone already */ }
