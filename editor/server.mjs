@@ -151,9 +151,9 @@ function prepareProxy(id, u, forRender = false) {
     proxies.set(out, (async () => {
       const tmp = `${out}.part.mp4`;
       const v = forRender
-        ? ['-vf', "scale='if(gte(iw,ih),min(1920,iw),-2)':'if(gte(iw,ih),-2,min(1920,ih))'", '-preset', 'fast', '-crf', '18', '-g', '30']
+        ? ['-vf', "scale='if(gte(iw,ih),min(1920,iw),-2)':'if(gte(iw,ih),-2,min(1920,ih))':flags=fast_bilinear", '-preset', 'veryfast', '-crf', '19', '-g', '30']
         : ['-vf', "scale=-2:'min(720,ih)'", '-preset', 'veryfast', '-crf', '28', '-g', '15'];
-      await ffmpeg(['-y', '-i', u.startsWith('http') ? u : CURATOR + u, '-an', ...v, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', '-threads', '2', tmp]);
+      await ffmpeg(['-y', '-i', u.startsWith('http') ? u : CURATOR + u, '-an', ...v, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', tmp]);
       fs.renameSync(tmp, out);
       return out;
     })().finally(() => proxies.delete(out)));
@@ -260,12 +260,20 @@ async function runNext() {
     // library videos are rendered from their 1920 copy (see prepareProxy)
     const vids = new Set();
     for (const t of Array.isArray(doc.tracks) ? doc.tracks : []) for (const i of Array.isArray(t.items) ? t.items : []) if (i.type === 'video' && typeof i.p?.asset === 'string') vids.add(i.p.asset);
+    // all at once; the export list says how far it got
+    const todo = [];
     for (const id of vids) {
       const lib = /^\/api\/tracks\/(\d+)\/audio\?/.exec(String(assets[id] ?? '').slice(CURATOR.length));
-      if (!lib || !String(assets[id]).startsWith(CURATOR)) continue;
-      const file = await prepareProxy(lib[1], assets[id], true);
-      assets[id] = `http://127.0.0.1:${PORT}${BASE}/internal/proxy/${path.basename(file)}?k=${KEY}`;
+      if (lib && String(assets[id]).startsWith(CURATOR)) todo.push([id, lib[1]]);
     }
+    let made = 0;
+    if (todo.length) job.step = `Pripravujem videá 0/${todo.length}`;
+    await Promise.all(todo.map(async ([id, track]) => {
+      const file = await prepareProxy(track, assets[id], true);
+      assets[id] = `http://127.0.0.1:${PORT}${BASE}/internal/proxy/${path.basename(file)}?k=${KEY}`;
+      job.step = `Pripravujem videá ${++made}/${todo.length}`;
+    }));
+    job.step = '';
     const inputProps = { doc, audioUrl, assets, fps: opts.fps };
     const composition = await selectComposition({ serveUrl: BUNDLE, id: 'Clip', inputProps });
     const last = composition.durationInFrames - 1;
@@ -297,7 +305,7 @@ async function runNext() {
 }
 
 const publicJob = (j) => ({
-  id: j.id, state: j.state, progress: j.progress, error: j.error, name: j.name, by: j.by, createdAt: j.createdAt, project: j.project ?? null,
+  id: j.id, state: j.state, progress: j.progress, step: j.step ?? '', error: j.error, name: j.name, by: j.by, createdAt: j.createdAt, project: j.project ?? null,
   label: j.label ?? '', size: j.size ?? null, expiresAt: j.createdAt + KEEP_HOURS * 3_600_000, waiting: j.state === 'queued' ? queue.indexOf(j) + 1 : 0,
 });
 

@@ -107,7 +107,7 @@ export function ExportDialog({ project, name, doc, assets, range, ready, before,
                   <div className="export-name">{j.name}</div>
                   <div className="dim small">{[j.label, j.size ? mb(j.size) : '', j.by, j.createdAt ? new Date(j.createdAt).toLocaleString('sk-SK', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''].filter(Boolean).join(' · ')}</div>
                   {(j.state === 'queued' || j.state === 'rendering') && (
-                    <div className="render"><span className="render-bar"><i style={{ width: `${Math.round(j.progress * 100)}%` }} /></span>{j.state === 'queued' ? `čaká (${j.waiting})` : `${Math.round(j.progress * 100)} %`}</div>
+                    <div className="render"><span className="render-bar"><i style={{ width: `${Math.round(j.progress * 100)}%` }} /></span>{j.state === 'queued' ? `čaká (${j.waiting})` : j.step || `${Math.round(j.progress * 100)} %`}</div>
                   )}
                   {j.state === 'error' && <div className="bad small">{j.error}</div>}
                 </div>

@@ -119,6 +119,8 @@ export async function loadAudio(episodeId: string, from: number, to: number, ali
 
 export interface RenderJob {
   id: string; state: 'queued' | 'rendering' | 'done' | 'error'; progress: number; error: string | null; name: string; waiting: number;
+  /** what the render does before the frames, e.g. "Pripravujem videá 1/4" */
+  step?: string;
   /** older servers do not send these */
   by?: string; createdAt?: number; project?: number | null; label?: string; size?: number | null; expiresAt?: number;
 }
