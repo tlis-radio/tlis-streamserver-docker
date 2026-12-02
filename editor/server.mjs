@@ -142,13 +142,18 @@ function prepareCut(ep, from, to, nr = false) {
 
 const LIB_URL = /^\/api\/tracks\/(\d+)\/audio\?[A-Za-z0-9=&_.-]+$/;
 const proxies = new Map(); // file name -> promise
-function prepareProxy(id, u) {
-  const out = path.join(DIRS.proxies, `${id}.mp4`);
+// The render uses a copy too (forRender): at most 1920 on the long side with short keyframe gaps. A 4K original
+// made the compositor (which decodes and keeps frames) outgrow the container and get killed halfway.
+function prepareProxy(id, u, forRender = false) {
+  const out = path.join(DIRS.proxies, forRender ? `${id}.r.mp4` : `${id}.mp4`);
   if (fs.existsSync(out)) return Promise.resolve(out);
   if (!proxies.has(out)) {
     proxies.set(out, (async () => {
       const tmp = `${out}.part.mp4`;
-      await ffmpeg(['-y', '-i', CURATOR + u, '-an', '-vf', "scale=-2:'min(720,ih)'", '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '28', '-g', '15', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', tmp]);
+      const v = forRender
+        ? ['-vf', "scale='if(gte(iw,ih),min(1920,iw),-2)':'if(gte(iw,ih),-2,min(1920,ih))'", '-preset', 'fast', '-crf', '18', '-g', '30']
+        : ['-vf', "scale=-2:'min(720,ih)'", '-preset', 'veryfast', '-crf', '28', '-g', '15'];
+      await ffmpeg(['-y', '-i', u.startsWith('http') ? u : CURATOR + u, '-an', ...v, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', '-threads', '2', tmp]);
       fs.renameSync(tmp, out);
       return out;
     })().finally(() => proxies.delete(out)));
@@ -252,6 +257,15 @@ async function runNext() {
       await prepareCut(ep, a, b);
       assets[m[0]] = `http://127.0.0.1:${PORT}${BASE}/internal/cut/${cutName(ep, a, b)}?k=${KEY}`;
     }
+    // library videos are rendered from their 1920 copy (see prepareProxy)
+    const vids = new Set();
+    for (const t of Array.isArray(doc.tracks) ? doc.tracks : []) for (const i of Array.isArray(t.items) ? t.items : []) if (i.type === 'video' && typeof i.p?.asset === 'string') vids.add(i.p.asset);
+    for (const id of vids) {
+      const lib = /^\/api\/tracks\/(\d+)\/audio\?/.exec(String(assets[id] ?? '').slice(CURATOR.length));
+      if (!lib || !String(assets[id]).startsWith(CURATOR)) continue;
+      const file = await prepareProxy(lib[1], assets[id], true);
+      assets[id] = `http://127.0.0.1:${PORT}${BASE}/internal/proxy/${path.basename(file)}?k=${KEY}`;
+    }
     const inputProps = { doc, audioUrl, assets, fps: opts.fps };
     const composition = await selectComposition({ serveUrl: BUNDLE, id: 'Clip', inputProps });
     const last = composition.durationInFrames - 1;
@@ -325,6 +339,13 @@ async function handle(req, res) {
     const file = await prepareProxy(m[1], u).catch((e) => { console.error('proxy', m[1], e.message); return null; });
     if (!file) return json(res, 502, { error: 'Video sa nedá pripraviť.' });
     try { const now = new Date(); fs.utimesSync(file, now, now); } catch { /* only keeps it from the sweep */ }
+    return sendFile(req, res, file, 'video/mp4');
+  }
+
+  if (p.startsWith('/internal/proxy/')) {
+    const name = path.basename(p);
+    const file = path.join(DIRS.proxies, name);
+    if (url.searchParams.get('k') !== KEY || !/^\d+\.r\.mp4$/.test(name) || !fs.existsSync(file)) return json(res, 404, { error: 'not found' });
     return sendFile(req, res, file, 'video/mp4');
   }
 
