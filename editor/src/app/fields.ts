@@ -44,7 +44,7 @@ export const FIELDS: Record<Kind, Shown[]> = {
     { key: 'tile', label: 'Podklad loga', kind: 'select', options: [{ value: 'red', label: 'Červený' }, { value: 'dark', label: 'Tmavý priesvitný' }, { value: 'none', label: 'Žiadny' }] },
   ],
   captions: [
-    { key: 'style', label: 'Štýl', kind: 'select', options: [{ value: 'bold', label: 'Hrubé: slovo vo farbe hlasu' }, { value: 'reveal', label: 'Postupne: slová pribúdajú' }, { value: 'marker', label: 'Fixka: slovo podfarbené' }, { value: 'box', label: 'Box: titulok na podklade' }, { value: 'outline', label: 'Obrys: duté písmo' }] },
+    { key: 'style', label: 'Štýl', kind: 'select', options: [{ value: 'tlis', label: 'TLIS: ako v pravidlách reels' }, { value: 'bold', label: 'Hrubé: slovo vo farbe hlasu' }, { value: 'reveal', label: 'Postupne: slová pribúdajú' }, { value: 'marker', label: 'Fixka: slovo podfarbené' }, { value: 'box', label: 'Box: titulok na podklade' }, { value: 'outline', label: 'Obrys: duté písmo' }] },
     { key: 'color', label: 'Farba textu', kind: 'color' },
     num('size', 'Veľkosť písma', 30, 200, 2, 88, 'px'),
     { key: 'names', label: 'Meno nad titulkom', kind: 'toggle' },

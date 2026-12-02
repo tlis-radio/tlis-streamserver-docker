@@ -391,6 +391,19 @@ const Captions: React.FC<LP> = ({ layer, s }) => {
       </div>
     );
   }
+  if (style === 'tlis') {
+    // the radio's reels rules (Edits app look): capitals in TLISfont with a hard black edge, no motion; words said
+    // so far are white, the rest of the line light grey
+    const edge = '0 0 2px #000, 3px 3px 0 #000, -2px 2px 0 #000, 2px -2px 0 #000, -2px -2px 0 #000, 0 6px 14px rgba(0,0,0,.55)';
+    return (
+      <div style={box}>
+        {name}
+        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', columnGap: 18, rowGap: 0, fontFamily: TLIS, fontWeight: 400, fontSize: size, lineHeight: 1.08, textTransform: upper ? 'uppercase' : 'none', textShadow: edge }}>
+          {words.map((x, i) => <span key={i} style={{ color: wordState(x, ms) === 'next' ? '#C9C9C9' : ink }}>{x[0]}</span>)}
+        </div>
+      </div>
+    );
+  }
   return (
     <div style={{ ...box, transform: `translateY(${(1 - p) * 26}px) scale(${0.94 + p * 0.06})` }}>
       {name}

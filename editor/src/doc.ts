@@ -139,7 +139,7 @@ const DEFAULTS: Record<ItemType, Props> = {
   shape: { shape: 'rect', fill: '#E5261C', stroke: '#FFFFFF', strokeW: 0, radius: 0, x: WIDTH / 2, y: HEIGHT / 2, w: 400, h: 400 },
   effect: { style: 'vignette', amount: 0.6 },
 };
-export const CAPTION_STYLE: Props = { style: 'bold', x: SAFE_CX, y: 1215, scale: 1, size: 88, color: '#FFFFFF', names: true, upper: true };
+export const CAPTION_STYLE: Props = { style: 'tlis', x: SAFE_CX, y: 1480, scale: 1, size: 80, color: '#FFFFFF', names: false, upper: true };
 
 export const newItem = (type: ItemType, start: number, end: number, p: Props = {}): Item => ({ id: uid(), type, start: Math.round(start), end: Math.round(end), p: { ...DEFAULTS[type], ...p } });
 export const newTrack = (name: string, items: Item[] = []): Track => ({ id: uid(), name, kind: 'items', p: {}, items });
@@ -151,15 +151,20 @@ const one = (type: ItemType, dur: number, p: Props = {}, name?: string) => newTr
 export const watermarkTrack = (dur: number, dark = false) =>
   one('image', dur, { asset: dark ? 'tlis:watermark-dark' : 'tlis:watermark', name: 'TLIS watermark', fit: 'cover', x: WIDTH / 2, y: HEIGHT / 2, w: WIDTH, h: HEIGHT }, 'Watermark');
 
+/** The TLIS logo animation over the last half second of every reel. */
+export const OUTRO_MS = 480;
+export const outroTrack = (dur: number) =>
+  newTrack('Outro', [newItem('video', Math.max(0, dur - OUTRO_MS), dur, { asset: 'tlis:outro', name: 'TLIS outro', fit: 'cover', x: WIDTH / 2, y: HEIGHT / 2, w: WIDTH, h: HEIGHT, from: 0, volume: 1 })]);
+
 export interface Preset { id: string; name: string; hint: string; tracks: (dur: number) => Track[] }
 export const PRESETS: Preset[] = [
   {
     id: 'eter', name: 'Éter', hint: 'Červené svetlo, kruh zvuku okolo loga',
-    tracks: (d) => [one('background', d, { style: 'eter' }), one('visualizer', d, { style: 'ring', y: 770, color: '#FFFFFF' }), one('header', d, { tile: 'dark' }), captionsTrack(), one('progress', d), watermarkTrack(d)],
+    tracks: (d) => [one('background', d, { style: 'eter' }), one('visualizer', d, { style: 'ring', y: 770, color: '#FFFFFF' }), one('header', d, { tile: 'dark' }), captionsTrack(), one('progress', d), watermarkTrack(d), outroTrack(d)],
   },
   {
     id: 'vlna', name: 'Vlna', hint: 'Čierna, stena červených pruhov',
-    tracks: (d) => [one('background', d, { style: 'vlna' }), one('visualizer', d, { style: 'bars', y: 760 }), one('header', d), captionsTrack({ style: 'reveal', size: 112 }), one('progress', d, { color: '#E5261C' }), watermarkTrack(d)],
+    tracks: (d) => [one('background', d, { style: 'vlna' }), one('visualizer', d, { style: 'bars', y: 760 }), one('header', d), captionsTrack(), one('progress', d, { color: '#E5261C' }), watermarkTrack(d), outroTrack(d)],
   },
   {
     id: 'citat', name: 'Citát', hint: 'Papier, slovo zvýraznené fixkou',
@@ -171,6 +176,7 @@ export const PRESETS: Preset[] = [
       one('visualizer', d, { style: 'line', y: 1348, color: '#96120F' }),
       one('progress', d, { color: '#96120F', ink: '#171717' }),
       watermarkTrack(d, true),
+      outroTrack(d),
     ],
   },
 ];
