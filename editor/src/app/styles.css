@@ -204,7 +204,7 @@ textarea.field { resize: none; line-height: 1.4; display: block; }
 /* ---------- player ---------- */
 .player { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--g950); }
 .stage-wrap { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 12px; container-type: size; }
-.stage { position: relative; flex: 0 0 auto; height: min(100cqh, 100cqw * 16 / 9); aspect-ratio: 9 / 16; background: #000; border-radius: 8px; overflow: hidden; box-shadow: 0 10px 40px rgb(0 0 0 / .55); cursor: pointer; }
+.stage { position: relative; flex: 0 0 auto; height: min(100cqh, 100cqw * 16 / 9); aspect-ratio: 9 / 16; background: #000; border-radius: 8px; box-shadow: 0 10px 40px rgb(0 0 0 / .55); cursor: pointer; }
 .player-bar { flex: 0 0 44px; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px; padding: 0 12px; border-top: 1px solid var(--line); background: var(--g900); }
 .player-bar .time { color: #fff; }
 .player-right { display: flex; justify-content: flex-end; gap: 6px; }
@@ -351,7 +351,7 @@ textarea.field { resize: none; line-height: 1.4; display: block; }
 .stage { cursor: default; }
 .stage-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; color: var(--g400); font-weight: 600; pointer-events: none; text-align: center; padding: 16px; }
 .stage-empty span { font-weight: 400; font-size: 12px; color: var(--g500); }
-.edit { position: absolute; inset: 0; overflow: hidden; }
+.edit { position: absolute; inset: 0; } /* not clipped: the dots of a full-frame item sit on the edge */
 .frame { position: absolute; border: 1.5px solid #fff; box-shadow: 0 0 0 1px rgb(0 0 0 / .55), inset 0 0 0 1px rgb(0 0 0 / .35); cursor: move; touch-action: none; }
 .dot { position: absolute; width: 11px; height: 11px; border-radius: 6px; background: #fff; border: 2px solid var(--red); box-shadow: 0 1px 4px rgb(0 0 0 / .6); touch-action: none; }
 .dot.tl { left: -6px; top: -6px; cursor: nwse-resize; } .dot.br { right: -6px; bottom: -6px; cursor: nwse-resize; }

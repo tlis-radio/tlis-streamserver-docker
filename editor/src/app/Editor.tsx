@@ -963,7 +963,7 @@ export function Loaded({ project, me, onBack, onOpen }: { project: Project; me: 
           <div className="stage-wrap">
             <div className="stage" ref={stage}>
               <Player ref={player} component={Clip} inputProps={inputProps} durationInFrames={frames} fps={FPS} compositionWidth={WIDTH} compositionHeight={HEIGHT}
-                style={{ width: '100%', height: '100%' }} acknowledgeRemotionLicense spaceKeyToPlayOrPause={false} clickToPlay={false} doubleClickToFullscreen={false} />
+                style={{ width: '100%', height: '100%', borderRadius: 8, overflow: 'hidden' }} acknowledgeRemotionLicense spaceKeyToPlayOrPause={false} clickToPlay={false} doubleClickToFullscreen={false} />
               {!doc.tracks.length && <div className="stage-empty">Prázdny projekt</div>}
               <StageEdit scale={scale} box={target ? boxOf(target.kind, target.p) : null} rot={typeof target?.p.rot === 'number' ? target.p.rot : 0} onPickAt={pickAt}
                 onMark={() => { mark(); startP.current = target?.p ?? {}; }}

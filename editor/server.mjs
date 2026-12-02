@@ -22,6 +22,7 @@ const CURATOR = (process.env.CURATOR_URL ?? 'http://scheduler:3000').replace(/\/
 const WORKER_TOKEN = process.env.WORKER_TOKEN ?? process.env.SCHEDULER_TOKEN ?? '';
 const CACHE = process.env.CACHE_DIR ?? path.resolve('cache');
 const CONCURRENCY = Math.max(1, Number(process.env.RENDER_CONCURRENCY ?? 2));
+const VIDEO_CACHE = Math.max(64, Number(process.env.RENDER_VIDEO_CACHE_MB ?? 400)) * 1024 * 1024;
 const KEEP_EPISODES = Math.max(1, Number(process.env.KEEP_EPISODES ?? 4)); // whole episodes kept on disk (100+ MB each)
 const KEEP_HOURS = Number(process.env.KEEP_HOURS ?? 48); // cut parts and finished videos
 const MAX_MS = 125_000; // two minutes and a little slack
@@ -239,6 +240,8 @@ async function runNext() {
     const custom = video && opts.codec !== 'prores' && opts.quality === 'custom';
     await renderMedia({
       composition, serveUrl: BUNDLE, codec: opts.codec, inputProps, outputLocation: job.file, concurrency: CONCURRENCY,
+      // stock videos are often 4K: the compositor's frame cache would grow until the container (3 GB) kills it
+      offthreadVideoCacheSizeInBytes: VIDEO_CACHE, offthreadVideoThreads: 1,
       ...(video ? { scale: RES[opts.res] } : {}),
       ...(frameRange && frameRange[1] > frameRange[0] ? { frameRange } : {}),
       ...(video && opts.codec !== 'prores' ? (custom ? { videoBitrate: `${opts.mbps}M` } : { crf: CRF[opts.codec][opts.quality] }) : {}),
