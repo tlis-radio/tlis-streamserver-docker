@@ -26,7 +26,7 @@ engine; the curator decides *what* and *when*.
 
 ## How it decides
 
-- **Segment** = named set of songs + its own jingles, *jingle every N songs*, optional *start* and *end* jingle.
+- **Segment** (*Blok* in the UI) = named set of songs + its own jingles, *jingle every N songs*, optional *start* and *end* jingle.
 - **Zostava** = a segment whose **slots** play in a fixed order: *N songs (or a jingle) from a segment* (that
   segment's shuffle) or *one fixed file*. E.g. 1 from Novinky, 1 from Ado mix, a jingle, the news, repeat. After the
   last slot it either *starts over* (and continues where it stopped in its next block) or *stops* (plays once per
@@ -47,6 +47,13 @@ engine; the curator decides *what* and *when*.
   its **start jingle**.
 - **Shuffle**: never-played tracks first, otherwise a random pick from the least recently played half
   (picking strictly the oldest would freeze one shuffle into a fixed order).
+- **Explicit** tracks play only 22:00–06:00 (`lib/explicit.ts`), everywhere: shuffle, Zostava, single files.
+- **Linked folders** (`segment_folders`): every track in the folder is in the segment; synced after each library change.
+- **Age rule**: songs leave a segment `expireDays` after they were added, out or into `expireTo` (checked every minute,
+  log in `segment_expired`).
+- **Teasers** (per mountpoint): jingle + ad between two songs, at most once per `everyMin`, until the end date. Never
+  around a single file or inside a play-once Zostava.
+- **Live sync**: `/api/events` tells open screens which part changed (`lib/changes.ts`, `ui/live.ts`).
 - Liquidsoap asks one item ahead; the curator estimates when that item starts from the previous item's
   duration, and liquidsoap reports the real start (`on_track`).
 
@@ -58,7 +65,7 @@ Mountpoints live in the database (`streams`): each one is an Icecast mount `/<na
 are gone. Managers create/delete mountpoints on the *Mountpointy* screen; liquidsoap polls
 `/api/liquidsoap/streams` every 30 s and starts/stops an output per extra mountpoint, no restart needed.
 
-UI structure: *Mountpointy › <mountpoint> › Kalendár | Segmenty*, plus *Knižnica*, *Poslucháči*, *Agenti (MCP)*,
+UI structure: *Mountpointy › <mountpoint> › Kalendár | Bloky | Teasery*, plus *Knižnica*, *Poslucháči*, *Agenti (MCP)*,
 *Nastavenia*. The location is in the URL hash (`#/m/tlis/calendar`).
 
 ## Library

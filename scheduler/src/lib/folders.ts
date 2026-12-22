@@ -1,6 +1,6 @@
 // Virtual library folders + tags. Folders are shared: anyone with access can create them and put their tracks in;
 // renaming/deleting a folder needs "manage all" or being its creator.
-import { eq, like, or } from 'drizzle-orm';
+import { and, eq, like, or } from 'drizzle-orm';
 import { db, schema } from '@/db';
 import { HttpError, canEdit, type User } from './auth';
 
@@ -80,6 +80,13 @@ export function renameFolder(u: User, fromRaw: unknown, toRaw: unknown) {
       tx.delete(schema.folders).where(eq(schema.folders.path, f.path)).run();
       tx.insert(schema.folders).values({ ...f, path: rebase(f.path, from, to) }).onConflictDoNothing().run();
     }
+    // segments linked to the folder (or one inside it) follow it
+    const sf = schema.segmentFolders;
+    for (const l of tx.select().from(sf).all()) {
+      if (l.folder !== from && !l.folder.startsWith(`${from}/`)) continue;
+      tx.delete(sf).where(and(eq(sf.segmentId, l.segmentId), eq(sf.folder, l.folder), eq(sf.role, l.role))).run();
+      tx.insert(sf).values({ ...l, folder: rebase(l.folder, from, to) }).onConflictDoNothing().run();
+    }
   });
   createFolder(u, to); // make sure the parents exist
   return to;
@@ -92,4 +99,5 @@ export function deleteFolder(u: User, pathRaw: unknown) {
   const d = db();
   if (d.select({ id: schema.tracks.id }).from(schema.tracks).where(under(path)).get()) throw new HttpError(400, 'Priečinok nie je prázdny. Najprv presuň alebo zmaž skladby.');
   d.delete(schema.folders).where(underF(path)).run();
+  d.delete(schema.segmentFolders).where(or(eq(schema.segmentFolders.folder, path), like(schema.segmentFolders.folder, `${path}/%`))).run();
 }

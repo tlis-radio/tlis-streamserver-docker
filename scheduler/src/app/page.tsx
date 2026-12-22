@@ -1,15 +1,16 @@
 'use client';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import { faCalendarDays, faLayerGroup, faRightFromBracket, faBars, faXmark } from '@fortawesome/free-solid-svg-icons';
+import { faBullhorn, faCalendarDays, faLayerGroup, faRightFromBracket, faBars, faXmark } from '@fortawesome/free-solid-svg-icons';
 import { api, login, tokens, type Me, type StreamInfo } from '@/ui/api';
-import { NavContext, ROLES, VIEWS, formatHash, initialRole, menuOf, otherViews, parseHash, roleOf, saveRole, type Nav, type Role, type Route, type View } from '@/ui/nav';
+import { NavContext, ROLES, VIEWS, formatHash, initialRole, isStreamView, menuOf, otherViews, parseHash, roleOf, saveRole, type Nav, type Role, type Route, type View } from '@/ui/nav';
 import { NavIcon, cx } from '@/ui/kit';
 import { setCmsUrl } from '@/ui/cms/client';
 import StudioView from '@/ui/StudioView';
 import MountsView from '@/ui/MountsView';
 import CalendarView from '@/ui/CalendarView';
 import SegmentsView from '@/ui/SegmentsView';
+import TeasersView from '@/ui/TeasersView';
 import LibraryView from '@/ui/LibraryView';
 import SettingsView from '@/ui/SettingsView';
 import ListenersView from '@/ui/ListenersView';
@@ -75,7 +76,7 @@ export default function Page() {
 
   // a per-mountpoint view needs a mountpoint; fall back to the main one
   const stream = route.stream && streams.some((s) => s.name === route.stream) ? route.stream : streams[0]?.name;
-  const r: Route = route.view === 'calendar' || route.view === 'segments' ? { ...route, stream } : route;
+  const r: Route = isStreamView(route.view) ? { ...route, stream } : route;
   const here = menuOf(r.view);
   const pickRole = (id: Role) => { setRole(id); saveRole(id); nav!.go({ view: roleOf(id).views[0] }); };
   const sub = (active: boolean) => `w-full flex items-center gap-2 pl-2.5 pr-2 py-1 rounded-md text-xs transition ${active ? 'text-white bg-gray-800/70' : 'text-gray-400 hover:text-white hover:bg-gray-800/50'}`;
@@ -91,7 +92,7 @@ export default function Page() {
         {v === 'mounts' && (
           <div className="ml-[18px] pl-2 border-l border-gray-800 space-y-0.5 my-0.5">
             {streams.map((s) => {
-              const open = (r.view === 'calendar' || r.view === 'segments') && r.stream === s.name;
+              const open = isStreamView(r.view) && r.stream === s.name;
               return (
                 <div key={s.name}>
                   <button className={`${sub(false)} ${open ? '!text-white' : ''}`} onClick={() => nav!.go({ view: 'calendar', stream: s.name })}>
@@ -104,7 +105,10 @@ export default function Page() {
                         <FontAwesomeIcon icon={faCalendarDays} className="w-3 text-[11px]" />Kalendár
                       </button>
                       <button className={sub(r.view === 'segments')} onClick={() => nav!.go({ view: 'segments', stream: s.name })}>
-                        <FontAwesomeIcon icon={faLayerGroup} className="w-3 text-[11px]" />Segmenty
+                        <FontAwesomeIcon icon={faLayerGroup} className="w-3 text-[11px]" />Bloky
+                      </button>
+                      <button className={sub(r.view === 'teasers')} onClick={() => nav!.go({ view: 'teasers', stream: s.name })}>
+                        <FontAwesomeIcon icon={faBullhorn} className="w-3 text-[11px]" />Teasery
                       </button>
                     </div>
                   )}
@@ -185,6 +189,7 @@ export default function Page() {
           {r.view === 'mounts' && <MountsView />}
           {r.view === 'calendar' && stream && <CalendarView key={stream} />}
           {r.view === 'segments' && stream && <SegmentsView key={stream} />}
+          {r.view === 'teasers' && stream && <TeasersView key={stream} />}
           {r.view === 'library' && <LibraryView me={me} />}
           {r.view === 'replay' && <ReplayView />}
           {r.view === 'listeners' && <ListenersView me={me} />}
@@ -240,6 +245,7 @@ function Login({ onDone }: { onDone: () => void }) {
         {err && <div className="rounded-md bg-red-900/50 p-4"><p className="text-sm text-red-200">{err}</p></div>}
         <button type="submit" disabled={busy} className="btn-primary w-full">{busy ? 'Prihlasujem…' : 'Prihlásiť sa'}</button>
       </form>
+      <p className="text-sm text-gray-400 mt-4">Ak si zabudol login, napíš Žltému.</p>
     </LoginFrame>
   );
 }

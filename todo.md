@@ -1,42 +1,41 @@
 # Curator todo
 
 From the meeting notes, 2026-12-22. Status: waiting / doing / done / deferred.
-Everything starts as waiting; each point is decided with kordo one by one before it is built.
 
 ## Big
 
-| # | Feature | What was asked | Already there | Status |
-|---|---|---|---|---|
-| 1 | Songs leave a segment by age | A segment has 0 or 1 rule: N days after a song was added to it, remove it (or move it to another segment). Log of what was removed / moved. In production only Novinky uses it, and it only removes. | Nothing. The date a song was added to a segment is not stored yet. | waiting |
-| 2 | Folder linked to a segment | Every song in the folder plays in the segment; adding / removing a file syncs by itself. Used for the rotation by person: Novinky, Ado, Multivitamin, Rasto, Peterson, Tlisáci, 90te roky. | Songs are added to segments by hand. A Zostava can already take turns between segments. | waiting |
-| 3 | Event teasers | Ads for events with an end date, played at any time together with a jingle. | Rules can expire, but nothing can be mixed into whatever segment is on air. | waiting |
-| 4 | Live sync | Several people work in the calendar, library and segments at once and see each other's changes (sockets). | Nothing, these screens load once. | waiting |
+| # | Feature | How it works | Status |
+|---|---|---|---|
+| 1 | Songs leave a blok by age | Setting in the blok: N days after a song was added it goes out, or moves to another blok. Red countdown + date on every song, list of what left ("Vypadnuté") with a way back. | done |
+| 2 | Folder linked to a blok | The folder is a row in the blok's song list; files added to / removed from it sync by themselves. | done |
+| 3 | Event teasers | Own page per mountpoint: jingle + ad between songs, at most once per N minutes, until the end date. | done |
+| 4 | Live sync | Library, bloky, calendar and teasers update by themselves when someone else changes them. Unsaved edits in an open blok are kept. | done |
 
 ## Small
 
-| # | Feature | What was asked | Already there | Status |
-|---|---|---|---|---|
-| 5 | Duplicates on upload (high priority) | Match artist + title on upload and show which segments the song is in. Hide the FALLBACK ones, Pumptracks may show; preferably a toggle per segment. | Nothing | waiting |
-| 6 | Explicit tag | Explicit songs play only after 22:00. | Free tags exist, the picker ignores them. | waiting |
-| 7 | Library filters | By who uploaded it (main one), plus more advanced filters. | Search, kind, genre, tag. The uploader is already in the data. | waiting |
-| 8 | Move folders | Move a folder into another one. | The server can do it; dragging works only for songs. | waiting |
-| 9 | Song info on the website | Who added the song and whose segment it is. | The public API sends only the segment name. Needs a cms-web change too. | waiting |
-| 10 | Rename segments | "Blok" or "Rotácia" instead of "Segment". | - | waiting |
-| 11 | Login page | Plain text, no link: "Ak si zabudol login, napíš Žltému." | Nothing | waiting |
-| 12 | Percentage split | Segments that overlap share the air by a ratio, also with Novinky and at equal priority. Priorities stay. Not now, only a note. | At equal priority the newer rule wins. | waiting |
+| # | Feature | How it works | Status |
+|---|---|---|---|
+| 5 | Duplicates on upload (high priority) | Match artist + title: "this exists", close matches: "Did you mean". Show which bloky the song is in, hide the FALLBACK ones, Pumptracks may show; preferably a toggle per blok. | waiting, go through it with kordo |
+| 6 | Explicit songs | true/false per song, hard rule: plays only 22:00–06:00. | done |
+| 7 | Library filters | Who added it, blok, explicit, length, added, played. | done |
+| 8 | Move folders | Drag a folder onto another one. | done |
+| 9 | Song info on the website | Who added the song and whose blok it is. The curator sends it; the player shows it on the cms-web branch `feat/curator-now-playing`, not deployed. | doing |
+| 10 | Segment → Blok | In all texts. | done |
+| 11 | Login page | "Ak si zabudol login, napíš Žltému." | done |
+| 12 | Percentage split | Bloky that overlap share the air by a ratio, also with Novinky and at equal priority. Priorities stay. | waiting, go through it with kordo |
 
 ## Bug
 
 | # | Problem | Cause | Status |
 |---|---|---|---|
-| 13 | The 4:20 jingle never played | On Tue, Sat and Sun, Ranný chill (priority 5) covers 4:20 and beats the 420 rule (priority 2). It needs 6 or more. Also, the playing song always finishes, so a song longer than the 5 min window can skip it. | waiting |
+| 13 | The 4:20 jingle never played | Test at 16:30 with priority 6 played. The nightly rule still has priority 2 and loses to Ranný chill (5) on Tue, Sat and Sun: it needs 6 or more. | doing |
 
 ## Open questions
 
-- 6: until what time in the morning may explicit songs play?
-- 10: Blok or Rotácia?
+- 6: is 06:00 the right morning end for explicit songs?
 - Phil: "nech si vieme dávať veci do prdele": what exactly is meant?
 
 ## Answered
 
-- Do songs play to the end? Yes. Only a single file set to start exactly on time cuts the playing song.
+- Do songs play to the end? Yes. Only a single file set to start exactly on time cuts the playing song, and an
+  explicit song that would still play outside its hours is skipped.

@@ -46,7 +46,7 @@ export default function RuleDrawer({ rule, init, segments, lockSegment, stream, 
   const end = hhmm((parseHhmm(f.start) + f.lengthMin) % 1440);
 
   const save = async () => {
-    if (f.segmentId == null) return setErr('Vyber segment.');
+    if (f.segmentId == null) return setErr('Vyber blok.');
     setBusy(true);
     try {
       await api(rule ? `/api/rules/${rule.id}` : '/api/rules', { method: rule ? 'PUT' : 'POST', json: formToBody(f, seg?.name) });
@@ -55,12 +55,12 @@ export default function RuleDrawer({ rule, init, segments, lockSegment, stream, 
     } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
   };
   const remove = async () => {
-    if (!rule || !await confirmDialog({ title: `Zmazať pravidlo „${rule.name}“?`, text: 'Segment v tomto čase prestane hrať. Segment samotný ostane.', danger: true })) return;
+    if (!rule || !await confirmDialog({ title: `Zmazať pravidlo „${rule.name}“?`, text: 'Blok v tomto čase prestane hrať. Blok samotný ostane.', danger: true })) return;
     try { await api(`/api/rules/${rule.id}`, { method: 'DELETE' }); toast('Pravidlo zmazané.'); onSaved(); onClose(); } catch (e) { setErr((e as Error).message); }
   };
 
   return (
-    <Drawer width={440} onClose={onClose} title={rule ? 'Upraviť pravidlo' : 'Nové pravidlo'} subtitle={`kedy segment hrá na /${f.stream}.mp3`}
+    <Drawer width={440} onClose={onClose} title={rule ? 'Upraviť pravidlo' : 'Nové pravidlo'} subtitle={`kedy blok hrá na /${f.stream}.mp3`}
       icon={<span className="w-3 h-8 rounded-sm flex-shrink-0" style={{ background: seg?.color ?? '#4b5563' }} />}
       footer={<>
         <button className="btn-primary py-1.5 text-xs" disabled={busy} onClick={save}>{rule ? 'Uložiť' : 'Pridať pravidlo'}</button>
@@ -70,10 +70,10 @@ export default function RuleDrawer({ rule, init, segments, lockSegment, stream, 
       </>}>
       <div className="space-y-4">
         {!lockSegment && (
-          <Field label="Segment">
-            <Select value={f.segmentId} placeholder="Vybrať segment…" disabled={!!rule} onChange={(v) => up({ segmentId: v })}
+          <Field label="Blok">
+            <Select value={f.segmentId} placeholder="Vybrať blok…" disabled={!!rule} onChange={(v) => up({ segmentId: v })}
               options={(rule ? segments : mine).map((s) => ({ value: s.id, text: s.name, hint: s.orderMode === 'sequence' ? `zostava · ${s.slots.length} slotov` : `${s.songIds.length} skladieb`, label: <span className="flex items-center gap-2"><span className="w-2.5 h-2.5 rounded-sm" style={{ background: s.color }} />{s.name}</span> }))} />
-            {!rule && !mine.length && <span className="text-xs text-gray-500">Nemáš žiadny vlastný segment. Vytvor ho v Segmentoch.</span>}
+            {!rule && !mine.length && <span className="text-xs text-gray-500">Nemáš žiadny vlastný blok. Vytvor ho v Blokoch.</span>}
           </Field>
         )}
         <Field label="Názov pravidla">

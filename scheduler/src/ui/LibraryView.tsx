@@ -5,16 +5,21 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import {
-  faUpload, faTrash, faFolder, faFolderOpen, faFolderPlus, faPen, faXmark, faTags, faChevronRight, faChevronDown, faMusic, faBell, faGuitar, faHashtag, faLayerGroup,
+  faUpload, faTrash, faFolder, faFolderOpen, faFolderPlus, faPen, faXmark, faTags, faChevronRight, faChevronDown, faMusic, faBell, faGuitar, faHashtag, faLayerGroup, faUser, faFilter, faClock, faCalendarDay, faTowerBroadcast,
 } from '@fortawesome/free-solid-svg-icons';
-import { api, dur, type Folder, type Me, type Track } from './api';
+import { api, dur, type Folder, type Me, type Segment, type Track } from './api';
 import { FilterBar, type Crumb } from './kit';
+import { useLive } from './live';
 import { DropTarget, DropZone, UploadProgress, usePreventWindowDrop, useUploader } from './upload';
 import { PlayButton, PreviewBar } from './preview';
-import { Checkbox, ChipPicker, Drawer, Field, KindIcon, SearchBox, LIBRARY_KINDS, Segmented, Select, TRACK_KINDS, isMedia, kindInfo, type ChipState } from './controls';
+import { EXPLICIT_HOURS } from '@/lib/explicit';
+import { Checkbox, ChipPicker, Drawer, ExplicitMark, Field, KindIcon, TrackTitle, SearchBox, LIBRARY_KINDS, Segmented, Select, TRACK_KINDS, isMedia, kindInfo, type ChipState } from './controls';
 import { confirmDialog, promptDialog, toast } from './dialogs';
 
 const DRAG = 'application/x-tlis-tracks';
+const DRAG_FOLDER = 'application/x-tlis-folder';
+let draggedFolder: string | null = null; // dataTransfer cannot be read during dragover
+const canMoveTo = (from: string | null, to: string) => !!from && from !== to && parent(from) !== to && !to.startsWith(`${from}/`);
 const parent = (p: string) => p.split('/').slice(0, -1).join('/');
 const base = (p: string) => p.split('/').pop() ?? p;
 const join = (a: string, b: string) => [a, b].filter(Boolean).join('/');
@@ -28,6 +33,9 @@ export default function LibraryView({ me }: { me: Me }) {
   const [q, setQ] = useState('');
   const [genre, setGenre] = useState('');
   const [tag, setTag] = useState('');
+  const [more, setMore] = useState<Filters>(NO_FILTERS);
+  const [segs, setSegs] = useState<Segment[]>([]);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [sel, setSel] = useState<Set<number>>(new Set());
   const [edit, setEdit] = useState<number[] | null>(null); // track ids open in the drawer
   const up = useUploader();
@@ -35,22 +43,27 @@ export default function LibraryView({ me }: { me: Me }) {
 
   const load = useCallback(async () => {
     try {
-      const [t, f] = await Promise.all([api<Track[]>('/api/tracks?all=1'), api<Folder[]>('/api/folders')]);
-      setTracks(t); setFolders(f);
+      const [t, f, s] = await Promise.all([api<Track[]>('/api/tracks?all=1'), api<Folder[]>('/api/folders'), api<Segment[]>('/api/segments')]);
+      setTracks(t); setFolders(f); setSegs(s.filter((x) => x.kind === 'playlist' && x.orderMode === 'shuffle'));
     } catch (e) { toast((e as Error).message, 'err'); }
   }, []);
   useEffect(() => { load(); }, [load]);
+  useLive(['library', 'segments'], load);
   useEffect(() => setSel(new Set()), [dir]);
 
   const genres = useMemo(() => [...new Set(tracks.flatMap((t) => t.genres))].sort((a, b) => a.localeCompare(b)), [tracks]);
   const allTags = useMemo(() => [...new Set(tracks.flatMap((t) => t.tags))].sort(), [tracks]);
-  const searching = !!(q || genre || tag);
-  const clear = () => { setQ(''); setGenre(''); setTag(''); };
+  const people = useMemo(() => [...new Map(tracks.filter((t) => t.uploadedBy).map((t) => [t.uploadedBy!, t.uploaderName ?? '?']))].sort((a, b) => a[1].localeCompare(b[1])), [tracks]);
+  const inSegs = useMemo(() => new Map(segs.map((s) => [s.id, new Set([...s.songIds, ...s.jingleIds])])), [segs]);
+  const filtersOn = Object.values(more).filter(Boolean).length;
+  const searching = !!(q || genre || tag || filtersOn);
+  const clear = () => { setQ(''); setGenre(''); setTag(''); setMore(NO_FILTERS); };
+  const up1 = (p: Partial<Filters>) => setMore((m) => ({ ...m, ...p }));
   const f = q.toLowerCase();
   const shown = tracks.filter((t) => (kind === 'all' || t.kind === kind)
     && (searching ? true : t.folder === dir)
     && (!f || `${t.title} ${t.artist ?? ''} ${t.folder}`.toLowerCase().includes(f))
-    && (!genre || t.genres.includes(genre)) && (!tag || t.tags.includes(tag)));
+    && (!genre || t.genres.includes(genre)) && (!tag || t.tags.includes(tag)) && passes(t, more, inSegs));
   // songs first, then jingles, recordings, pictures, videos: kinds never mix in one run of rows
   const groups = LIBRARY_KINDS.map((k) => ({ kind: k.value, list: shown.filter((t) => t.kind === k.value) })).filter((g) => g.list.length);
   const subfolders = searching ? [] : folders.filter((x) => parent(x.path) === dir && x.path !== '');
@@ -60,6 +73,14 @@ export default function LibraryView({ me }: { me: Me }) {
   const bulk = (body: Record<string, unknown>, ok?: string) => run(api('/api/tracks/bulk', { method: 'POST', json: { ids: [...sel], ...body } }).then(() => setSel(new Set())), ok);
   const move = (ids: number[], folder: string) => run(api('/api/tracks/bulk', { method: 'POST', json: { ids, folder } }), `Presunuté do „${folder || 'Knižnica'}“.`);
   const upload = async (files: File[]) => { if (files.length) { await up.upload(files, kind === 'all' ? 'song' : kind, dir); load(); } };
+  const moveFolder = async (from: string, to: string) => {
+    if (!canMoveTo(from, to)) return;
+    const target = join(to, base(from));
+    if (folders.some((x) => x.path === target) && !await confirmDialog({ title: `V „${to || 'Knižnica'}“ už je priečinok „${base(from)}“`, text: 'Obsah oboch sa spojí do jedného.', confirmLabel: 'Spojiť' })) return;
+    await run(api('/api/folders', { method: 'PATCH', json: { from, to: target } }), `Priečinok je v „${to || 'Knižnica'}“.`);
+    if (dir === from || dir.startsWith(`${from}/`)) setDir(target + dir.slice(from.length));
+  };
+  const canFolder = (x?: Folder) => !!x && (me.manageAll || x.createdBy === me.id);
   const newFolder = async () => {
     const n = await promptDialog({ title: 'Nový priečinok', text: `Vznikne v „${dir || 'Knižnica'}“.`, label: 'Názov', confirmLabel: 'Vytvoriť' });
     if (n?.trim()) run(api('/api/folders', { method: 'POST', json: { path: join(dir, n) } }));
@@ -72,10 +93,10 @@ export default function LibraryView({ me }: { me: Me }) {
     if (await confirmDialog({ title: `Zmazať priečinok „${path}“?`, text: 'Priečinok je prázdny, nič iné sa nestratí.', danger: true })) run(api(`/api/folders?path=${encodeURIComponent(path)}`, { method: 'DELETE' }));
   };
   const deleteTrack = async (t: Track) => {
-    if (await confirmDialog({ title: `Zmazať „${t.title}“?`, text: 'Zmizne aj zo všetkých segmentov. Nedá sa to vrátiť.', danger: true })) run(api(`/api/tracks/${t.id}`, { method: 'DELETE' }), 'Zmazané.');
+    if (await confirmDialog({ title: `Zmazať „${t.title}“?`, text: 'Zmizne aj zo všetkých blokov. Nedá sa to vrátiť.', danger: true })) run(api(`/api/tracks/${t.id}`, { method: 'DELETE' }), 'Zmazané.');
   };
   const deleteSel = async () => {
-    if (await confirmDialog({ title: `Zmazať ${sel.size} vybraných?`, text: 'Zmiznú aj zo všetkých segmentov. Nedá sa to vrátiť.', danger: true })) bulk({ delete: true }, 'Zmazané.');
+    if (await confirmDialog({ title: `Zmazať ${sel.size} vybraných?`, text: 'Zmiznú aj zo všetkých blokov. Nedá sa to vrátiť.', danger: true })) bulk({ delete: true }, 'Zmazané.');
   };
 
   const crumbs: Crumb[] = [{ label: 'Knižnica', go: () => setDir('') }, ...(dir ? dir.split('/').map((p, i, a) => ({ label: p, go: () => setDir(a.slice(0, i + 1).join('/')) })) : [])];
@@ -96,7 +117,7 @@ export default function LibraryView({ me }: { me: Me }) {
 
       <div className="page-pad grid grid-cols-1 lg:grid-cols-[220px_minmax(0,1fr)] gap-3 items-start">
         <div className="card card-tile p-2 lg:sticky lg:top-[57px] lg:max-h-[calc(100vh-70px)] overflow-auto">
-          <Tree folders={folders} dir={searching ? null : dir} open={(p) => { clear(); setDir(p); }} onDropTracks={move} total={tracks.length} />
+          <Tree folders={folders} dir={searching ? null : dir} open={(p) => { clear(); setDir(p); }} onDropTracks={move} onDropFolder={moveFolder} canFolder={canFolder} total={tracks.length} />
         </div>
 
         <div className="space-y-3 min-w-0 pb-16">
@@ -107,15 +128,32 @@ export default function LibraryView({ me }: { me: Me }) {
               options={[{ value: '', label: 'Všetky žánre' }, ...genres.map((g) => ({ value: g, label: g }))]} />
             <Select small icon={faHashtag} className="w-44 bg-gray-800 border-gray-800" value={tag} onChange={setTag}
               options={[{ value: '', label: 'Všetky tagy' }, ...allTags.map((g) => ({ value: g, label: `#${g}` }))]} />
+            <Select small icon={faUser} className="w-44 bg-gray-800 border-gray-800" value={more.who} onChange={(v) => up1({ who: v })}
+              options={[{ value: '', label: 'Pridal ktokoľvek' }, ...people.map(([id, name]) => ({ value: id, label: name }))]} />
+            <button className={`btn ${moreOpen ? 'text-white' : ''}`} onClick={() => setMoreOpen(!moreOpen)}><FontAwesomeIcon icon={faFilter} /> Viac filtrov{filtersOn - (more.who ? 1 : 0) > 0 && ` · ${filtersOn - (more.who ? 1 : 0)}`}</button>
             {searching && <button className="btn-ghost" onClick={clear}><FontAwesomeIcon icon={faXmark} /> Zrušiť filter</button>}
             {up.busy && <span className="text-xs text-gray-400 ml-auto">Nahrávam…</span>}
           </div>
+          {moreOpen && (
+            <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-2">
+              <Select small icon={faLayerGroup} className="bg-gray-800 border-gray-800" value={more.seg} onChange={(v) => up1({ seg: v })}
+                options={[{ value: '', label: 'V hocijakom bloku' }, { value: 'none', label: 'V žiadnom bloku' }, ...segs.map((s) => ({ value: String(s.id), label: s.name }))]} />
+              <Select small className="bg-gray-800 border-gray-800" value={more.explicit} onChange={(v) => up1({ explicit: v })}
+                options={[{ value: '', label: 'Explicit aj bez' }, { value: 'yes', label: 'Len explicit' }, { value: 'no', label: 'Bez explicit' }]} />
+              <Select small icon={faClock} className="bg-gray-800 border-gray-800" value={more.length} onChange={(v) => up1({ length: v })}
+                options={[{ value: '', label: 'Každá dĺžka' }, { value: '0-120', label: 'Do 2 min' }, { value: '120-300', label: '2 – 5 min' }, { value: '300-600', label: '5 – 10 min' }, { value: '600-', label: 'Nad 10 min' }]} />
+              <Select small icon={faCalendarDay} className="bg-gray-800 border-gray-800" value={more.added} onChange={(v) => up1({ added: v })}
+                options={[{ value: '', label: 'Pridané kedykoľvek' }, { value: '7', label: 'Pridané za 7 dní' }, { value: '30', label: 'Pridané za 30 dní' }, { value: '90', label: 'Pridané za 90 dní' }]} />
+              <Select small icon={faTowerBroadcast} className="bg-gray-800 border-gray-800" value={more.played} onChange={(v) => up1({ played: v })}
+                options={[{ value: '', label: 'Hralo aj nehralo' }, { value: 'never', label: 'Ešte nehralo' }, { value: '7', label: 'Hralo za 7 dní' }, { value: 'not30', label: 'Nehralo 30 dní' }]} />
+            </div>
+          )}
           <UploadProgress items={up.items} />
 
           {subfolders.length > 0 && (
             <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-2">
               {subfolders.map((x) => (
-                <FolderTile key={x.path} folder={x} canEdit={me.manageAll || x.createdBy === me.id}
+                <FolderTile key={x.path} folder={x} canEdit={canFolder(x)} onDropFolder={(from) => moveFolder(from, x.path)}
                   onOpen={() => setDir(x.path)} onRename={() => renameFolder(x.path)} onDelete={() => deleteFolder(x.path)} onDropTracks={(ids) => move(ids, x.path)} />
               ))}
             </div>
@@ -151,7 +189,7 @@ export default function LibraryView({ me }: { me: Me }) {
                             <div className="flex items-center gap-2.5">
                               <KindIcon kind={t.kind} />
                               <div className="min-w-0 flex-1">
-                                <div className="font-medium text-white truncate">{t.title}</div>
+                                <TrackTitle track={t} className="font-medium text-white" />
                                 {t.artist && <div className="text-xs text-gray-400 truncate">{t.artist}</div>}
                               </div>
                             </div>
@@ -175,7 +213,7 @@ export default function LibraryView({ me }: { me: Me }) {
             ) : searching ? <div className="empty">Nič sa nenašlo.</div>
               : <DropTarget label="Pusti sem súbory alebo klikni" hint={`nahrajú sa do „${dir || 'Knižnica'}“ · mp3, flac, ogg, opus, wav, m4a, aac`} onFiles={upload} />}
           </div>
-          <p className="text-[11px] text-gray-500">Skladby presunieš potiahnutím na priečinok vľavo alebo na dlaždicu priečinka. Súbory pustené na stránku sa nahrajú do aktuálneho priečinka.</p>
+          <p className="text-[11px] text-gray-500">Skladby aj priečinky presunieš potiahnutím na priečinok vľavo alebo na dlaždicu priečinka. Súbory pustené na stránku sa nahrajú do aktuálneho priečinka.</p>
         </div>
       </div>
 
@@ -186,7 +224,7 @@ export default function LibraryView({ me }: { me: Me }) {
             <span className="text-xs text-white font-semibold mr-2">{sel.size} vybraných</span>
             <Select small label="Presunúť do…" icon={faFolder} className="bg-gray-600 border-gray-600" onChange={(v: string) => bulk({ folder: v === '/' ? '' : v }, 'Presunuté.')}
               options={[{ value: '/', label: 'Knižnica (koreň)', icon: faFolderOpen }, ...folders.map((x) => ({ value: x.path, label: x.path, icon: faFolder }))]} />
-            <button className="btn bg-gray-600 hover:bg-gray-500" onClick={() => setEdit([...sel])}><FontAwesomeIcon icon={faTags} /> Žánre a tagy</button>
+            <button className="btn bg-gray-600 hover:bg-gray-500" onClick={() => setEdit([...sel])}><FontAwesomeIcon icon={faTags} /> Žánre, tagy, E</button>
             <Select small label="Zmeniť druh…" icon={faMusic} className="bg-gray-600 border-gray-600" onChange={(v: Track['kind']) => bulk({ kind: v }, `Zmenené na: ${kindInfo(v).plural.toLowerCase()}.`)}
               options={TRACK_KINDS.map((k) => ({ value: k.value, label: k.plural, icon: k.icon }))} />
             <span className="w-px h-5 bg-gray-500 mx-1" />
@@ -274,6 +312,8 @@ function TrackDrawer({ tracks, genres, tags, folders, onClose, onSaved }: {
   const [tg, setTg] = useState(t0);
   const [d, setD] = useState({ title: one?.title ?? '', artist: one?.artist ?? '', kind: one?.kind ?? 'song', folder: one?.folder ?? '' });
   const [busy, setBusy] = useState(false);
+  const audio = tracks.filter((t) => !isMedia(t.kind));
+  const [explicit, setExplicit] = useState<boolean | null>(() => (audio.every((t) => t.explicit) ? true : audio.some((t) => t.explicit) ? null : false)); // null = some of them
   const flip = (m: Map<string, ChipState>, set: (m: Map<string, ChipState>) => void) => (name: string) => { const n = new Map(m); n.set(name, m.get(name) === 'on' ? 'off' : 'on'); set(n); };
   const diff = (now: Map<string, ChipState>, was: Map<string, ChipState>) => ({
     add: [...now].filter(([k, v]) => v === 'on' && was.get(k) !== 'on').map(([k]) => k),
@@ -285,10 +325,10 @@ function TrackDrawer({ tracks, genres, tags, folders, onClose, onSaved }: {
     setBusy(true);
     try {
       if (one) {
-        await api(`/api/tracks/${one.id}`, { method: 'PATCH', json: { title: d.title, artist: d.artist || null, kind: d.kind, folder: d.folder, genres: on(g), tags: on(tg) } });
+        await api(`/api/tracks/${one.id}`, { method: 'PATCH', json: { title: d.title, artist: d.artist || null, kind: d.kind, folder: d.folder, genres: on(g), tags: on(tg), explicit: !!explicit } });
       } else {
         const dg = diff(g, g0), dt = diff(tg, t0);
-        await api('/api/tracks/bulk', { method: 'POST', json: { ids: tracks.map((t) => t.id), addGenres: dg.add, removeGenres: dg.remove, addTags: dt.add, removeTags: dt.remove } });
+        await api('/api/tracks/bulk', { method: 'POST', json: { ids: tracks.map((t) => t.id), addGenres: dg.add, removeGenres: dg.remove, addTags: dt.add, removeTags: dt.remove, ...(explicit !== null && { explicit }) } });
       }
       toast('Uložené.'); onSaved(); onClose();
     } catch (e) { toast((e as Error).message, 'err'); } finally { setBusy(false); }
@@ -296,7 +336,7 @@ function TrackDrawer({ tracks, genres, tags, folders, onClose, onSaved }: {
   if (!tracks.length) return null;
 
   return (
-    <Drawer onClose={onClose} width={480} title={one ? one.title : `${tracks.length} vybraných`} subtitle={one ? `${dur(one.durationSec)} · ${one.folder || 'Knižnica'}` : 'žánre a tagy pre celý výber'}
+    <Drawer onClose={onClose} width={480} title={one ? one.title : `${tracks.length} vybraných`} subtitle={one ? `${dur(one.durationSec)} · ${one.folder || 'Knižnica'}` : 'žánre, tagy a explicit pre celý výber'}
       icon={one ? <PlayButton track={one} /> : undefined}
       footer={<>
         <button className="btn-primary py-1.5 text-xs" disabled={busy} onClick={save}>Uložiť</button>
@@ -315,6 +355,10 @@ function TrackDrawer({ tracks, genres, tags, folders, onClose, onSaved }: {
             </Field>
           </div>
         </>}
+        {audio.length > 0 && (
+          <Checkbox checked={!!explicit} partial={explicit === null} onChange={setExplicit}
+            label={<span className="flex items-center gap-1.5 text-sm">Explicitná <ExplicitMark on /> <span className="text-xs text-gray-500">hrá len {EXPLICIT_HOURS}</span></span>} />
+        )}
         <Field label="Žánre">
           <ChipPicker options={[...new Set([...genres, ...g.keys()])]} stateOf={(n) => g.get(n) ?? 'off'} onToggle={flip(g, setG)} placeholder="Hľadať alebo vytvoriť žáner…" />
         </Field>
@@ -326,30 +370,59 @@ function TrackDrawer({ tracks, genres, tags, folders, onClose, onSaved }: {
   );
 }
 
-/** Accepts dragged track rows. */
-function useTrackDrop(onDropTracks: (ids: number[]) => void) {
+interface Filters { who: string; seg: string; explicit: string; length: string; added: string; played: string }
+const NO_FILTERS: Filters = { who: '', seg: '', explicit: '', length: '', added: '', played: '' };
+function passes(t: Track, f: Filters, inSegs: Map<number, Set<number>>) {
+  const ago = (ms: number | null, days: string) => ms != null && Date.now() - ms <= Number(days) * 86_400_000;
+  if (f.who && t.uploadedBy !== f.who) return false;
+  if (f.seg === 'none' ? [...inSegs.values()].some((s) => s.has(t.id)) : f.seg && !inSegs.get(Number(f.seg))?.has(t.id)) return false;
+  if (f.explicit && t.explicit !== (f.explicit === 'yes')) return false;
+  if (f.length) { const [a, b] = f.length.split('-').map(Number); if (t.durationSec < a || (b && t.durationSec >= b)) return false; }
+  if (f.added && !ago(t.createdAt, f.added)) return false;
+  if (f.played === 'never' ? t.lastPlayedAt != null : f.played === 'not30' ? ago(t.lastPlayedAt, '30') : f.played && !ago(t.lastPlayedAt, f.played)) return false;
+  return true;
+}
+
+/** Accepts dragged track rows, and a folder dragged from the tree or a tile when it may go here (`path`). */
+function useTrackDrop(path: string, onDropTracks: (ids: number[]) => void, onDropFolder: (from: string) => void) {
   const [over, setOver] = useState(false);
   return {
     over,
     props: {
-      onDragOver: (e: React.DragEvent) => { if ([...e.dataTransfer.types].includes(DRAG)) { e.preventDefault(); setOver(true); } },
+      onDragOver: (e: React.DragEvent) => {
+        const types = [...e.dataTransfer.types];
+        if (types.includes(DRAG) || (types.includes(DRAG_FOLDER) && canMoveTo(draggedFolder, path))) { e.preventDefault(); setOver(true); }
+      },
       onDragLeave: () => setOver(false),
-      onDrop: (e: React.DragEvent) => { const d = e.dataTransfer.getData(DRAG); setOver(false); if (d) { e.preventDefault(); onDropTracks(JSON.parse(d)); } },
+      onDrop: (e: React.DragEvent) => {
+        const d = e.dataTransfer.getData(DRAG), from = e.dataTransfer.getData(DRAG_FOLDER);
+        setOver(false);
+        if (d) { e.preventDefault(); onDropTracks(JSON.parse(d)); } else if (from) { e.preventDefault(); onDropFolder(from); }
+      },
     },
   };
 }
 
-function TreeNode({ path, depth, folders, dir, open, onDropTracks, total, collapsed, setCollapsed }: {
+/** Makes a folder draggable. */
+const folderDrag = (path: string, can: boolean) => (can ? {
+  draggable: true,
+  onDragStart: (e: React.DragEvent) => { e.stopPropagation(); draggedFolder = path; e.dataTransfer.setData(DRAG_FOLDER, path); e.dataTransfer.effectAllowed = 'move'; },
+  onDragEnd: () => { draggedFolder = null; },
+} : {});
+
+interface FolderDrop { onDropFolder: (from: string, to: string) => void; canFolder: (x?: Folder) => boolean }
+
+function TreeNode({ path, depth, folders, dir, open, onDropTracks, onDropFolder, canFolder, total, collapsed, setCollapsed }: FolderDrop & {
   path: string; depth: number; folders: Folder[]; dir: string | null; open: (p: string) => void; onDropTracks: (ids: number[], folder: string) => void; total: number;
   collapsed: Set<string>; setCollapsed: (s: Set<string>) => void;
 }) {
   const f = folders.find((x) => x.path === path);
   const children = folders.filter((x) => parent(x.path) === path && x.path !== '');
   const isOpen = !collapsed.has(path);
-  const drop = useTrackDrop((ids) => onDropTracks(ids, path));
+  const drop = useTrackDrop(path, (ids) => onDropTracks(ids, path), (from) => onDropFolder(from, path));
   return (
     <div>
-      <div {...drop.props} className={`flex items-center gap-1.5 pr-2 py-1.5 rounded-md text-sm cursor-pointer transition ${dir === path ? 'bg-gray-700 text-white' : 'text-gray-300 hover:bg-gray-700/60'} ${drop.over ? 'ring-1 ring-red-500 bg-red-500/10' : ''}`}
+      <div {...drop.props} {...folderDrag(path, !!path && canFolder(f))} className={`flex items-center gap-1.5 pr-2 py-1.5 rounded-md text-sm cursor-pointer transition ${dir === path ? 'bg-gray-700 text-white' : 'text-gray-300 hover:bg-gray-700/60'} ${drop.over ? 'ring-1 ring-red-500 bg-red-500/10' : ''}`}
         style={{ paddingLeft: 8 + depth * 14 }} onClick={() => open(path)}>
         <button className="w-3 text-[9px] text-gray-500 flex-shrink-0" onClick={(e) => { e.stopPropagation(); const n = new Set(collapsed); if (n.has(path)) n.delete(path); else n.add(path); setCollapsed(n); }}>
           {children.length > 0 && <FontAwesomeIcon icon={isOpen ? faChevronDown : faChevronRight} />}
@@ -359,23 +432,24 @@ function TreeNode({ path, depth, folders, dir, open, onDropTracks, total, collap
         <span className="text-[10px] text-gray-500">{path ? f?.tracks : total}</span>
       </div>
       {isOpen && children.map((c) => (
-        <TreeNode key={c.path} path={c.path} depth={depth + 1} folders={folders} dir={dir} open={open} onDropTracks={onDropTracks} total={total} collapsed={collapsed} setCollapsed={setCollapsed} />
+        <TreeNode key={c.path} path={c.path} depth={depth + 1} folders={folders} dir={dir} open={open} onDropTracks={onDropTracks} onDropFolder={onDropFolder} canFolder={canFolder} total={total} collapsed={collapsed} setCollapsed={setCollapsed} />
       ))}
     </div>
   );
 }
 
-function Tree(p: { folders: Folder[]; dir: string | null; open: (p: string) => void; onDropTracks: (ids: number[], folder: string) => void; total: number }) {
+function Tree(p: FolderDrop & { folders: Folder[]; dir: string | null; open: (p: string) => void; onDropTracks: (ids: number[], folder: string) => void; total: number }) {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   return <TreeNode path="" depth={0} {...p} collapsed={collapsed} setCollapsed={setCollapsed} />;
 }
 
-function FolderTile({ folder, canEdit, onOpen, onRename, onDelete, onDropTracks }: {
+function FolderTile({ folder, canEdit, onOpen, onRename, onDelete, onDropTracks, onDropFolder }: {
+  onDropFolder: (from: string) => void;
   folder: Folder; canEdit: boolean; onOpen: () => void; onRename: () => void; onDelete: () => void; onDropTracks: (ids: number[]) => void;
 }) {
-  const drop = useTrackDrop(onDropTracks);
+  const drop = useTrackDrop(folder.path, onDropTracks, onDropFolder);
   return (
-    <div {...drop.props} onClick={onOpen}
+    <div {...drop.props} {...folderDrag(folder.path, canEdit)} onClick={onOpen}
       className={`group flex items-center gap-3 p-3 bg-gray-800 rounded-lg cursor-pointer hover:bg-gray-700 transition ${drop.over ? 'ring-1 ring-red-500 bg-red-500/10' : ''}`}>
       <FontAwesomeIcon icon={faFolder} className="text-xl text-yellow-500/80" />
       <div className="min-w-0 flex-1">

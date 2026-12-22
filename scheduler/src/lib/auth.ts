@@ -5,6 +5,7 @@
 import { createHash } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { db, schema } from '@/db';
+import { changed, topicsOf } from './changes';
 import { diagFetch, noteError, noteUser, withDiag } from './diag';
 
 export const CMS_URL = process.env.CMS_URL ?? 'https://cms.tlis.sk';
@@ -111,7 +112,10 @@ export function canEdit(u: User, ownerId: string | null): boolean {
 export function route<A extends unknown[]>(fn: (req: Request, ...a: A) => Promise<Response>) {
   return withDiag(async (req: Request, ...a: A): Promise<Response> => {
     try {
-      return await fn(req, ...a);
+      const res = await fn(req, ...a);
+      // live sync: everyone else's screen loads the changed part again (changes.ts)
+      if (req.method !== 'GET' && res.ok) changed(topicsOf(new URL(req.url).pathname), req.headers.get('x-client'));
+      return res;
     } catch (e) {
       noteError((e as Error).message, e instanceof HttpError ? undefined : (e as Error).stack);
       if (e instanceof HttpError) return Response.json({ error: e.message }, { status: e.status });

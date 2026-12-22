@@ -1,10 +1,11 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import { faCalendarDays, faLayerGroup, faPlus, faTrash, faCopy, faCheck } from '@fortawesome/free-solid-svg-icons';
+import { faBullhorn, faCalendarDays, faLayerGroup, faPlus, faTrash, faCopy, faCheck } from '@fortawesome/free-solid-svg-icons';
 import { api, clock, type Occurrence, type Segment, type StreamInfo } from './api';
 import { confirmDialog } from './dialogs';
 import { FilterBar } from './kit';
+import { useLive } from './live';
 import { useNav } from './nav';
 
 interface Status {
@@ -20,16 +21,18 @@ export default function MountsView() {
   const [adding, setAdding] = useState(false);
   const [err, setErr] = useState('');
 
+  const loadSegs = () => { api<Segment[]>('/api/segments').then(setSegs).catch(() => {}); };
+  useLive(['segments', 'calendar'], () => { loadSegs(); nav.reloadStreams(); });
   useEffect(() => {
     const load = () => api<Status>('/api/status').then(setStatus).catch(() => {});
-    load(); api<Segment[]>('/api/segments').then(setSegs).catch(() => {});
+    load(); loadSegs();
     const id = setInterval(load, 15_000);
     return () => clearInterval(id);
   }, []);
 
   const segName = (id: number) => segs.find((s) => s.id === id)?.name ?? '?';
   const remove = async (s: StreamInfo) => {
-    if (!await confirmDialog({ title: `Zmazať /${s.name}.mp3?`, text: 'Zmažú sa aj jeho pravidlá a Default. Segmenty a skladby ostanú.', danger: true })) return;
+    if (!await confirmDialog({ title: `Zmazať /${s.name}.mp3?`, text: 'Zmažú sa aj jeho pravidlá a Default. Bloky a skladby ostanú.', danger: true })) return;
     try { await api(`/api/streams/${s.name}`, { method: 'DELETE' }); await nav.reloadStreams(); } catch (e) { setErr((e as Error).message); }
   };
 
@@ -77,7 +80,8 @@ export default function MountsView() {
 
               <div className="flex items-center gap-2">
                 <button className="btn" onClick={() => nav.go({ view: 'calendar', stream: s.name })}><FontAwesomeIcon icon={faCalendarDays} /> Kalendár</button>
-                <button className="btn" onClick={() => nav.go({ view: 'segments', stream: s.name })}><FontAwesomeIcon icon={faLayerGroup} /> Segmenty</button>
+                <button className="btn" onClick={() => nav.go({ view: 'segments', stream: s.name })}><FontAwesomeIcon icon={faLayerGroup} /> Bloky</button>
+                <button className="btn" onClick={() => nav.go({ view: 'teasers', stream: s.name })}><FontAwesomeIcon icon={faBullhorn} /> Teasery</button>
                 <span className="text-[11px] text-gray-500 ml-1">{s.roleIds.length ? `plánujú ${s.roleIds.length} ${s.roleIds.length === 1 ? 'rola' : 'roly'}` : 'plánuje každý'}{!s.canProgram && ' · ty nie'}</span>
                 <span className="flex-1" />
                 {nav.me.manageAll && !s.isMain && <button className="btn-ghost hover:text-red-400" onClick={() => remove(s)}><FontAwesomeIcon icon={faTrash} /> Zmazať</button>}

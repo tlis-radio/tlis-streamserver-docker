@@ -15,7 +15,7 @@
 //   rules            when a segment plays: days + start time + length + repeat (weekly | once) + priority
 //   play_log         every item the scheduler handed to liquidsoap, and when it actually started
 //   (transcripts of the archive: see the Prepisovňa block at the end)
-import { sqliteTable, text, integer, primaryKey, index, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import { sqliteTable, text, integer, primaryKey, index, uniqueIndex, type AnySQLiteColumn } from 'drizzle-orm/sqlite-core';
 
 export const users = sqliteTable('users', {
   id: text('id').primaryKey(), // Directus user id
@@ -57,6 +57,7 @@ export const tracks = sqliteTable('tracks', {
   tags: text('tags').notNull().default('[]'), // JSON array of lowercase tags
   genres: text('genres').notNull().default('[]'), // JSON array; from the file's tags on upload, editable
   durationSec: integer('duration_sec').notNull().default(0),
+  explicit: integer('explicit', { mode: 'boolean' }).notNull().default(false), // plays only 22:00-06:00, see lib/explicit.ts
   lastPlayedAt: integer('last_played_at'), // ms, set when the scheduler hands it out; drives the shuffle buckets
   uploadedBy: text('uploaded_by').references(() => users.id, { onDelete: 'set null' }),
   createdAt: integer('created_at').notNull(),
@@ -79,6 +80,9 @@ export const segments = sqliteTable('segments', {
   jingleEvery: integer('jingle_every').notNull().default(3), // one jingle after every N songs; 0 = none
   startJingleId: integer('start_jingle_id').references(() => tracks.id, { onDelete: 'set null' }),
   endJingleId: integer('end_jingle_id').references(() => tracks.id, { onDelete: 'set null' }),
+  // songs leave this many days after they were added (0 = never): out of the segment, or over to another one. See lib/expiry.ts
+  expireDays: integer('expire_days').notNull().default(0),
+  expireTo: integer('expire_to').references((): AnySQLiteColumn => segments.id, { onDelete: 'set null' }), // null = just out
   createdAt: integer('created_at').notNull(),
 });
 
@@ -128,7 +132,43 @@ export const segmentTracks = sqliteTable('segment_tracks', {
   trackId: integer('track_id').notNull().references(() => tracks.id, { onDelete: 'cascade' }),
   role: text('role', { enum: ['song', 'jingle'] }).notNull(),
   position: integer('position').notNull().default(0),
+  addedAt: integer('added_at').notNull().default(0), // ms; the age rule (segments.expire_days) counts from here
+  viaFolder: text('via_folder'), // here because of this linked folder (segment_folders); null = added by hand
 }, (t) => [primaryKey({ columns: [t.segmentId, t.trackId, t.role] })]);
+
+// Library folders linked to a segment: every fitting track in the folder and its subfolders is in the segment.
+// The tracks themselves are ordinary segment_tracks rows with via_folder set, kept in step by lib/folderSync.ts.
+export const segmentFolders = sqliteTable('segment_folders', {
+  segmentId: integer('segment_id').notNull().references(() => segments.id, { onDelete: 'cascade' }),
+  folder: text('folder').notNull(),
+  role: text('role', { enum: ['song', 'jingle'] }).notNull(),
+  createdAt: integer('created_at').notNull(),
+}, (t) => [primaryKey({ columns: [t.segmentId, t.folder, t.role] })]);
+
+// Songs the age rule took out of a segment (or moved to another one). Also what keeps a linked folder from putting them back.
+export const segmentExpired = sqliteTable('segment_expired', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  segmentId: integer('segment_id').notNull().references(() => segments.id, { onDelete: 'cascade' }),
+  trackId: integer('track_id').notNull().references(() => tracks.id, { onDelete: 'cascade' }),
+  toSegmentId: integer('to_segment_id').references(() => segments.id, { onDelete: 'set null' }),
+  addedAt: integer('added_at').notNull(),
+  at: integer('at').notNull(),
+}, (t) => [index('segment_expired_segment').on(t.segmentId)]);
+
+// Teasers: ads for events, mixed between songs of whatever is on air on that stream until their end date (lib/teasers.ts).
+export const teasers = sqliteTable('teasers', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  stream: text('stream').notNull().references(() => streams.name, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  trackId: integer('track_id').notNull().references(() => tracks.id, { onDelete: 'cascade' }),
+  jingleId: integer('jingle_id').references(() => tracks.id, { onDelete: 'set null' }), // played right before it
+  startsAt: integer('starts_at'), // ms; null = right away
+  endsAt: integer('ends_at').notNull(), // ms, end of the last day
+  everyMin: integer('every_min').notNull().default(60), // at most once in this many minutes
+  enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+  createdBy: text('created_by').references(() => users.id, { onDelete: 'set null' }),
+  createdAt: integer('created_at').notNull(),
+});
 
 export const rules = sqliteTable('rules', {
   id: integer('id').primaryKey({ autoIncrement: true }),
@@ -152,14 +192,15 @@ export const playLog = sqliteTable('play_log', {
   trackId: integer('track_id').references(() => tracks.id, { onDelete: 'set null' }),
   segmentId: integer('segment_id').references(() => segments.id, { onDelete: 'set null' }),
   ruleId: integer('rule_id').references(() => rules.id, { onDelete: 'set null' }),
+  teaserId: integer('teaser_id').references(() => teasers.id, { onDelete: 'set null' }), // kind teaser / teaser_jingle
   stream: text('stream').notNull().default('tlis'),
   occurrence: text('occurrence').notNull(), // "<ruleId>@<start ms>": one run of a rule; "default:<stream>@<ms>": one Default gap
-  kind: text('kind', { enum: ['song', 'jingle', 'start_jingle', 'end_jingle'] }).notNull(),
+  kind: text('kind', { enum: ['song', 'jingle', 'start_jingle', 'end_jingle', 'teaser_jingle', 'teaser'] }).notNull(),
   requestedAt: integer('requested_at').notNull(), // ms, when liquidsoap asked
   expectedStart: integer('expected_start').notNull(), // ms, our estimate (corrected by startedAt)
   durationSec: integer('duration_sec').notNull(),
   startedAt: integer('started_at'), // ms, reported by liquidsoap when it went on air
-}, (t) => [index('play_log_occurrence').on(t.occurrence), index('play_log_stream').on(t.stream)]);
+}, (t) => [index('play_log_occurrence').on(t.occurrence), index('play_log_stream').on(t.stream), index('play_log_teaser').on(t.teaserId)]);
 
 // When the studio (or the outside-broadcast input) was really connected, as reported by liquidsoap every few seconds.
 // This is what "live" means everywhere: the calendar's Live blocks only say which episode it is.

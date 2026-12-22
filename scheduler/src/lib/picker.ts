@@ -13,16 +13,21 @@
 // been handed out its block counts as finished, so whatever lies under it plays again. If it is marked punctual,
 // liquidsoap is told to cut the playing song at its start time (cueSkip), instead of waiting for the song to end.
 // A Zostava plays its slots in order instead of steps 3–5 (see sequenceItem).
+// Explicit tracks are never handed out outside their hours (explicit.ts), whatever asks for them. A segment left with
+// nothing to play lets the layer below it play.
+// Teasers (teasers.ts) go between two songs of whatever is on air: jingle, then the ad.
 // The song currently playing is always finished; a segment can overrun its end by up to one song.
 //
 // Shuffle: never-played tracks first; otherwise a random pick among the least recently played half. Picking strictly
 // the oldest would freeze the first shuffle into a fixed order, the bucket keeps it random.
-import { and, desc, eq, inArray, isNotNull } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, notInArray } from 'drizzle-orm';
 import path from 'node:path';
 import { db, schema, LIBRARY_DIR } from '@/db';
+import { mayPlay } from './explicit';
 import { currentLive } from './live';
 import { liveRules, occurrences, winner, type Occurrence } from './schedule';
 import { sequenceSlots, type Segment } from './segments';
+import { dueTeaser } from './teasers';
 
 type Track = typeof schema.tracks.$inferSelect;
 type Slot = { key: string; ruleId: number | null; segmentId: number; stream: string };
@@ -46,11 +51,18 @@ export function bucketPick<T extends { id: number; lastPlayedAt: number | null }
   return bucket[Math.floor(Math.random() * bucket.length)];
 }
 
-function segmentTracks(segmentId: number, role: 'song' | 'jingle'): Track[] {
+/** The segment's songs or jingles that may start at t. */
+function segmentTracks(segmentId: number, role: 'song' | 'jingle', t: number): Track[] {
   const d = db();
   const ids = d.select({ id: schema.segmentTracks.trackId }).from(schema.segmentTracks)
     .where(and(eq(schema.segmentTracks.segmentId, segmentId), eq(schema.segmentTracks.role, role))).all().map((r) => r.id);
-  return ids.length ? d.select().from(schema.tracks).where(inArray(schema.tracks.id, ids)).all() : [];
+  return ids.length ? d.select().from(schema.tracks).where(inArray(schema.tracks.id, ids)).all().filter((x) => mayPlay(x, t)) : [];
+}
+
+/** One track, if it may start at t. */
+function playable(id: number | null | undefined, t: number): Track | undefined {
+  const x = id ? db().select().from(schema.tracks).where(eq(schema.tracks.id, id)).get() : undefined;
+  return x && mayPlay(x, t) ? x : undefined;
 }
 
 function logged(occurrence: string, kind: Kind) {
@@ -58,11 +70,11 @@ function logged(occurrence: string, kind: Kind) {
     .where(and(eq(schema.playLog.occurrence, occurrence), eq(schema.playLog.kind, kind))).get();
 }
 
-function hand(track: Track, kind: Kind, o: Slot, segmentName: string, start: number): NextItem {
+function hand(track: Track, kind: Kind, o: Slot, segmentName: string, start: number, teaserId: number | null = null): NextItem {
   const d = db();
   const now = Date.now();
   const row = d.insert(schema.playLog).values({
-    trackId: track.id, segmentId: o.segmentId, ruleId: o.ruleId, occurrence: o.key, stream: o.stream, kind,
+    trackId: track.id, segmentId: o.segmentId, ruleId: o.ruleId, teaserId, occurrence: o.key, stream: o.stream, kind,
     requestedAt: now, expectedStart: start, durationSec: track.durationSec,
   }).returning({ id: schema.playLog.id }).get();
   d.update(schema.tracks).set({ lastPlayedAt: now }).where(eq(schema.tracks.id, track.id)).run();
@@ -72,7 +84,7 @@ function hand(track: Track, kind: Kind, o: Slot, segmentName: string, start: num
   };
 }
 
-/** What is on air at t, skipping singles that were already handed out and Zostavy that already played through. */
+/** What is on air at t, skipping singles that were already handed out (or are explicit at the wrong hour) and Zostavy that already played through. */
 function onAirAt(t: number, stream: string, skip: Set<string>): Occurrence | null {
   const d = db();
   let list = occurrences(liveRules(stream, t), t, t + 1).filter((o) => o.start <= t && t < o.end && !skip.has(o.key));
@@ -80,7 +92,7 @@ function onAirAt(t: number, stream: string, skip: Set<string>): Occurrence | nul
     const w = winner(list);
     if (!w) return null;
     const seg = d.select().from(schema.segments).where(eq(schema.segments.id, w.segmentId)).get();
-    const done = seg?.kind === 'single' ? !!logged(w.key, 'song') : !!seg && sequenceFinished(seg, w.key);
+    const done = seg?.kind === 'single' ? !!logged(w.key, 'song') || !playable(seg.trackId, t) : !!seg && sequenceFinished(seg, w.key);
     if (!done) return w;
     list = list.filter((o) => o !== w);
   }
@@ -118,9 +130,9 @@ function sequenceItem(seg: Segment, cur: Slot, t: number, lastTrackId: number | 
     }
     const slot = slots[pos];
     let track: Track | null | undefined = null;
-    if (slot.type === 'track') track = slot.trackId ? d.select().from(schema.tracks).where(eq(schema.tracks.id, slot.trackId)).get() : null;
+    if (slot.type === 'track') track = playable(slot.trackId, t);
     else if (slot.segmentId) {
-      const pool = segmentTracks(slot.segmentId, slot.pick);
+      const pool = segmentTracks(slot.segmentId, slot.pick, t);
       const fresh = pool.filter((x) => !recent.has(x.id));
       track = bucketPick(fresh.length ? fresh : pool, lastTrackId);
     }
@@ -135,26 +147,42 @@ function sequenceItem(seg: Segment, cur: Slot, t: number, lastTrackId: number | 
 }
 
 const cued = new Map<string, { at: number; n: number }>();
+/** At most three cuts per thing, 6 s apart (one cut may land on a song fetched ahead of time). */
+function cut(key: string, now: number): boolean {
+  const c = cued.get(key) ?? { at: 0, n: 0 };
+  if (c.n >= 3 || now - c.at < 6000) return false;
+  cued.set(key, { at: now, n: c.n + 1 });
+  return true;
+}
+
+/** An explicit track on air outside its hours: handed out in time, but the studio or an earlier cut moved it. */
+function explicitLate(stream: string, now: number): number | null {
+  const p = db().select({ id: schema.playLog.id, startedAt: schema.playLog.startedAt, explicit: schema.tracks.explicit }).from(schema.playLog)
+    .innerJoin(schema.tracks, eq(schema.tracks.id, schema.playLog.trackId))
+    .where(and(eq(schema.playLog.stream, stream), isNotNull(schema.playLog.startedAt))).orderBy(desc(schema.playLog.id)).limit(1).get();
+  // a minute of tolerance: start times are estimates and a song must not be cut for its last seconds
+  const ok = !p?.explicit || mayPlay({ explicit: true, durationSec: 0 }, now + 60_000) || mayPlay({ explicit: true, durationSec: 0 }, now - 60_000);
+  return ok ? null : p.id;
+}
 
 /**
  * True when liquidsoap should cut what is playing: a punctual single has reached its start time and is not on air
- * yet. Asked every 2 s; at most three cuts per block, 6 s apart (one cut may land on a song fetched ahead of time).
+ * yet, or an explicit track is playing outside its hours. Asked every 2 s.
  */
 export function cueSkip(stream: string, now = Date.now()): boolean {
   if (currentLive(now)) return false; // the studio is on air, the single waits
+  const late = explicitLate(stream, now);
+  if (late != null && cut(`log:${late}`, now)) return true;
   const d = db();
   // not onAirAt: the single may already have been handed out ahead of time and still be waiting behind the song
   const o = winner(occurrences(liveRules(stream, now), now, now + 1).filter((x) => x.start <= now && now < x.end));
   if (!o) return false;
   const rule = d.select().from(schema.rules).where(eq(schema.rules.id, o.ruleId)).get();
   const seg = d.select().from(schema.segments).where(eq(schema.segments.id, o.segmentId)).get();
-  if (seg?.kind !== 'single' || !rule?.punctual) return false;
+  if (seg?.kind !== 'single' || !rule?.punctual || !playable(seg.trackId, now)) return false;
   const started = d.select({ id: schema.playLog.id }).from(schema.playLog).where(and(eq(schema.playLog.occurrence, o.key), isNotNull(schema.playLog.startedAt))).get();
   if (started) return false;
-  const c = cued.get(o.key) ?? { at: 0, n: 0 };
-  if (c.n >= 3 || now - c.at < 6000) return false;
-  cued.set(o.key, { at: now, n: c.n + 1 });
-  return true;
+  return cut(o.key, now);
 }
 
 /** `skip`: blocks that turned out to have nothing to play (an empty Zostava); the layer below plays instead. */
@@ -178,23 +206,40 @@ export function nextItem(stream: string, now = Date.now(), skip = new Set<string
     cur = { key: recentLast?.occurrence.startsWith(dflt) ? recentLast.occurrence : `${dflt}${t}`, ruleId: null, segmentId: def.id, stream };
   }
 
+  const seg = d.select().from(schema.segments).where(eq(schema.segments.id, cur.segmentId)).get();
+
+  // a teaser's jingle was the last thing: its ad follows, still as part of the block it started in
+  if (last?.kind === 'teaser_jingle' && last.teaserId && last.segmentId && seg?.kind !== 'single') {
+    const ts = d.select().from(schema.teasers).where(eq(schema.teasers.id, last.teaserId)).get();
+    const ad = playable(ts?.trackId, t);
+    if (ts && ad) return hand(ad, 'teaser', { key: last.occurrence, ruleId: last.ruleId, segmentId: last.segmentId, stream }, ts.name, t, ts.id);
+  }
+
   // 1. end jingle of the segment that just went off air
   if (recentLast?.segmentId && recentLast.occurrence !== cur.key && recentLast.kind !== 'end_jingle') {
     const prev = d.select().from(schema.segments).where(eq(schema.segments.id, recentLast.segmentId)).get();
-    const jingle = prev?.endJingleId ? d.select().from(schema.tracks).where(eq(schema.tracks.id, prev.endJingleId)).get() : undefined;
+    const jingle = playable(prev?.endJingleId, t);
     if (prev && jingle && !logged(recentLast.occurrence, 'end_jingle')) {
       return hand(jingle, 'end_jingle', { key: recentLast.occurrence, ruleId: recentLast.ruleId, segmentId: prev.id, stream }, prev.name, t);
     }
   }
 
   // 2. the segment itself (Default with no songs → 204, liquidsoap plays its offline sound)
-  const seg = d.select().from(schema.segments).where(eq(schema.segments.id, cur.segmentId)).get();
   if (!seg) return null;
 
   // a single: its one file, nothing around it
   if (seg.kind === 'single') {
-    const file = seg.trackId ? d.select().from(schema.tracks).where(eq(schema.tracks.id, seg.trackId)).get() : undefined;
+    const file = playable(seg.trackId, t);
     return file ? hand(file, 'song', cur, seg.name, t) : null;
+  }
+
+  // a teaser between two songs; a Zostava that plays once (a recorded event, a DJ set) is left alone
+  if (recentLast?.kind === 'song' && !(seg.orderMode === 'sequence' && !seg.seqLoop)) {
+    const due = dueTeaser(stream, t);
+    if (due) {
+      const jingle = playable(due.teaser.jingleId, t);
+      return jingle ? hand(jingle, 'teaser_jingle', cur, due.teaser.name, t, due.teaser.id) : hand(due.track, 'teaser', cur, due.teaser.name, t, due.teaser.id);
+    }
   }
 
   // a Zostava: its slots in order; nothing (left) to play → the layer below this block
@@ -205,18 +250,24 @@ export function nextItem(stream: string, now = Date.now(), skip = new Set<string
     return nextItem(stream, now, skip);
   }
 
+  const songs = segmentTracks(seg.id, 'song', t);
+  const below = () => { skip.add(cur.key); return nextItem(stream, now, skip); };
+  // it has songs, but all of them are explicit and it is daytime: not even its start jingle
+  if (!songs.length && cur.ruleId != null && d.select({ id: schema.segmentTracks.trackId }).from(schema.segmentTracks)
+    .where(and(eq(schema.segmentTracks.segmentId, seg.id), eq(schema.segmentTracks.role, 'song'))).get()) return below();
+
   // 3. start jingle
   if (seg.startJingleId && !logged(cur.key, 'start_jingle')) {
-    const j = d.select().from(schema.tracks).where(eq(schema.tracks.id, seg.startJingleId)).get();
+    const j = playable(seg.startJingleId, t);
     if (j) return hand(j, 'start_jingle', cur, seg.name, t);
   }
 
   // 4. jingle every N songs
-  const songs = segmentTracks(seg.id, 'song');
-  const jingles = segmentTracks(seg.id, 'jingle');
+  const jingles = segmentTracks(seg.id, 'jingle', t);
   if (seg.jingleEvery > 0 && jingles.length) {
     const recent = d.select({ kind: schema.playLog.kind }).from(schema.playLog)
-      .where(eq(schema.playLog.occurrence, cur.key)).orderBy(desc(schema.playLog.id)).limit(seg.jingleEvery).all();
+      .where(and(eq(schema.playLog.occurrence, cur.key), notInArray(schema.playLog.kind, ['teaser', 'teaser_jingle'])))
+      .orderBy(desc(schema.playLog.id)).limit(seg.jingleEvery).all();
     const songsInARow = recent.length === seg.jingleEvery && recent.every((r) => r.kind === 'song');
     if (songsInARow) {
       const j = bucketPick(jingles, last?.trackId);
@@ -226,7 +277,8 @@ export function nextItem(stream: string, now = Date.now(), skip = new Set<string
 
   // 5. song
   const song = bucketPick(songs, last?.trackId);
-  return song ? hand(song, 'song', cur, seg.name, t) : null;
+  if (song) return hand(song, 'song', cur, seg.name, t);
+  return cur.ruleId == null ? null : below(); // an empty segment: whatever lies under it
 }
 
 /** Liquidsoap reports the moment an item really went on air; later estimates build on it. */

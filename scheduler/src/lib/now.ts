@@ -16,7 +16,9 @@ export interface NowPlaying {
   title: string | null; artist: string | null;
   episodeId: string | null; planned: boolean; // live: false = nobody put it in the calendar
   startedAt: number | null; segment: string | null;
+  addedBy: string | null; segmentOwner: string | null; // music only: who put the song in the library, and whose segment it plays in
 }
+const NOBODY = { addedBy: null, segmentOwner: null };
 
 /** The Live block that belongs to a broadcast running at `t`: one covering t, else the nearest within 15 minutes. */
 export function liveBlockAt(stream: string, t: number) {
@@ -33,12 +35,14 @@ export function nowPlaying(stream: string, now = Date.now()): NowPlaying {
   const live = stream === main ? currentLive(now) : null;
   if (live) {
     const block = liveBlockAt(stream, now);
-    return { state: 'live', title: block?.name ?? null, artist: null, episodeId: block?.episodeId ?? null, planned: !!block, startedAt: live.startedAt, segment: null };
+    return { state: 'live', title: block?.name ?? null, artist: null, episodeId: block?.episodeId ?? null, planned: !!block, startedAt: live.startedAt, segment: null, ...NOBODY };
   }
   const last = d.select().from(schema.playLog).where(and(eq(schema.playLog.stream, stream), isNotNull(schema.playLog.startedAt))).orderBy(desc(schema.playLog.startedAt)).limit(1).get();
-  if (!last || now > last.startedAt! + last.durationSec * 1000 + 20_000) return { state: 'music', title: null, artist: null, episodeId: null, planned: false, startedAt: null, segment: null };
+  if (!last || now > last.startedAt! + last.durationSec * 1000 + 20_000) return { state: 'music', title: null, artist: null, episodeId: null, planned: false, startedAt: null, segment: null, ...NOBODY };
   const seg = last.segmentId ? d.select().from(schema.segments).where(eq(schema.segments.id, last.segmentId)).get() : undefined;
   const track = last.trackId ? d.select().from(schema.tracks).where(eq(schema.tracks.id, last.trackId)).get() : undefined;
-  if (seg?.kind === 'single') return { state: 'episode', title: seg.name, artist: null, episodeId: seg.episodeId, planned: true, startedAt: last.startedAt, segment: null };
-  return { state: 'music', title: track?.title ?? null, artist: track?.artist ?? null, episodeId: null, planned: false, startedAt: last.startedAt, segment: seg?.name ?? null };
+  if (seg?.kind === 'single') return { state: 'episode', title: seg.name, artist: null, episodeId: seg.episodeId, planned: true, startedAt: last.startedAt, segment: null, ...NOBODY };
+  const name = (id: string | null | undefined) => (id ? d.select({ name: schema.users.name }).from(schema.users).where(eq(schema.users.id, id)).get()?.name ?? null : null);
+  const who = last.kind === 'song' ? { addedBy: name(track?.uploadedBy), segmentOwner: name(seg?.ownerId) } : NOBODY;
+  return { state: 'music', title: track?.title ?? null, artist: track?.artist ?? null, episodeId: null, planned: false, startedAt: last.startedAt, segment: seg?.name ?? null, ...who };
 }

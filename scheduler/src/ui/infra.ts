@@ -88,7 +88,7 @@ export const NODES: InfraNode[] = [
   },
   {
     id: 'data', label: 'Kurátor DB', kind: 'db', host: 'vs03', owner: 'web', role: 'SQLite + zvuková knižnica', x: COL.c1, y: ROW(2),
-    about: 'Databáza kurátora (SQLite): plán vysielania, segmenty, história odohraného, poslucháči, prepisy archívu a highlighty. Na tom istom volume je zvuková knižnica. Zdieľajú ho Kurátor playout a Kurátor app, Liquidsoap z neho číta súbory.',
+    about: 'Databáza kurátora (SQLite): plán vysielania, bloky, história odohraného, poslucháči, prepisy archívu a highlighty. Na tom istom volume je zvuková knižnica. Zdieľajú ho Kurátor playout a Kurátor app, Liquidsoap z neho číta súbory.',
   },
   {
     id: 'web', label: 'Kurátor app', kind: 'container', host: 'vs03', coolify: 'streamserver', role: 'táto aplikácia a jej API', x: COL.c3, y: ROW(2),
@@ -180,7 +180,7 @@ export const NODES: InfraNode[] = [
   },
   {
     id: 'ynet-reco', label: 'Odporúčania', kind: 'container', host: 'ynet', role: 'odporúčací systém', planned: true, x: COL.right2, y: ROW(4),
-    about: 'Odporúčanie epizód a segmentov nad embeddingmi. Plánované.',
+    about: 'Odporúčanie epizód a blokov nad embeddingmi. Plánované.',
   },
 ];
 
@@ -203,7 +203,7 @@ export const EDGES: InfraEdge[] = [
   { id: 'ls-replay', from: 'liquidsoap', to: 'replay', kind: 'static', route: 'hv', a: 16, label: 'nahráva', about: 'Hodinové nahrávky hlavného streamu.' },
   // the curator
   { id: 'ls-playout', from: 'liquidsoap', to: 'playout', kind: 'requests', link: 'liquidsoap', route: 'v', label: 'čo hrať', about: 'Liquidsoap sa pýta kurátora: čo hrať ďalej, čo sa odohralo, či je pripojené štúdio.' },
-  { id: 'playout-data', from: 'playout', to: 'data', kind: 'static', route: 'v', label: 'SQLite', about: 'Plán, segmenty a história odohraného.' },
+  { id: 'playout-data', from: 'playout', to: 'data', kind: 'static', route: 'v', label: 'SQLite', about: 'Plán, bloky a história odohraného.' },
   { id: 'web-data', from: 'web', to: 'data', kind: 'static', route: 'h', label: 'plán, knižnica, prepisy', about: 'Plán, knižnica, štatistiky, prepisy archívu a highlighty.' },
   { id: 'web-ice', from: 'web', to: 'icecast', kind: 'requests', link: 'icecast', route: 'v', at: 0.72, label: 'číta stav', about: 'Kurátor číta z Icecastu, kto počúva a čo hrá.' },
   { id: 'web-replay', from: 'web', to: 'replay', kind: 'static', route: 'vh', a: -50, label: 'prehráva, maže', about: 'Záznamy v aplikácii a ich mazanie po pár dňoch.' },

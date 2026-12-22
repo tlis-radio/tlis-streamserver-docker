@@ -1,10 +1,16 @@
 import { eq } from 'drizzle-orm';
 import { db, schema } from '@/db';
 import { route, requireUser, HttpError } from '@/lib/auth';
-import { listSegments, loadSegment, saveSegment, assertCanEdit, type SegmentInput } from '@/lib/segments';
+import { expiredSongs, listSegments, loadSegment, saveSegment, assertCanEdit, type SegmentInput } from '@/lib/segments';
 
 export const dynamic = 'force-dynamic';
 type Ctx = { params: Promise<{ id: string }> };
+
+/** Songs the age rule took out of this segment. */
+export const GET = route(async (req, { params }: Ctx) => {
+  await requireUser(req);
+  return Response.json({ expired: expiredSongs(loadSegment(Number((await params).id)).id) });
+});
 
 export const PUT = route(async (req, { params }: Ctx) => {
   const u = await requireUser(req);

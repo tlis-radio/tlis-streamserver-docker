@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faCloudArrowUp } from '@fortawesome/free-solid-svg-icons';
-import { tokens, type Track } from './api';
+import { CLIENT_ID, tokens, type Track } from './api';
 
 export interface UploadItem { name: string; pct: number; err?: string }
 
@@ -15,6 +15,7 @@ function uploadOne(file: File, kind: Track['kind'], folder: string, onPct: (p: n
     const x = new XMLHttpRequest();
     x.open('POST', `/api/tracks?kind=${kind}&name=${encodeURIComponent(file.name)}&folder=${encodeURIComponent(folder)}`);
     x.setRequestHeader('Authorization', `Bearer ${tokens.get()?.access_token ?? ''}`);
+    x.setRequestHeader('X-Client', CLIENT_ID);
     x.upload.onprogress = (e) => e.lengthComputable && onPct(Math.round((e.loaded / e.total) * 100));
     x.onload = () => {
       if (x.status < 300) return resolve(JSON.parse(x.responseText) as Track);

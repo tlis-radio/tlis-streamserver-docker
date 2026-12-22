@@ -16,8 +16,9 @@ import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faChevronLeft, faChevronRight, faLayerGroup, faEye, faPen, faPlus, faFileAudio, faTowerBroadcast, faTriangleExclamation, faMusic, faPodcast, faGripVertical } from '@fortawesome/free-solid-svg-icons';
 import { api, clock, DAYS, dur, hhmm, outsideWindows, type BroadcastWindow, type LiveSession, type Occurrence, type Rule, type Segment, type Track } from './api';
 import { FilterBar } from './kit';
+import { useLive } from './live';
 import { streamCrumbs, useNav } from './nav';
-import { KindIcon, SearchBox, Segmented, ymd } from './controls';
+import { KindIcon, SearchBox, Segmented, TrackTitle, ymd } from './controls';
 import { toast } from './dialogs';
 import { PlayButton } from './preview';
 import RuleDrawer, { formToBody, ruleToForm, type RuleForm } from './RuleDrawer';
@@ -83,6 +84,7 @@ export default function CalendarView() {
     } catch (e) { toast((e as Error).message, 'err'); }
   }, [week, stream]);
   useEffect(() => { load(); }, [load]);
+  useLive(['calendar', 'segments'], load);
   useEffect(() => { api<BroadcastWindow[]>('/api/windows').then(setWindows).catch(() => {}); }, []);
   useEffect(() => { const id = setInterval(() => setNow(Date.now()), 60_000); return () => clearInterval(id); }, []);
 
@@ -276,7 +278,7 @@ export default function CalendarView() {
           <button className="btn" onClick={() => setEditor({ block: 'live', init: { date: ymd(new Date()), days: [isoDay(Date.now())], start: '20:00', lengthMin: 60 } })}><FontAwesomeIcon icon={faTowerBroadcast} className="text-red-400" /> Naživo</button>
           <button className="btn-primary py-1.5 text-xs" onClick={() => setEditor({})}><FontAwesomeIcon icon={faPlus} /> Pravidlo</button>
         </>}
-        <button className="btn" onClick={() => nav.go({ view: 'segments', stream })}><FontAwesomeIcon icon={faLayerGroup} /> Segmenty</button>
+        <button className="btn" onClick={() => nav.go({ view: 'segments', stream })}><FontAwesomeIcon icon={faLayerGroup} /> Bloky</button>
       </FilterBar>
 
       <div className="flex items-stretch">
@@ -453,7 +455,7 @@ function SourcePanel({ height, onDragEnd }: { height: number; onDragEnd: () => v
               <PlayButton track={t} />
               <KindIcon kind={t.kind} />
               <div className="min-w-0 flex-1">
-                <div className="text-xs text-white truncate">{t.title}</div>
+                <TrackTitle track={t} className="text-xs text-white" />
                 <div className="text-[11px] text-gray-400 truncate">{[t.artist, t.folder].filter(Boolean).join(' · ') || '—'}</div>
               </div>
               <span className="text-[11px] text-gray-400 tabular-nums">{dur(t.durationSec)}</span>

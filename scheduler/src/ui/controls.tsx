@@ -6,6 +6,7 @@ import { createPortal } from 'react-dom';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import type { IconDefinition } from '@fortawesome/fontawesome-svg-core';
 import { faBell, faCalendarDay, faCheck, faChevronDown, faChevronLeft, faChevronRight, faClock, faImage, faMagnifyingGlass, faMicrophoneLines, faMinus, faMusic, faPlus, faVideo, faXmark } from '@fortawesome/free-solid-svg-icons';
+import { EXPLICIT_HOURS } from '@/lib/explicit';
 import type { Track } from './api';
 
 // ---------- popover ----------
@@ -340,6 +341,16 @@ export function KindIcon({ kind, className = '' }: { kind: Track['kind']; classN
 }
 
 // ---------- chip picker (genres, tags) ----------
+
+/** The E of an explicit track, right after its title. */
+export function ExplicitMark({ on }: { on: boolean }) {
+  return on ? <span title={`Explicitná: hrá len ${EXPLICIT_HOURS}`} className="inline-flex items-center justify-center w-[15px] h-[15px] rounded-[3px] bg-gray-500 text-gray-900 text-[10px] font-bold leading-none flex-shrink-0">E</span> : null;
+}
+
+/** Title of a track: cut when long, but the E always stays visible. */
+export function TrackTitle({ track, className = 'text-sm text-white' }: { track: Pick<Track, 'title' | 'explicit'>; className?: string }) {
+  return <div className={`flex items-center gap-1.5 min-w-0 ${className}`}><span className="truncate">{track.title}</span><ExplicitMark on={track.explicit} /></div>;
+}
 
 export type ChipState = 'on' | 'some' | 'off';
 

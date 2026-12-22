@@ -68,7 +68,7 @@ export default function StudioView() {
         <Stat label="Vysielanie" tone={s?.live ? 'red' : 'white'}
           value={!s ? '…' : s.live ? (s.live.input === 'extra' ? 'Naživo mimo štúdia' : 'Naživo zo štúdia') : 'Automat (kurátor)'}
           sub={s?.live ? `od ${clock(s.live.since)} · ${uptime(s.live.since, now)}` : 'štúdio nie je pripojené'} />
-        <Stat label="Práve hrá" value={main?.title ?? '—'} sub={last?.segment ? `segment ${last.segment}` : undefined} />
+        <Stat label="Práve hrá" value={main?.title ?? '—'} sub={last?.segment ? `blok ${last.segment}` : undefined} />
         <Stat label="Poslucháči práve teraz" tone="blue" value={s ? total : '…'} sub={main ? `špička ${main.peak} na hlavnom streame` : undefined} onClick={() => nav.go({ view: 'listeners' })} />
         <Stat label="Odchádzajúci tok" tone="orange" value={s ? mbit(out) : '…'} sub="poslucháči × bitrate" />
         <Stat label="Web tlis.sk" tone={!s ? 'white' : s.site.ok ? 'green' : 'red'}

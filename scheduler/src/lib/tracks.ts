@@ -10,7 +10,7 @@ export type TrackRow = typeof schema.tracks.$inferSelect;
 /** What a library file is: music, a jingle, or speech (podcast, talk show, news). */
 export const TRACK_KINDS = ['song', 'jingle', 'recording'] as const;
 export type TrackKind = (typeof TRACK_KINDS)[number];
-export interface TrackPatch { title?: string; artist?: string | null; genres?: string[]; genre?: string | null; kind?: TrackKind; folder?: string; tags?: string[] }
+export interface TrackPatch { title?: string; artist?: string | null; genres?: string[]; genre?: string | null; kind?: TrackKind; folder?: string; tags?: string[]; explicit?: boolean }
 
 export const trackOut = (t: TrackRow) => ({ ...t, tags: parseTags(t.tags), genres: parseTags(t.genres), previewUrl: previewUrl(t.id) });
 
@@ -20,7 +20,7 @@ export function loadTrack(id: unknown): TrackRow {
   return t;
 }
 
-/** Title / artist / genre / kind / folder / tags; only fields that are given change. */
+/** Title / artist / genre / kind / folder / tags / explicit; only fields that are given change. */
 export function patchTrack(u: User, t: TrackRow, b: TrackPatch) {
   if (!canEdit(u, t.uploadedBy)) throw new HttpError(403, 'Nie je tvoja.');
   if (b.folder !== undefined && cleanPath(b.folder)) createFolder(u, b.folder);
@@ -32,6 +32,7 @@ export function patchTrack(u: User, t: TrackRow, b: TrackPatch) {
     // only audio changes between song, jingle and recording: a picture or a video stays what it is
     kind: b.kind && TRACK_KINDS.includes(b.kind) && (TRACK_KINDS as readonly string[]).includes(t.kind) ? b.kind : t.kind,
     folder: b.folder === undefined ? t.folder : cleanPath(b.folder),
+    explicit: b.explicit === undefined ? t.explicit : !!b.explicit,
     tags: b.tags === undefined ? t.tags : JSON.stringify(cleanTags(b.tags)),
   }).where(eq(schema.tracks.id, t.id)).returning().get();
   return trackOut(row);

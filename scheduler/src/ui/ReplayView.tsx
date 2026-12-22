@@ -11,7 +11,7 @@ import { FilterBar } from './kit';
 import { useNav } from './nav';
 
 interface Recording { name: string; start: number; end: number; bytes: number; growing: boolean; url: string }
-interface Item { id: number; at: number; kind: 'song' | 'jingle' | 'start_jingle' | 'end_jingle'; durationSec: number; title: string; artist: string | null; segment: string | null; color: string | null }
+interface Item { id: number; at: number; kind: 'song' | 'jingle' | 'start_jingle' | 'end_jingle' | 'teaser_jingle' | 'teaser'; durationSec: number; title: string; artist: string | null; segment: string | null; color: string | null }
 interface Live { id: number; input: 'studio' | 'extra'; start: number; end: number; running: boolean }
 interface Day { day: number; keepDays: number; recordings: Recording[]; items: Item[]; live: Live[] }
 
@@ -155,7 +155,7 @@ export default function ReplayView() {
         <div className="card-hint">{songs} skladieb. Klikni na riadok a nahrávka sa pustí od toho momentu.</div>
         {rows.length ? (
           <table className="table">
-            <thead><tr><th className="w-20">Čas</th><th className="col-main">Skladba</th><th className="hidden md:table-cell">Segment</th><th className="w-16 text-right">Dĺžka</th></tr></thead>
+            <thead><tr><th className="w-20">Čas</th><th className="col-main">Skladba</th><th className="hidden md:table-cell">Blok</th><th className="w-16 text-right">Dĺžka</th></tr></thead>
             <tbody>
               {rows.map((r, i) => {
                 const target = recAt(r.at);

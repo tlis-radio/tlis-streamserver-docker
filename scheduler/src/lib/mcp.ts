@@ -11,6 +11,7 @@ import { listStreams, streamNames, streamOf, streamsFor, assertCanProgram } from
 import { listFolders, cleanPath, cleanTags, parseTags } from './folders';
 import { loadTrack, patchTrack, type TrackPatch } from './tracks';
 import { STAT_TOOLS } from './mcpStats';
+import { changed, type Topic } from './changes';
 import { TRANSCRIPT_TOOLS } from './mcpTranscripts';
 import { CLIP_TOOLS } from './mcpClips';
 
@@ -142,17 +143,17 @@ export const TOOLS: Tool[] = [
           && (!tag || parseTags(t.tags).includes(tag))
           && (!q || `${t.title} ${t.artist ?? ''}`.toLowerCase().includes(q)))
         .slice(0, Math.min(Number(a.limit) || 200, 1000))
-        .map((t) => ({ id: t.id, kind: t.kind, title: t.title, artist: t.artist, genres: parseTags(t.genres), folder: t.folder, tags: parseTags(t.tags), durationSec: t.durationSec, lastPlayedAt: time(t.lastPlayedAt) }));
+        .map((t) => ({ id: t.id, kind: t.kind, title: t.title, artist: t.artist, genres: parseTags(t.genres), folder: t.folder, tags: parseTags(t.tags), explicit: t.explicit, durationSec: t.durationSec, lastPlayedAt: time(t.lastPlayedAt) }));
     },
   },
   {
     name: 'update_track',
-    description: 'Edit a track you uploaded (or any, with "manage all"): title, artist, genres (replaces the list), kind (song | jingle | recording), folder (path, created if missing), tags (replaces the list).',
+    description: 'Edit a track you uploaded (or any, with "manage all"): title, artist, genres (replaces the list), kind (song | jingle | recording), folder (path, created if missing), tags (replaces the list), explicit (true = plays only 22:00-06:00).',
     inputSchema: {
       type: 'object', required: ['id'],
       properties: {
         id: num, title: { type: 'string' }, artist: { type: 'string' }, genres: { type: 'array', items: { type: 'string' } }, kind: { type: 'string', enum: ['song', 'jingle', 'recording'] },
-        folder: { type: 'string' }, tags: { type: 'array', items: { type: 'string' } },
+        folder: { type: 'string' }, tags: { type: 'array', items: { type: 'string' } }, explicit: { type: 'boolean' },
       },
     },
     run: (u, a) => {
@@ -348,7 +349,10 @@ To upload audio, POST the raw file to /api/tracks?kind=song|jingle|recording&nam
 export async function callTool(u: User, name: string, args: Json) {
   const t = TOOLS.find((x) => x.name === name);
   if (!t) throw new HttpError(404, `unknown tool ${name}`);
-  return t.run(u, args ?? {});
+  const out = await t.run(u, args ?? {});
+  const topic: Topic | null = /^(create|update|delete)_segment$/.test(name) ? 'segments' : /^(create|update|delete)_rule$/.test(name) ? 'calendar' : /^(update_track|import_media)$/.test(name) ? 'library' : null;
+  if (topic) changed([topic]);
+  return out;
 }
 
 // keep the unused-import checker quiet for helpers some tools may need later

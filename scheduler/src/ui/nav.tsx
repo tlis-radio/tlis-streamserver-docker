@@ -3,7 +3,7 @@
 //
 // Screens (views) live in the URL hash so links and refresh work:
 //   #/my  #/stats  #/shows  #/shows/<slug>  #/shows/<slug>/<episode>  #/audience?show=&episode=&session=  #/shares
-//   #/webstream  #/mounts  #/m/<mount>/calendar  #/m/<mount>/segments  #/library  #/replay  #/listeners  #/studio
+//   #/webstream  #/mounts  #/m/<mount>/calendar  #/m/<mount>/segments  #/m/<mount>/teasers  #/library  #/replay  #/listeners  #/studio
 //   #/visits  #/diag  #/agents  #/transcripts  #/transcripts/<episode>?t=<ms>  #/settings
 //   #/editor  #/editor?project=<id>  #/editor?episode=<id>&from=<ms>&to=<ms>   (Strih: the clip editor, see EditorView)
 //
@@ -21,7 +21,7 @@ import type { Me, StreamInfo } from './api';
 
 export type View =
   | 'my' | 'stats' | 'visits' | 'shows' | 'show' | 'episode' | 'audience' | 'shares' | 'webstream'
-  | 'mounts' | 'calendar' | 'segments' | 'library' | 'replay' | 'listeners' | 'studio' | 'diag' | 'agents' | 'transcripts' | 'transcript' | 'editor' | 'settings';
+  | 'mounts' | 'calendar' | 'segments' | 'teasers' | 'library' | 'replay' | 'listeners' | 'studio' | 'diag' | 'agents' | 'transcripts' | 'transcript' | 'editor' | 'settings';
 export type Route = { view: View; stream?: string; slug?: string; id?: string; params?: Record<string, string> };
 
 /** Screens that have a menu entry (the rest are reached from one of these). */
@@ -50,7 +50,7 @@ export type Role = 'moderator' | 'dramaturg' | 'pr' | 'web' | 'technik';
 /** `views[0]` is the role's landing screen; the rest is its part of the menu, in order. */
 export const ROLES: { id: Role; label: string; hint: string; icon: IconDefinition; views: View[] }[] = [
   { id: 'moderator', label: 'Moderátor', hint: 'Moje relácie a ich čísla', icon: faMicrophoneLines, views: ['my', 'shows', 'audience', 'replay'] },
-  { id: 'dramaturg', label: 'Dramaturg', hint: 'Segmenty, playlisty, program', icon: faClipboardList, views: ['mounts', 'library', 'replay'] },
+  { id: 'dramaturg', label: 'Dramaturg', hint: 'Bloky, playlisty, program', icon: faClipboardList, views: ['mounts', 'library', 'replay'] },
   { id: 'pr', label: 'PR', hint: 'Čo sa počúva a čo propagovať', icon: faBullhorn, views: ['stats', 'visits', 'shows', 'audience', 'shares', 'transcripts', 'editor', 'webstream', 'mounts'] },
   { id: 'web', label: 'Web', hint: 'Čo beží a čo nie', icon: faGlobe, views: ['diag', 'visits', 'agents', 'transcripts', 'settings', 'listeners'] },
   { id: 'technik', label: 'Technik', hint: 'Štúdio, stream, živé čísla', icon: faSliders, views: ['studio', 'listeners', 'webstream', 'replay', 'mounts'] },
@@ -76,13 +76,17 @@ export function initialRole(me: Me): Role {
 export const saveRole = (r: Role) => { try { localStorage.setItem(ROLE_KEY, r); } catch { /* private mode */ } };
 
 /** Menu entry a screen belongs under (a show's page lights up "Relácie"). */
-export const menuOf = (v: View): View => (v === 'show' || v === 'episode' ? 'shows' : v === 'transcript' ? 'transcripts' : v === 'calendar' || v === 'segments' ? 'mounts' : v);
+/** Screens that belong to one mountpoint. */
+export type StreamView = 'calendar' | 'segments' | 'teasers';
+export const isStreamView = (v: View): v is StreamView => v === 'calendar' || v === 'segments' || v === 'teasers';
+
+export const menuOf = (v: View): View => (v === 'show' || v === 'episode' ? 'shows' : v === 'transcript' ? 'transcripts' : isStreamView(v) ? 'mounts' : v);
 
 export function parseHash(hash: string, landing: View): Route {
   const [path, query = ''] = hash.replace(/^#\/?/, '').split('?');
   const p = path.split('/').filter(Boolean).map(decodeURIComponent);
   const params = Object.fromEntries(new URLSearchParams(query));
-  if (p[0] === 'm' && p[1]) return { view: p[2] === 'segments' ? 'segments' : 'calendar', stream: p[1] };
+  if (p[0] === 'm' && p[1]) return { view: p[2] === 'segments' || p[2] === 'teasers' ? p[2] : 'calendar', stream: p[1] };
   if (p[0] === 'shows' && p[1]) return p[2] ? { view: 'episode', slug: p[1], id: p[2] } : { view: 'show', slug: p[1] };
   if (p[0] === 'settings' && p[1] === 'diag') return { view: 'diag' };
   if (p[0] === 'overview') return { view: 'studio' };
@@ -91,7 +95,7 @@ export function parseHash(hash: string, landing: View): Route {
 }
 
 export function formatHash(r: Route) {
-  if (r.stream && (r.view === 'calendar' || r.view === 'segments')) return `#/m/${encodeURIComponent(r.stream)}/${r.view}`;
+  if (r.stream && isStreamView(r.view)) return `#/m/${encodeURIComponent(r.stream)}/${r.view}`;
   if (r.view === 'show' && r.slug) return `#/shows/${encodeURIComponent(r.slug)}`;
   if (r.view === 'episode' && r.slug && r.id) return `#/shows/${encodeURIComponent(r.slug)}/${encodeURIComponent(r.id)}`;
   const q = new URLSearchParams(Object.entries(r.params ?? {}).filter(([, v]) => v)).toString();
@@ -111,12 +115,12 @@ export function useNav(): Nav {
   return n;
 }
 
-export const VIEW_LABEL = (v: View) => VIEWS[v]?.label ?? (v === 'calendar' ? 'Kalendár' : v === 'segments' ? 'Segmenty' : '');
+export const VIEW_LABEL = (v: View) => VIEWS[v]?.label ?? (v === 'calendar' ? 'Kalendár' : v === 'segments' ? 'Bloky' : v === 'teasers' ? 'Teasery' : '');
 
 export const mountLabel = (s?: StreamInfo) => (s ? `${s.title} · /${s.name}.mp3` : '?');
 
 /** Mountpointy › <mount> › <view> */
-export function streamCrumbs(nav: Nav, view: 'calendar' | 'segments'): Crumb[] {
+export function streamCrumbs(nav: Nav, view: StreamView): Crumb[] {
   const s = nav.streams.find((x) => x.name === nav.route.stream) ?? nav.streams[0];
   return [
     { label: 'Mountpointy', go: () => nav.go({ view: 'mounts' }) },

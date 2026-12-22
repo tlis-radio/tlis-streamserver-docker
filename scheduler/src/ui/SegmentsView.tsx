@@ -7,22 +7,42 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import {
   faPlus, faTrash, faPen, faXmark, faCalendarDays, faMusic, faBell, faTowerBroadcast, faFolder, faChevronRight, faCheck, faUpload, faGuitar, faHashtag, faLock,
-  faListOl, faShuffle, faRotate, faFlagCheckered, faGripVertical, faLayerGroup, faFilter,
+  faListOl, faShuffle, faRotate, faFlagCheckered, faGripVertical, faLayerGroup, faFilter, faLink, faLinkSlash, faHourglassHalf, faRotateLeft, faUser,
 } from '@fortawesome/free-solid-svg-icons';
-import { api, dur, ruleText, type Rule, type Segment, type Slot, type Track } from './api';
+import { api, dateSk, dur, ruleText, timeLeft, type Rule, type SegFolder, type Segment, type Slot, type Track } from './api';
 import { FilterBar } from './kit';
+import { useLive } from './live';
 import { streamCrumbs, useNav } from './nav';
 import { DropZone, UploadProgress, usePreventWindowDrop, useUploader } from './upload';
 import { PlayButton, PreviewBar } from './preview';
-import { COLORS, ColorField, Drawer, Field, KindIcon, NumberField, SearchBox, Segmented, Select, TRACK_KINDS, kindInfo } from './controls';
+import { COLORS, ColorField, Drawer, Field, KindIcon, NumberField, SearchBox, Segmented, Select, TRACK_KINDS, TrackTitle, kindInfo } from './controls';
 import { confirmDialog, toast } from './dialogs';
 import RuleDrawer from './RuleDrawer';
 
 type Mode = Segment['orderMode'];
-type Draft = Pick<Segment, 'name' | 'color' | 'jingleEvery' | 'startJingleId' | 'endJingleId' | 'songIds' | 'jingleIds' | 'seqLoop' | 'slots'>;
+type Draft = Pick<Segment, 'name' | 'color' | 'jingleEvery' | 'startJingleId' | 'endJingleId' | 'songIds' | 'jingleIds' | 'seqLoop' | 'slots' | 'expireDays' | 'expireTo' | 'folders'>;
+type Added = Segment['added'];
+/** Songs and jingles added by hand; the ones from a linked folder come and go with the folder. */
+const byHand = (s: Segment, list: number[]) => list.filter((id) => !s.added[id]?.via);
 const draftOf = (s: Segment | null): Draft => s
-  ? { name: s.name, color: s.color, jingleEvery: s.jingleEvery, startJingleId: s.startJingleId, endJingleId: s.endJingleId, songIds: s.songIds, jingleIds: s.jingleIds, seqLoop: s.seqLoop, slots: s.slots }
-  : { name: '', color: COLORS[Math.floor(Math.random() * (COLORS.length - 2))], jingleEvery: 3, startJingleId: null, endJingleId: null, songIds: [], jingleIds: [], seqLoop: true, slots: [] };
+  ? { name: s.name, color: s.color, jingleEvery: s.jingleEvery, startJingleId: s.startJingleId, endJingleId: s.endJingleId, songIds: byHand(s, s.songIds), jingleIds: byHand(s, s.jingleIds), seqLoop: s.seqLoop, slots: s.slots, expireDays: s.expireDays, expireTo: s.expireTo, folders: s.folders }
+  : { name: '', color: COLORS[Math.floor(Math.random() * (COLORS.length - 2))], jingleEvery: 3, startJingleId: null, endJingleId: null, songIds: [], jingleIds: [], seqLoop: true, slots: [], expireDays: 0, expireTo: null, folders: [] };
+
+/**
+ * Someone else saved the segment while it is open here: their version, plus what was changed here and not saved yet.
+ * Lists are merged item by item, so two people adding songs at once both keep theirs.
+ */
+function mergeDraft(base: Draft, mine: Draft, theirs: Draft): Draft {
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  const list = <T,>(b: T[], m: T[], t: T[]) => {
+    const k = (x: T) => JSON.stringify(x);
+    const was = new Set(b.map(k)), now = new Set(m.map(k)), there = new Set(t.map(k));
+    return [...t.filter((x) => now.has(k(x)) || !was.has(k(x))), ...m.filter((x) => !was.has(k(x)) && !there.has(k(x)))];
+  };
+  const out = { ...theirs } as Record<string, unknown>;
+  for (const key of Object.keys(theirs) as (keyof Draft)[]) if (!same(mine[key], base[key])) out[key] = mine[key];
+  return { ...(out as Draft), songIds: list(base.songIds, mine.songIds, theirs.songIds), jingleIds: list(base.jingleIds, mine.jingleIds, theirs.jingleIds), folders: list(base.folders, mine.folders, theirs.folders) };
+}
 
 const isZostava = (s: Segment | null | undefined) => s?.orderMode === 'sequence';
 
@@ -50,6 +70,7 @@ export default function SegmentsView() {
     } catch (e) { toast((e as Error).message, 'err'); }
   }, []);
   useEffect(() => { load(); }, [load]);
+  useLive(['library', 'segments', 'calendar'], load);
 
   const durOf = useMemo(() => new Map(tracks.map((t) => [t.id, t.durationSec])), [tracks]);
   const segName = useMemo(() => new Map(segs.map((s) => [s.id, s.name])), [segs]);
@@ -69,9 +90,9 @@ export default function SegmentsView() {
   return (
     <>
       <FilterBar crumbs={streamCrumbs(nav, 'segments')}>
-        <SearchBox value={q} onChange={setQ} placeholder="Hľadať segment…" className="py-1.5 px-2.5 text-xs w-48" />
+        <SearchBox value={q} onChange={setQ} placeholder="Hľadať blok…" className="py-1.5 px-2.5 text-xs w-48" />
         <button className="btn" onClick={() => nav.go({ view: 'calendar', stream })}><FontAwesomeIcon icon={faCalendarDays} /> Kalendár</button>
-        <button className="btn-primary py-1.5 text-xs" onClick={() => setOpen('new')}><FontAwesomeIcon icon={faPlus} /> Nový segment</button>
+        <button className="btn-primary py-1.5 text-xs" onClick={() => setOpen('new')}><FontAwesomeIcon icon={faPlus} /> Nový blok</button>
       </FilterBar>
 
       <div className="page-pad space-y-4">
@@ -150,37 +171,47 @@ function SegmentDrawer({ seg, segs, segName, tracks, rules, stream, reload, onCr
   const [tab, setTab] = useState<'song' | 'jingle' | 'slots' | 'rules'>(zostava ? 'slots' : 'song');
   const [busy, setBusy] = useState(false);
   const [rule, setRule] = useState<Rule | 'new' | null>(null);
+  useEffect(() => {
+    if (!seg) return;
+    const theirs = draftOf(seg);
+    if (JSON.stringify(theirs) === JSON.stringify(saved)) return;
+    setDraft((d) => mergeDraft(saved, d, theirs));
+    setSaved(theirs);
+  }, [seg]); // eslint-disable-line react-hooks/exhaustive-deps
   const dirty = JSON.stringify(draft) !== JSON.stringify(saved);
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setDraft((d) => ({ ...d, [k]: v }));
   // a segment's song pool takes music and recordings (a talk show, the news); jingles stay apart
   const songs = useMemo(() => tracks.filter((t) => t.kind !== 'jingle'), [tracks]);
   const jingles = useMemo(() => tracks.filter((t) => t.kind === 'jingle'), [tracks]);
+  const count = (role: 'song' | 'jingle') => new Set([...draft[role === 'song' ? 'songIds' : 'jingleIds'], ...folderTracks(role === 'song' ? songs : jingles, draft.folders, role, seg).keys()]).size;
+  const pickerProps = (role: 'song' | 'jingle') => ({ seg, folders: draft.folders, onFolders: (v: SegFolder[]) => set('folders', v), role });
+  const targets = segs.filter((s) => s.id !== seg?.id && s.orderMode === 'shuffle' && (me.manageAll || s.ownerId === me.id || s.id === draft.expireTo));
   const isDefault = !!seg?.isDefault;
-  const noun = zostava ? 'zostava' : 'segment';
-  const Noun = zostava ? 'Zostava' : 'Segment';
+  const noun = zostava ? 'zostava' : 'blok';
+  const Noun = zostava ? 'Zostava' : 'Blok';
 
   const pickMode = (m: Mode) => { setMode(m); setTab(m === 'sequence' ? 'slots' : 'song'); };
   const save = async () => {
     setBusy(true);
     try {
-      const body = { ...draft, name: draft.name.trim() || (zostava ? 'Nová zostava' : 'Nový segment'), ...(!seg && { orderMode: mode }) };
+      const body = { ...draft, name: draft.name.trim() || (zostava ? 'Nová zostava' : 'Nový blok'), ...(!seg && { orderMode: mode }) };
       const s = await api<Segment>(seg ? `/api/segments/${seg.id}` : '/api/segments', { method: seg ? 'PUT' : 'POST', json: body });
       const d = draftOf(s);
       setDraft(d); setSaved(d);
       await reload();
-      toast(zostava ? (seg ? 'Zostava uložená.' : 'Zostava vytvorená.') : (seg ? 'Segment uložený.' : 'Segment vytvorený.'));
+      toast(zostava ? (seg ? 'Zostava uložená.' : 'Zostava vytvorená.') : (seg ? 'Blok uložený.' : 'Blok vytvorený.'));
       if (!seg) onCreated(s.id);
     } catch (e) { toast((e as Error).message, 'err'); } finally { setBusy(false); }
   };
   const close = async () => {
-    if (!dirty || await confirmDialog({ title: 'Zahodiť neuložené zmeny?', text: zostava ? 'Zmeny v tejto zostave sa neuložia.' : 'Zmeny v tomto segmente sa neuložia.', confirmLabel: 'Zahodiť', danger: true })) onClose();
+    if (!dirty || await confirmDialog({ title: 'Zahodiť neuložené zmeny?', text: zostava ? 'Zmeny v tejto zostave sa neuložia.' : 'Zmeny v tomto bloku sa neuložia.', confirmLabel: 'Zahodiť', danger: true })) onClose();
   };
   const remove = async () => {
     if (!seg || !await confirmDialog({
-      title: `Zmazať ${zostava ? 'zostavu' : 'segment'} „${seg.name}“?`,
+      title: `Zmazať ${zostava ? 'zostavu' : 'blok'} „${seg.name}“?`,
       text: `Zmažú sa aj ${zostava ? 'jej' : 'jeho'} pravidlá${zostava ? '' : ' a sloty zostáv, ktoré z neho hrajú'}. Skladby v knižnici ostanú.`, danger: true,
     })) return;
-    try { await api(`/api/segments/${seg.id}`, { method: 'DELETE' }); await reload(); toast(zostava ? 'Zostava zmazaná.' : 'Segment zmazaný.'); onClose(); } catch (e) { toast((e as Error).message, 'err'); }
+    try { await api(`/api/segments/${seg.id}`, { method: 'DELETE' }); await reload(); toast(zostava ? 'Zostava zmazaná.' : 'Blok zmazaný.'); onClose(); } catch (e) { toast((e as Error).message, 'err'); }
   };
   const jingleOptions = [{ value: 0, label: '— žiadny —' }, ...jingles.map((j) => ({ value: j.id, label: j.title, hint: dur(j.durationSec) }))];
   const sorted = [...rules].sort((a, b) => Number(b.stream === stream) - Number(a.stream === stream));
@@ -188,20 +219,20 @@ function SegmentDrawer({ seg, segs, segName, tracks, rules, stream, reload, onCr
 
   return (
     <Drawer width={1040} onClose={close}
-      title={seg ? (isDefault ? `Default · /${seg.defaultOf ?? '?'}.mp3` : Noun) : zostava ? 'Nová zostava' : 'Nový segment'}
+      title={seg ? (isDefault ? `Default · /${seg.defaultOf ?? '?'}.mp3` : Noun) : zostava ? 'Nová zostava' : 'Nový blok'}
       subtitle={isDefault ? 'hrá 24/7 pod všetkými pravidlami' : seg ? `vlastník: ${seg.ownerName ?? '—'}` : zostava ? 'pomenuj ju, poskladaj sloty v poradí a ulož' : 'pomenuj ho, vyber skladby a ulož'}
       footer={editable ? <>
-        <button className="btn-primary py-1.5 text-xs" disabled={busy || (!!seg && !dirty)} onClick={save}>{seg ? 'Uložiť' : zostava ? 'Vytvoriť zostavu' : 'Vytvoriť segment'}</button>
+        <button className="btn-primary py-1.5 text-xs" disabled={busy || (!!seg && !dirty)} onClick={save}>{seg ? 'Uložiť' : zostava ? 'Vytvoriť zostavu' : 'Vytvoriť blok'}</button>
         {dirty && seg && <button className="btn-ghost" onClick={() => setDraft(saved)}>Zrušiť zmeny</button>}
         {dirty && <span className="text-xs text-orange-400">neuložené zmeny</span>}
         <span className="flex-1" />
-        {seg && !isDefault && <button className="btn-ghost hover:text-red-400" onClick={remove}><FontAwesomeIcon icon={faTrash} /> Zmazať {zostava ? 'zostavu' : 'segment'}</button>}
-      </> : <span className="text-xs text-gray-400"><FontAwesomeIcon icon={faLock} className="mr-2" />{zostava ? 'Túto zostavu' : 'Tento segment'} môže meniť len vlastník alebo správca.</span>}>
+        {seg && !isDefault && <button className="btn-ghost hover:text-red-400" onClick={remove}><FontAwesomeIcon icon={faTrash} /> Zmazať {zostava ? 'zostavu' : 'blok'}</button>}
+      </> : <span className="text-xs text-gray-400"><FontAwesomeIcon icon={faLock} className="mr-2" />{zostava ? 'Túto zostavu' : 'Tento blok'} môže meniť len vlastník alebo správca.</span>}>
 
       {!seg && (
         <div className="flex items-center gap-3 flex-wrap mb-3">
           <Segmented value={mode} onChange={pickMode} options={[
-            { value: 'shuffle', label: 'Segment · náhodne', icon: faShuffle },
+            { value: 'shuffle', label: 'Blok · náhodne', icon: faShuffle },
             { value: 'sequence', label: 'Zostava · v poradí', icon: faListOl },
           ]} />
           <span className="text-xs text-gray-500">{zostava
@@ -212,20 +243,30 @@ function SegmentDrawer({ seg, segs, segName, tracks, rules, stream, reload, onCr
 
       <div className="flex items-center gap-3 flex-wrap mb-3">
         <ColorField value={draft.color} disabled={!editable} onChange={(v) => set('color', v)} />
-        <input className="field text-base font-semibold flex-1 min-w-[200px]" placeholder={zostava ? 'Názov zostavy' : 'Názov segmentu'} autoFocus={!seg} maxLength={60}
+        <input className="field text-base font-semibold flex-1 min-w-[200px]" placeholder={zostava ? 'Názov zostavy' : 'Názov bloku'} autoFocus={!seg} maxLength={60}
           value={draft.name} disabled={!editable || isDefault} onChange={(e) => set('name', e.target.value)} />
         <Segmented value={tab} onChange={setTab} options={[
           ...(zostava
             ? [{ value: 'slots' as const, label: `Poradie · ${draft.slots.length}`, icon: faListOl }]
-            : [{ value: 'song' as const, label: `Skladby · ${draft.songIds.length}`, icon: faMusic }, { value: 'jingle' as const, label: `Jingle · ${draft.jingleIds.length}`, icon: faBell }]),
+            : [{ value: 'song' as const, label: `Skladby · ${count('song')}`, icon: faMusic }, { value: 'jingle' as const, label: `Jingle · ${count('jingle')}`, icon: faBell }]),
           ...(isDefault ? [] : [{ value: 'rules' as const, label: `Vysielanie · ${rules.length}`, icon: faTowerBroadcast }]),
         ]} />
       </div>
 
-      {tab === 'song' && (
-        <TrackPicker key="song" kind="song" all={songs} chosen={draft.songIds} editable={editable} onChange={(ids) => set('songIds', ids)}
+      {tab === 'song' && <>
+        <div className="flex items-center gap-2 flex-wrap mb-3 px-3 py-2 bg-gray-900/40 rounded-lg text-xs text-gray-400">
+          <FontAwesomeIcon icon={faHourglassHalf} className={draft.expireDays ? 'text-red-400' : 'text-gray-500'} />
+          <span>Skladba vypadne po</span>
+          <NumberField className="w-36" value={draft.expireDays} min={0} max={3650} suffix="dňoch" disabled={!editable} onChange={(v) => set('expireDays', v)} />
+          {draft.expireDays > 0 ? <>
+            <span>a</span>
+            <Select small className="w-56" value={draft.expireTo ?? 0} disabled={!editable} onChange={(v) => set('expireTo', v || null)}
+              options={[{ value: 0, label: 'ide preč' }, ...targets.map((s) => ({ value: s.id, label: `presunie sa do: ${s.name}` }))]} />
+          </> : <span>(0 = nikdy)</span>}
+        </div>
+        <TrackPicker key="song" kind="song" {...pickerProps('song')} expireDays={draft.expireDays} all={songs} chosen={draft.songIds} editable={editable} onChange={(ids) => set('songIds', ids)}
           hint="Hrajú náhodne: najprv nehrané, potom tie, čo hrali najdávnejšie." />
-      )}
+      </>}
 
       {tab === 'jingle' && <>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-3 p-3 bg-gray-900/40 rounded-lg">
@@ -233,7 +274,7 @@ function SegmentDrawer({ seg, segs, segName, tracks, rules, stream, reload, onCr
           <Field label="Úvodný jingle"><Select value={draft.startJingleId ?? 0} options={jingleOptions} disabled={!editable} onChange={(v) => set('startJingleId', v || null)} /></Field>
           <Field label="Záverečný jingle"><Select value={draft.endJingleId ?? 0} options={jingleOptions} disabled={!editable} onChange={(v) => set('endJingleId', v || null)} /></Field>
         </div>
-        <TrackPicker key="jingle" kind="jingle" all={jingles} chosen={draft.jingleIds} editable={editable} onChange={(ids) => set('jingleIds', ids)}
+        <TrackPicker key="jingle" kind="jingle" {...pickerProps('jingle')} expireDays={0} all={jingles} chosen={draft.jingleIds} editable={editable} onChange={(ids) => set('jingleIds', ids)}
           hint={draft.jingleEvery ? `Jeden z nich zahrá po každých ${draft.jingleEvery} skladbách.` : 'Jingle medzi skladbami sú vypnuté.'} />
       </>}
 
@@ -248,7 +289,7 @@ function SegmentDrawer({ seg, segs, segName, tracks, rules, stream, reload, onCr
             <p className="text-xs text-gray-400">Kedy {noun} hrá. Pri prekrytí hrá vyššia priorita (Default má 0).</p>
             {editable && seg && canProgram(stream) && <button className="btn flex-shrink-0" onClick={() => setRule('new')}><FontAwesomeIcon icon={faPlus} /> Pridať pravidlo</button>}
           </div>
-          {!seg ? <div className="empty bg-gray-900/40 rounded-lg">Najprv {zostava ? 'zostavu' : 'segment'} vytvor, potom {zostava ? 'jej' : 'mu'} pridáš pravidlá.</div>
+          {!seg ? <div className="empty bg-gray-900/40 rounded-lg">Najprv {zostava ? 'zostavu' : 'blok'} vytvor, potom {zostava ? 'jej' : 'mu'} pridáš pravidlá.</div>
             : sorted.length ? (
               <div className="space-y-1.5">
                 {sorted.map((r) => {
@@ -281,15 +322,44 @@ function SegmentDrawer({ seg, segs, segName, tracks, rules, stream, reload, onCr
   );
 }
 
+const under = (folder: string, root: string) => folder === root || folder.startsWith(`${root}/`);
+
+/**
+ * Tracks that are in the segment through its linked folders → which folder. For a saved link the server's list counts
+ * (it leaves out songs the age rule already took out); a link made just now shows everything in the folder.
+ */
+function folderTracks(lib: Track[], folders: SegFolder[], role: 'song' | 'jingle', seg: Segment | null): Map<number, string> {
+  const m = new Map<number, string>();
+  for (const f of folders) {
+    if (f.role !== role) continue;
+    const known = !!seg?.folders.some((x) => x.role === role && x.folder === f.folder);
+    for (const t of lib) if (under(t.folder, f.folder) && !m.has(t.id) && (!known || seg!.added[t.id])) m.set(t.id, f.folder);
+  }
+  return m;
+}
+
+/** When a song leaves by the age rule: time left in red, the date under it. */
+function Leaves({ at }: { at: number }) {
+  return (
+    <span className="flex-shrink-0 text-right whitespace-nowrap leading-tight" title="Kedy skladba vypadne z bloku">
+      <span className="block text-xs font-medium text-red-400">{timeLeft(at - Date.now())}</span>
+      <span className="block text-[10px] text-gray-500">{dateSk(at)}</span>
+    </span>
+  );
+}
+
+interface Expired { id: number; trackId: number; at: number; to: string | null }
+
 const pane = 'bg-gray-900/40 rounded-lg p-3 flex flex-col min-h-0 h-[calc(100vh-270px)] min-h-[320px]';
-// the same, below the "Zo segmentu / Pevný súbor" switch
+// the same, below the "Z bloku / Pevný súbor" switch
 const paneShort = 'bg-gray-900/40 rounded-lg p-3 flex flex-col min-h-0 h-[calc(100vh-316px)] min-h-[280px]';
 
 /**
  * Left: what is in the segment. Right: the library as a browser (folders, search, genre and tag filter), so you see
  * what there is to pick without leaving the drawer. Files dropped anywhere here are uploaded and added.
  */
-function TrackPicker({ kind, all, chosen, editable, hint, onChange }: {
+function TrackPicker({ kind, all, chosen, editable, hint, onChange, seg, folders, onFolders, role, expireDays }: {
+  seg: Segment | null; folders: SegFolder[]; onFolders: (v: SegFolder[]) => void; role: 'song' | 'jingle'; expireDays: number;
   kind: 'song' | 'jingle'; all: Track[]; chosen: number[]; editable: boolean; hint: string; onChange: (ids: number[]) => void;
 }) {
   const up = useUploader();
@@ -299,57 +369,107 @@ function TrackPicker({ kind, all, chosen, editable, hint, onChange }: {
   const lib = useMemo(() => [...extra.filter((e) => !all.some((t) => t.id === e.id)), ...all], [all, extra]);
   const byId = useMemo(() => new Map(lib.map((t) => [t.id, t])), [lib]);
   const picked = chosen.map((id) => byId.get(id)).filter((t): t is Track => !!t);
-  const inSeg = new Set(chosen);
-  const total = picked.reduce((a, t) => a + t.durationSec, 0);
+  const linked = useMemo(() => folderTracks(lib, folders, role, seg), [lib, folders, role, seg]);
+  const mine = new Set(chosen);
+  const inSeg = new Set([...chosen, ...linked.keys()]);
+  const total = [...inSeg].reduce((a, id) => a + (byId.get(id)?.durationSec ?? 0), 0);
+  const roots = folders.filter((x) => x.role === role).map((x) => x.folder);
+  const [openFolder, setOpenFolder] = useState<string | null>(null);
+  const [gone, setGone] = useState<Expired[]>([]);
+  const [showGone, setShowGone] = useState(false);
+  useEffect(() => {
+    if (seg && role === 'song') api<{ expired: Expired[] }>(`/api/segments/${seg.id}`).then((r) => setGone(r.expired)).catch(() => {});
+  }, [seg, role]);
+  const leavesAt = (id: number) => (seg?.added[id]?.at ?? Date.now()) + expireDays * 86_400_000;
+  const link = (p: string) => onFolders(roots.includes(p) ? folders.filter((x) => x.role !== role || x.folder !== p) : [...folders, { folder: p, role }]);
   const what = kind === 'song' ? 'skladby' : 'jingle';
 
-  const toggle = (t: Track) => onChange(inSeg.has(t.id) ? chosen.filter((id) => id !== t.id) : [...chosen, t.id]);
+  const toggle = (t: Track) => !mine.has(t.id) && linked.has(t.id)
+    ? toast(`Je tu cez priečinok „${linked.get(t.id)}“. Odpoj priečinok alebo ju z neho presuň.`, 'err')
+    : onChange(mine.has(t.id) ? chosen.filter((id) => id !== t.id) : [...chosen, t.id]);
   const drop = async (files: File[]) => {
     if (!editable || !files.length) return;
     const done = await up.upload(files, kf || kind, dir);
     setExtra((e) => [...done, ...e]);
-    onChange([...chosen, ...done.map((t) => t.id)]);
+    onChange([...chosen, ...done.filter((t) => !roots.some((r) => under(t.folder, r))).map((t) => t.id)]); // a linked folder brings its own
   };
   const empty = async () => {
-    if (await confirmDialog({ title: `Odobrať všetkých ${picked.length} zo segmentu?`, text: 'V knižnici ostanú.', confirmLabel: 'Odobrať', danger: true })) onChange([]);
+    if (await confirmDialog({ title: `Odobrať všetkých ${inSeg.size} z bloku?`, text: roots.length ? 'V knižnici ostanú. Odpoja sa aj priečinky.' : 'V knižnici ostanú.', confirmLabel: 'Odobrať', danger: true })) { onChange([]); onFolders(folders.filter((x) => x.role !== role)); }
+  };
+
+  const row = (t: Track, viaFolder = false) => (
+    <div key={t.id} className={`flex items-center gap-2.5 px-2.5 py-2 rounded-lg ${viaFolder ? 'bg-gray-700/50 ml-6' : 'bg-gray-700'}`}>
+      <PlayButton track={t} />
+      {t.kind === 'recording' && <KindIcon kind={t.kind} />}
+      <div className="min-w-0 flex-1">
+        <TrackTitle track={t} />
+        {(t.artist || t.genres.length > 0) && <div className="text-xs text-gray-400 truncate">{[t.artist, ...t.genres].filter(Boolean).join(' · ')}</div>}
+        <PreviewBar track={t} />
+      </div>
+      {expireDays > 0 && <Leaves at={leavesAt(t.id)} />}
+      <span className="text-xs text-gray-400 tabular-nums">{dur(t.durationSec)}</span>
+      {editable && !viaFolder && <button className="btn-ghost hover:text-red-400" title="Odobrať" onClick={() => toggle(t)}><FontAwesomeIcon icon={faXmark} /></button>}
+    </div>
+  );
+  const folderRow = (p: string) => {
+    const inside = lib.filter((t) => linked.get(t.id) === p && !mine.has(t.id));
+    const open = openFolder === p;
+    return (
+      <div key={p} className="space-y-1">
+        <div className="flex items-center gap-2.5 px-2.5 py-2 bg-gray-700 rounded-lg cursor-pointer" onClick={() => setOpenFolder(open ? null : p)}>
+          <span className="w-7 flex justify-center"><FontAwesomeIcon icon={faFolder} className="text-yellow-500/80" /></span>
+          <div className="min-w-0 flex-1">
+            <div className="text-sm text-white truncate">{p.split('/').pop()}</div>
+            <div className="text-xs text-gray-400 truncate"><FontAwesomeIcon icon={faLink} className="mr-1.5 text-[10px]" />prepojený priečinok · {inside.length}{p.includes('/') && ` · ${p}`}</div>
+          </div>
+          <span className="text-xs text-gray-400 tabular-nums">{dur(inside.reduce((a, t) => a + t.durationSec, 0))}</span>
+          <FontAwesomeIcon icon={faChevronRight} className={`text-[10px] text-gray-500 transition ${open ? 'rotate-90' : ''}`} />
+          {editable && <button className="btn-ghost hover:text-red-400" title="Odpojiť priečinok" onClick={(e) => { e.stopPropagation(); link(p); }}><FontAwesomeIcon icon={faXmark} /></button>}
+        </div>
+        {open && inside.map((t) => row(t, true))}
+      </div>
+    );
+  };
+  const goneRow = (x: Expired) => {
+    const t = byId.get(x.trackId);
+    return t && (
+      <div key={x.id} className="flex items-center gap-2.5 px-2.5 py-2 bg-gray-700/50 rounded-lg">
+        <PlayButton track={t} />
+        <div className="min-w-0 flex-1">
+          <TrackTitle track={t} />
+          <div className="text-xs text-gray-400 truncate">{[t.artist, x.to ? `presunutá do: ${x.to}` : 'vypadla'].filter(Boolean).join(' · ')}</div>
+        </div>
+        <span className="text-xs text-gray-500 tabular-nums">{dateSk(x.at)}</span>
+        {editable && !inSeg.has(t.id) && <button className="btn-ghost" title="Vrátiť do bloku" onClick={() => onChange([...chosen, t.id])}><FontAwesomeIcon icon={faRotateLeft} /></button>}
+      </div>
+    );
   };
 
   const chosenPane = (
     <div className={pane}>
       <div className="flex items-center gap-2 mb-1 whitespace-nowrap">
-        <h3 className="text-sm font-semibold text-white">V segmente</h3>
-        <span className="text-xs text-gray-400">{picked.length}{kind === 'song' && ` · ${dur(total)}`}</span>
+        <h3 className="text-sm font-semibold text-white">V bloku</h3>
+        <span className="text-xs text-gray-400">{inSeg.size}{kind === 'song' && ` · ${dur(total)}`}</span>
         <span className="flex-1" />
-        {editable && picked.length > 0 && <button className="btn-ghost" onClick={empty}>Vyprázdniť</button>}
+        {gone.length > 0 && <button className={`btn-ghost ${showGone ? '!text-white bg-gray-700' : ''}`} onClick={() => setShowGone(!showGone)}><FontAwesomeIcon icon={faHourglassHalf} /> Vypadnuté · {gone.length}</button>}
+        {editable && !showGone && inSeg.size > 0 && <button className="btn-ghost" onClick={empty}>Vyprázdniť</button>}
       </div>
       <p className="text-xs text-gray-500 mb-2">{hint}</p>
       <div className="flex-1 min-h-0 overflow-auto space-y-1 pr-1">
-        {picked.map((t) => (
-          <div key={t.id} className="flex items-center gap-2.5 px-2.5 py-2 bg-gray-700 rounded-lg">
-            <PlayButton track={t} />
-            {t.kind === 'recording' && <KindIcon kind={t.kind} />}
-            <div className="min-w-0 flex-1">
-              <div className="text-sm text-white truncate">{t.title}</div>
-              {(t.artist || t.genres.length > 0) && <div className="text-xs text-gray-400 truncate">{[t.artist, ...t.genres].filter(Boolean).join(' · ')}</div>}
-              <PreviewBar track={t} />
-            </div>
-            <span className="text-xs text-gray-400 tabular-nums">{dur(t.durationSec)}</span>
-            {editable && <button className="btn-ghost hover:text-red-400" title="Odobrať" onClick={() => toggle(t)}><FontAwesomeIcon icon={faXmark} /></button>}
-          </div>
-        ))}
-        {!picked.length && <div className="empty">{editable ? `Prázdne. Pridaj ${what} z knižnice vpravo alebo sem pusti súbory.` : 'Prázdne.'}</div>}
+        {showGone && gone.length > 0 ? gone.map(goneRow) : <>{roots.map(folderRow)}{picked.map((t) => row(t))}</>}
+        {!picked.length && !roots.length && !showGone && <div className="empty">{editable ? `Prázdne. Pridaj ${what} z knižnice vpravo alebo sem pusti súbory.` : 'Prázdne.'}</div>}
       </div>
     </div>
   );
   if (!editable) return <div className="max-w-2xl">{chosenPane}</div>;
 
   return (
-    <DropZone onFiles={drop} label={`Pusti ${what}: nahrajú sa do „${dir || 'Knižnica'}“ a pridajú do segmentu`}>
+    <DropZone onFiles={drop} label={`Pusti ${what}: nahrajú sa do „${dir || 'Knižnica'}“ a pridajú do bloku`}>
       <UploadProgress items={up.items} />
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
         {chosenPane}
         <LibraryPane lib={lib} dir={dir} setDir={setDir} kf={kf} setKf={setKf} busy={up.busy} what={what}
-          isOn={(t) => inSeg.has(t.id)} onPick={toggle} onPickMany={(list) => onChange([...chosen, ...list.filter((t) => !inSeg.has(t.id)).map((t) => t.id)])} onFiles={drop} />
+          links={roots} onLink={link} isOn={(t) => inSeg.has(t.id)} onPick={toggle} onPickMany={(list) => onChange([...chosen, ...list.filter((t) => !inSeg.has(t.id)).map((t) => t.id)])} onFiles={drop} />
       </div>
     </DropZone>
   );
@@ -359,22 +479,26 @@ function TrackPicker({ kind, all, chosen, editable, hint, onChange }: {
  * The library browser on the right of the track pickers. `multi`: a file may be picked more than once (Zostava),
  * so a click always adds and rows show how many times they are in; otherwise a click toggles.
  */
-function LibraryPane({ lib, dir, setDir, kf, setKf, busy, what, multi, short, isOn, count, onPick, onPickMany, onFiles }: {
+function LibraryPane({ lib, dir, setDir, kf, setKf, busy, what, multi, short, links, onLink, isOn, count, onPick, onPickMany, onFiles }: {
+  /** folders linked to the segment, and the switch for one */
+  links?: string[]; onLink?: (folder: string) => void;
   lib: Track[]; dir: string; setDir: (d: string) => void; kf: Track['kind'] | ''; setKf: (k: Track['kind'] | '') => void; busy: boolean; what: string;
   multi?: boolean; short?: boolean; isOn: (t: Track) => boolean; count?: (t: Track) => number; onPick: (t: Track) => void; onPickMany: (list: Track[]) => void; onFiles: (files: File[]) => void;
 }) {
   const [q, setQ] = useState('');
   const [genre, setGenre] = useState('');
   const [tag, setTag] = useState('');
+  const [who, setWho] = useState('');
+  const people = useMemo(() => [...new Map(lib.filter((t) => t.uploadedBy).map((t) => [t.uploadedBy!, t.uploaderName ?? '?']))].sort((a, b) => a[1].localeCompare(b[1])), [lib]);
   const kinds = useMemo(() => TRACK_KINDS.filter((k) => lib.some((t) => t.kind === k.value)), [lib]);
   const pool = useMemo(() => (kf ? lib.filter((t) => t.kind === kf) : lib), [lib, kf]);
   const genres = useMemo(() => [...new Set(pool.flatMap((t) => t.genres))].sort((a, b) => a.localeCompare(b)), [pool]);
   const tags = useMemo(() => [...new Set(pool.flatMap((t) => t.tags))].sort(), [pool]);
-  const filtering = !!(q || genre || tag);
+  const filtering = !!(q || genre || tag || who);
   const f = q.trim().toLowerCase();
   const inDir = (t: Track, p: string) => !p || t.folder === p || t.folder.startsWith(`${p}/`);
   const shown = pool.filter((t) => (filtering
-    ? (!f || `${t.title} ${t.artist ?? ''} ${t.folder}`.toLowerCase().includes(f)) && (!genre || t.genres.includes(genre)) && (!tag || t.tags.includes(tag))
+    ? (!f || `${t.title} ${t.artist ?? ''} ${t.folder}`.toLowerCase().includes(f)) && (!genre || t.genres.includes(genre)) && (!tag || t.tags.includes(tag)) && (!who || t.uploadedBy === who)
     : t.folder === dir));
   const subs = filtering ? [] : [...new Set(pool.filter((t) => t.folder !== dir && inDir(t, dir)).map((t) => t.folder.split('/').slice(0, dir ? dir.split('/').length + 1 : 1).join('/')))].sort();
   const missing = shown.filter((t) => !isOn(t));
@@ -392,10 +516,11 @@ function LibraryPane({ lib, dir, setDir, kf, setKf, busy, what, multi, short, is
         </label>
       </div>
       <SearchBox value={q} onChange={setQ} placeholder="Hľadať názov, interpreta, priečinok…" />
-      <div className={`grid gap-2 mt-2 ${kinds.length > 1 ? 'grid-cols-3' : 'grid-cols-2'}`}>
+      <div className={`grid gap-2 mt-2 ${kinds.length > 1 ? 'grid-cols-2 xl:grid-cols-4' : 'grid-cols-3'}`}>
         {kinds.length > 1 && <Select small icon={faFilter} value={kf} onChange={setKf} options={[{ value: '' as const, label: 'Všetky druhy' }, ...kinds.map((k) => ({ value: k.value, label: k.plural, icon: k.icon }))]} />}
         <Select small icon={faGuitar} value={genre} onChange={setGenre} options={[{ value: '', label: 'Všetky žánre' }, ...genres.map((g) => ({ value: g, label: g }))]} />
         <Select small icon={faHashtag} value={tag} onChange={setTag} options={[{ value: '', label: 'Všetky tagy' }, ...tags.map((g) => ({ value: g, label: `#${g}` }))]} />
+        <Select small icon={faUser} value={who} onChange={setWho} options={[{ value: '', label: 'Pridal ktokoľvek' }, ...people.map(([id, name]) => ({ value: id, label: name }))]} />
       </div>
 
       <div className="flex items-center gap-1.5 mt-3 mb-1.5 text-xs min-h-[26px]">
@@ -422,6 +547,10 @@ function LibraryPane({ lib, dir, setDir, kf, setKf, busy, what, multi, short, is
               <span className="w-7 flex justify-center"><FontAwesomeIcon icon={faFolder} className="text-yellow-500/80" /></span>
               <span className="flex-1 min-w-0 truncate text-sm text-white">{p.split('/').pop()}</span>
               <span className="text-xs text-gray-400">{inside.length}</span>
+              {onLink && (links!.some((x) => x !== p && under(p, x)) ? null : (
+                <button className={`btn-ghost ${links!.includes(p) ? '!text-green-400' : ''}`} title={links!.includes(p) ? 'Odpojiť priečinok' : 'Prepojiť: čo do priečinka pribudne alebo z neho zmizne, zmení sa aj tu'}
+                  onClick={(e) => { e.stopPropagation(); onLink(p); }}><FontAwesomeIcon icon={links!.includes(p) ? faLinkSlash : faLink} /> {links!.includes(p) ? 'odpojiť' : 'prepojiť'}</button>
+              ))}
               {left.length > 0
                 ? <button className="btn-ghost" title="Pridať celý priečinok" onClick={(e) => { e.stopPropagation(); onPickMany(left); }}><FontAwesomeIcon icon={faPlus} /> všetko</button>
                 : <FontAwesomeIcon icon={faCheck} className="text-xs text-green-400 px-2" />}
@@ -436,7 +565,7 @@ function LibraryPane({ lib, dir, setDir, kf, setKf, busy, what, multi, short, is
               <PlayButton track={t} />
               <KindIcon kind={t.kind} />
               <div className="min-w-0 flex-1">
-                <div className="text-sm text-white truncate">{t.title}</div>
+                <TrackTitle track={t} />
                 <div className="text-xs text-gray-400 truncate">{[t.artist, ...t.genres, ...t.tags.map((x) => `#${x}`), filtering && (t.folder || 'Knižnica')].filter(Boolean).join(' · ') || '—'}</div>
                 <PreviewBar track={t} />
               </div>
@@ -501,7 +630,7 @@ function SlotEditor({ slots, loop, segs, segName, tracks, editable, onChange, on
     <div className={pane}>
       <div className="flex items-center gap-2 mb-2 whitespace-nowrap flex-wrap">
         <h3 className="text-sm font-semibold text-white">Poradie</h3>
-        <span className="text-xs text-gray-400">{slots.length}{len.fixed > 0 && ` · ${dur(len.fixed)}${len.open ? ' + výber zo segmentov' : ''}`}</span>
+        <span className="text-xs text-gray-400">{slots.length}{len.fixed > 0 && ` · ${dur(len.fixed)}${len.open ? ' + výber z blokov' : ''}`}</span>
       </div>
       <div className="flex items-center gap-2 mb-2 flex-wrap">
         <span className="text-xs text-gray-400">Po poslednom slote</span>
@@ -531,15 +660,15 @@ function SlotEditor({ slots, loop, segs, segName, tracks, editable, onChange, on
                   <FontAwesomeIcon icon={x.pick === 'jingle' ? faBell : faShuffle} className="text-[10px]" style={{ color: s?.color ?? '#9ca3af' }} />
                 </span>
                 <div className="min-w-0 flex-1">
-                  <div className="text-sm text-white truncate">{s?.name ?? segName.get(x.segmentId ?? -1) ?? 'zmazaný segment'}</div>
-                  <div className="text-xs text-gray-400 truncate">{x.pick === 'jingle' ? 'náhodný jingle zo segmentu' : 'náhodne zo segmentu'}{s?.ownerName && !s.isDefault ? ` · ${s.ownerName}` : ''}</div>
+                  <div className="text-sm text-white truncate">{s?.name ?? segName.get(x.segmentId ?? -1) ?? 'zmazaný blok'}</div>
+                  <div className="text-xs text-gray-400 truncate">{x.pick === 'jingle' ? 'náhodný jingle z bloku' : 'náhodne z bloku'}{s?.ownerName && !s.isDefault ? ` · ${s.ownerName}` : ''}</div>
                 </div>
                 <NumberField className="w-24" value={x.count} min={1} max={50} disabled={!editable} suffix="×" onChange={(v) => patch(i, { count: v })} />
               </> : t ? <>
                 <PlayButton track={t} />
                 <KindIcon kind={t.kind} />
                 <div className="min-w-0 flex-1">
-                  <div className="text-sm text-white truncate">{t.title}</div>
+                  <TrackTitle track={t} />
                   <div className="text-xs text-gray-400 truncate">{t.artist ?? kindInfo(t.kind).label}</div>
                   <PreviewBar track={t} />
                 </div>
@@ -549,7 +678,7 @@ function SlotEditor({ slots, loop, segs, segName, tracks, editable, onChange, on
             </div>
           );
         })}
-        {!slots.length && <div className="empty">{editable ? 'Prázdne. Pridaj segment alebo súbor vpravo, alebo sem pusti súbory.' : 'Prázdne.'}</div>}
+        {!slots.length && <div className="empty">{editable ? 'Prázdne. Pridaj blok alebo súbor vpravo, alebo sem pusti súbory.' : 'Prázdne.'}</div>}
       </div>
     </div>
   );
@@ -562,13 +691,13 @@ function SlotEditor({ slots, loop, segs, segName, tracks, editable, onChange, on
         {order}
         <div className="flex flex-col gap-2 min-h-0">
           <Segmented value={src} onChange={setSrc} options={[
-            { value: 'segments', label: 'Zo segmentu', icon: faLayerGroup },
+            { value: 'segments', label: 'Z bloku', icon: faLayerGroup },
             { value: 'library', label: 'Pevný súbor', icon: faMusic },
           ]} />
           {src === 'segments' ? (
             <div className={paneShort}>
-              <p className="text-xs text-gray-500 mb-2">Slot zahrá náhodnú skladbu (alebo jingle) zo segmentu. O to, čo v ňom je, sa stará jeho vlastník.</p>
-              <SearchBox value={q} onChange={setQ} placeholder="Hľadať segment…" />
+              <p className="text-xs text-gray-500 mb-2">Slot zahrá náhodnú skladbu (alebo jingle) z bloku. O to, čo v ňom je, sa stará jeho vlastník.</p>
+              <SearchBox value={q} onChange={setQ} placeholder="Hľadať blok…" />
               <div className="flex-1 min-h-0 overflow-auto space-y-1 pr-1 mt-2">
                 {shownSegs.map((s) => (
                   <div key={s.id} className="flex items-center gap-2.5 px-2.5 py-2 rounded-lg hover:bg-gray-700/60">
@@ -581,7 +710,7 @@ function SlotEditor({ slots, loop, segs, segName, tracks, editable, onChange, on
                     {s.jingleIds.length > 0 && <button className="btn-ghost" onClick={() => addSeg(s, 'jingle')}><FontAwesomeIcon icon={faPlus} /> jingle</button>}
                   </div>
                 ))}
-                {!shownSegs.length && <div className="empty">{q ? 'Nič sa nenašlo.' : 'Zatiaľ žiadne segmenty.'}</div>}
+                {!shownSegs.length && <div className="empty">{q ? 'Nič sa nenašlo.' : 'Zatiaľ žiadne bloky.'}</div>}
               </div>
             </div>
           ) : (

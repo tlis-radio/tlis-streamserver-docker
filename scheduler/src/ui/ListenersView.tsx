@@ -100,7 +100,7 @@ export default function ListenersView({ me }: { me: Me }) {
             </ResponsiveContainer>
           ) : <Empty>Pre zvolené obdobie nie sú dostupné žiadne dáta.</Empty>}
         </Card>
-        <Card className="xl:col-span-2" title="Podľa segmentu" hint="Priemer a špička ľudí, kým segment hral.">
+        <Card className="xl:col-span-2" title="Podľa bloku" hint="Priemer a špička ľudí, kým blok hral.">
           {s?.segments.length ? (
             <div className="space-y-1.5 max-h-[300px] overflow-y-auto pr-1">
               {s.segments.map((x, i) => <Row key={x.name} rank={i + 1} title={x.name} sub={`špička ${x.peak} · ${Math.round(x.minutes / 6) / 10} h vo vysielaní`} value={x.avg} tone="purple" />)}

@@ -5,6 +5,7 @@ import { eq } from 'drizzle-orm';
 import { db, schema } from '@/db';
 import { HttpError, type User } from './auth';
 import { syncEpisode } from './cms';
+import { EXPLICIT_HOURS, mayPlay } from './explicit';
 import { removeFile } from './library';
 import { ruleValues, SINGLE_PRIORITY } from './rules';
 import { assertCanProgram, streamOf } from './streams';
@@ -37,6 +38,7 @@ export async function createBlock(u: User, b: BlockInput) {
   if (!track.durationSec) throw new HttpError(400, 'Súbor nemá známu dĺžku, nedá sa naplánovať.');
   const name = (b.title ?? '').trim().slice(0, 60) || track.title;
   const v = ruleValues({ segmentId: 0, stream, name, date: b.date, startMinute: b.startMinute, lengthMin: Math.min(1440, Math.ceil(track.durationSec / 60)), repeat: 'once', punctual: b.punctual ?? true });
+  if (v.expiresAt && !mayPlay(track, v.expiresAt - v.lengthMin * 60_000)) throw new HttpError(400, `Explicitná skladba smie hrať len ${EXPLICIT_HOURS}.`);
   cleanupEpisodes();
   return d.transaction((tx) => {
     const seg = tx.insert(schema.segments).values({

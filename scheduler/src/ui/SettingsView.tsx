@@ -54,7 +54,7 @@ function Permissions() {
       <div className="card overflow-x-auto mb-3">
         <h2 className="card-title">Oprávnenia podľa roly v CMS</h2>
         <div className="card-hint">
-          <b className="text-gray-300">Prístup</b> = nahrávať, spravovať vlastné segmenty. <b className="text-gray-300">Upravuje všetko</b> = aj cudzie segmenty, skladby,
+          <b className="text-gray-300">Prístup</b> = nahrávať, spravovať vlastné bloky. <b className="text-gray-300">Upravuje všetko</b> = aj cudzie bloky, skladby,
           Defaulty a mountpointy. <b className="text-gray-300">Vidí IP</b> = plné IP adresy poslucháčov (ostatní vidia 1.2.3.x).
           Stĺpce mountpointov = kto na ňom môže plánovať a meniť jeho Default; keď nie je zaškrtnutá žiadna rola, plánovať môže každý s prístupom
           a Default menia len správcovia. Admini z CMS môžu všetko.

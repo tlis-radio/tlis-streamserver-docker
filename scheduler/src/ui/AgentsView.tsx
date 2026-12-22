@@ -41,7 +41,7 @@ export default function AgentsView({ me }: { me: Me }) {
           <h2 className="card-title">Tvoj API kľúč</h2>
           <div className="card-hint">
             Jeden kľúč na účet. Agent s ním vidí všetko, čo vidíš ty ({me.roleName ?? 'tvoja rola'}{me.manageAll ? ', upravuje všetko' : ''}),
-            spravuje tvoje segmenty a pravidlá a číta štatistiky. Keď ti admin vezme prístup, kľúč prestane fungovať.
+            spravuje tvoje bloky a pravidlá a číta štatistiky. Keď ti admin vezme prístup, kľúč prestane fungovať.
           </div>
           {info === undefined ? <div className="empty">Načítavam…</div> : (
             <>
