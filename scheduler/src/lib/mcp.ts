@@ -5,7 +5,8 @@ import { db, schema } from '@/db';
 import { HttpError, canEdit, type User } from './auth';
 import { listSegments, loadSegment, assertCanEdit, canEditSegment, saveSegment, type SegmentInput, type SlotInput } from './segments';
 import { ruleValues, type RuleInput } from './rules';
-import { occurrences, liveRules, winner, activeAt } from './schedule';
+import { occurrences, liveRules, defaultPlays, splitAt } from './schedule';
+import { pieces } from './share';
 import { listenerStats } from './listeners';
 import { listStreams, streamNames, streamOf, streamsFor, assertCanProgram } from './streams';
 import { listFolders, cleanPath, cleanTags, parseTags } from './folders';
@@ -31,7 +32,7 @@ const segmentOut = (s: ReturnType<typeof listSegments>[number]) => ({
 const ruleOut = (r: typeof schema.rules.$inferSelect) => ({
   id: r.id, segmentId: r.segmentId, stream: r.stream, name: r.name, repeat: r.repeat, days: JSON.parse(r.days) as number[], date: r.date,
   start: `${String(Math.floor(r.startMinute / 60)).padStart(2, '0')}:${String(r.startMinute % 60).padStart(2, '0')}`,
-  lengthMin: r.lengthMin, priority: r.priority, expiresAt: time(r.expiresAt),
+  lengthMin: r.lengthMin, priority: r.priority, share: r.share, expiresAt: time(r.expiresAt),
 });
 const ZOSTAVA_HINT = 'a segment whose slots play in a fixed order. A slot is { type: "segment", segmentId, pick: "song" | "jingle", count } '
   + '(count items from that normal segment, with its shuffle) or { type: "track", trackId } (one fixed file: song, jingle or recording). '
@@ -65,7 +66,7 @@ function ruleInput(a: Json, base?: ReturnType<typeof ruleOut>): RuleInput {
     repeat: ((a.repeat as string) ?? base?.repeat ?? 'weekly') as 'weekly' | 'once',
     days: (a.days as number[]) ?? base?.days, date: (a.date as string) ?? base?.date ?? null,
     startMinute: minutes(a.start ?? base?.start), lengthMin: Number(a.lengthMin ?? base?.lengthMin),
-    priority: Number(a.priority ?? base?.priority ?? 1),
+    priority: Number(a.priority ?? base?.priority ?? 1), share: Number(a.share ?? base?.share ?? 100),
     until: a.until !== undefined ? (a.until ? new Date(`${a.until}T23:59:59`).getTime() : null) : (base?.repeat === 'weekly' && base.expiresAt ? Date.parse(base.expiresAt) : null),
   };
 }
@@ -87,9 +88,12 @@ export const TOOLS: Tool[] = [
     run: () => {
       const d = db();
       const onAir = streamNames().map((stream) => {
-        const o = activeAt(Date.now(), stream);
+        const parts = splitAt(Date.now(), stream);
+        const names = new Map(d.select({ id: schema.segments.id, name: schema.segments.name }).from(schema.segments).all().map((s) => [s.id, s.name]));
+        const o = parts.reduce((x, y) => (y.pct > x.pct ? y : x)).o; // the biggest share
         const seg = o ? d.select({ name: schema.segments.name }).from(schema.segments).where(eq(schema.segments.id, o.segmentId)).get() : undefined;
-        return { stream, segment: o ? seg?.name ?? null : 'Default', rule: o?.ruleName ?? null, priority: o?.priority ?? 0, until: time(o?.end) };
+        return { stream, segment: o ? seg?.name ?? null : 'Default', rule: o?.ruleName ?? null, priority: o?.priority ?? 0, until: time(o?.end),
+          ...(parts.length > 1 && { split: parts.map((p) => ({ segment: p.o ? names.get(p.o.segmentId) ?? null : 'Default', percent: Math.round(p.pct) })) }) };
       });
       return { now: new Date().toISOString(), onAir };
     },
@@ -231,13 +235,13 @@ type "zostava" instead makes a Zostava: ${ZOSTAVA_HINT}`,
   },
   {
     name: 'create_rule',
-    description: `Schedule a segment. repeat "weekly" needs days (${DAYS_HINT}); "once" needs date (YYYY-MM-DD) and expires when it ends. start "HH:MM" local time (Europe/Bratislava), lengthMin minutes, priority ≥ 1 (higher wins on overlap; Default is 0). until: optional YYYY-MM-DD end for weekly rules.`,
+    description: `Schedule a segment. repeat "weekly" needs days (${DAYS_HINT}); "once" needs date (YYYY-MM-DD) and expires when it ends. start "HH:MM" local time (Europe/Bratislava), lengthMin minutes, priority ≥ 1 (higher wins on overlap; Default is 0). share: 5-100, default 100 = percent of the songs it takes while others overlap with it; the highest priority takes its share first, the rest goes to what is below. until: optional YYYY-MM-DD end for weekly rules.`,
     inputSchema: {
       type: 'object', required: ['segmentId', 'start', 'lengthMin'],
       properties: {
         segmentId: num, name: { type: 'string' }, stream: { type: 'string' }, repeat: { type: 'string', enum: ['weekly', 'once'] },
         days: { type: 'array', items: { type: 'integer', minimum: 1, maximum: 7 } }, date: { type: 'string' },
-        start: { type: 'string' }, lengthMin: num, priority: num, until: { type: 'string' },
+        start: { type: 'string' }, lengthMin: num, priority: num, share: num, until: { type: 'string' },
       },
     },
     run: (u, a) => {
@@ -255,7 +259,7 @@ type "zostava" instead makes a Zostava: ${ZOSTAVA_HINT}`,
       type: 'object', required: ['id'],
       properties: {
         id: num, name: { type: 'string' }, stream: { type: 'string' }, repeat: { type: 'string', enum: ['weekly', 'once'] },
-        days: { type: 'array', items: num }, date: { type: 'string' }, start: { type: 'string' }, lengthMin: num, priority: num, until: { type: ['string', 'null'] },
+        days: { type: 'array', items: num }, date: { type: 'string' }, start: { type: 'string' }, lengthMin: num, priority: num, share: num, until: { type: ['string', 'null'] },
       },
     },
     run: (u, a) => {
@@ -279,24 +283,19 @@ type "zostava" instead makes a Zostava: ${ZOSTAVA_HINT}`,
     },
   },
   {
-    name: 'get_calendar', description: 'What plays when: rule occurrences between from and to (ISO dates, default: next 7 days, max 42 days) and the pieces actually on air after priorities. Gaps are Default.',
+    name: 'get_calendar', description: 'What plays when: rule occurrences between from and to (ISO dates, default: next 7 days, max 42 days) and the pieces actually on air after priorities. Pieces at the same time share the air: percent = share of the songs. Gaps are Default.',
     inputSchema: { type: 'object', properties: { from: { type: 'string' }, to: { type: 'string' }, stream: { type: 'string' } } },
     run: (_u, a) => {
       const from = a.from ? Date.parse(String(a.from)) : Date.now();
       const to = Math.min(a.to ? Date.parse(String(a.to)) : from + 7 * 86_400_000, from + 42 * 86_400_000);
       if (Number.isNaN(from) || Number.isNaN(to)) throw new HttpError(400, 'from/to must be ISO dates');
       const segs = new Map(listSegments().map((s) => [s.id, s.name]));
-      const list = occurrences(liveRules(streamOf(a.stream as string), from), from, to);
-      const cuts = [...new Set(list.flatMap((o) => [o.start, o.end]).concat(from, to))].filter((x) => x >= from && x <= to).sort((x, y) => x - y);
-      const onAir: { segment: string; rule: string; priority: number; start: string; end: string }[] = [];
-      let prevKey = '';
-      for (let i = 0; i < cuts.length - 1; i++) {
-        const w = winner(list.filter((o) => o.start <= cuts[i] && cuts[i] < o.end));
-        if (!w) { prevKey = ''; continue; }
-        if (w.key === prevKey) { onAir[onAir.length - 1].end = new Date(cuts[i + 1]).toISOString(); continue; }
-        onAir.push({ segment: segs.get(w.segmentId) ?? '?', rule: w.ruleName, priority: w.priority, start: new Date(cuts[i]).toISOString(), end: new Date(cuts[i + 1]).toISOString() });
-        prevKey = w.key;
-      }
+      const stream = streamOf(a.stream as string);
+      const list = occurrences(liveRules(stream, from), from, to);
+      const onAir = pieces(list, from, to, defaultPlays(stream)).flatMap((p) => p.parts.map(({ o, pct }) => ({
+        segment: o ? segs.get(o.segmentId) ?? '?' : 'Default', rule: o?.ruleName ?? null, priority: o?.priority ?? 0, ...(p.parts.length > 1 && { percent: Math.round(pct) }),
+        start: new Date(p.start).toISOString(), end: new Date(p.end).toISOString(),
+      })));
       return { stream: streamOf(a.stream as string), onAir };
     },
   },
@@ -324,7 +323,7 @@ type "zostava" instead makes a Zostava: ${ZOSTAVA_HINT}`,
 
 export const INSTRUCTIONS = `TLIS Kurátor: plans what the TLIS radio stream plays.
 Segments are named sets of songs and jingles (a Zostava instead plays slots in a fixed order, see create_segment). Rules say when a segment plays (days, start time, length, weekly or once, priority).
-The Default segment plays whenever no rule is on air. On overlap the higher priority wins; the current song always finishes.
+The Default segment plays whenever no rule is on air. On overlap the higher priority wins, or takes only its share (percent of the songs) and leaves the rest to what is below; the current song always finishes.
 Times are local (Europe/Bratislava). You act as the API key's owner and can only edit what they can edit.
 Everything a person sees on any screen can be read: get_studio (live now), get_system_status / get_infrastructure / get_request_log / get_errors
 (health of the system), get_listener_stats (Icecast), get_play_history, and the website statistics from the CMS: get_radio_overview,

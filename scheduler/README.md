@@ -40,6 +40,10 @@ engine; the curator decides *what* and *when*.
   the calendar. Every gap between rules on that mountpoint is its Default.
 - Overlaps: the highest priority wins (tie → the newer rule). E.g. *Chill* every Monday 7:00–9:00 at P1 and a
   one-off *Hard music* Monday 7:30 at P10: hard music takes over at 7:30, chill comes back after it.
+- **Share**: a rule can take only a part of the songs (`rules.share`, 5–100 %, `lib/share.ts`). The highest priority takes
+  its share first, what is left goes to the layers below, spread evenly. The lowest layer is the host: only its jingles play.
+- **Duplicates**: an upload is compared with the library by artist + title (`lib/duplicates.ts`); the person picks the
+  existing track or keeps the new one.
 - Layers on air: outside broadcast (`/extra.mp3`) > studio live (`/studio.mp3`, liquidsoap harbor) > curator >
   an offline tone (only if the curator is down or a Default is empty).
 - The current song always finishes; a segment can overrun by up to one song.

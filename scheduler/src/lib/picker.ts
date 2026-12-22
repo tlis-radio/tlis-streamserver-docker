@@ -15,17 +15,20 @@
 // A Zostava plays its slots in order instead of steps 3–5 (see sequenceItem).
 // Explicit tracks are never handed out outside their hours (explicit.ts), whatever asks for them. A segment left with
 // nothing to play lets the layer below it play.
+// Overlapping blocks can share the air (share.ts): the lowest of them is the host, its jingles, teasers and block key are
+// used as if it were alone, and some of its songs are handed over to the ones above it.
 // Teasers (teasers.ts) go between two songs of whatever is on air: jingle, then the ad.
 // The song currently playing is always finished; a segment can overrun its end by up to one song.
 //
 // Shuffle: never-played tracks first; otherwise a random pick among the least recently played half. Picking strictly
 // the oldest would freeze the first shuffle into a fixed order, the bucket keeps it random.
-import { and, desc, eq, inArray, isNotNull, notInArray } from 'drizzle-orm';
+import { and, desc, eq, inArray, gte, isNotNull, notInArray } from 'drizzle-orm';
 import path from 'node:path';
 import { db, schema, LIBRARY_DIR } from '@/db';
 import { mayPlay } from './explicit';
 import { currentLive } from './live';
 import { liveRules, occurrences, winner, type Occurrence } from './schedule';
+import { split, turn, type Part } from './share';
 import { sequenceSlots, type Segment } from './segments';
 import { dueTeaser } from './teasers';
 
@@ -84,18 +87,35 @@ function hand(track: Track, kind: Kind, o: Slot, segmentName: string, start: num
   };
 }
 
-/** What is on air at t, skipping singles that were already handed out (or are explicit at the wrong hour) and Zostavy that already played through. */
-function onAirAt(t: number, stream: string, skip: Set<string>): Occurrence | null {
+/** What shares the air at t, skipping singles that were already handed out (or are explicit at the wrong hour) and Zostavy that already played through. */
+function onAirAt(t: number, stream: string, skip: Set<string>, defaultPlays: boolean): Part<Occurrence>[] {
   const d = db();
-  let list = occurrences(liveRules(stream, t), t, t + 1).filter((o) => o.start <= t && t < o.end && !skip.has(o.key));
-  for (;;) {
-    const w = winner(list);
-    if (!w) return null;
-    const seg = d.select().from(schema.segments).where(eq(schema.segments.id, w.segmentId)).get();
-    const done = seg?.kind === 'single' ? !!logged(w.key, 'song') || !playable(seg.trackId, t) : !!seg && sequenceFinished(seg, w.key);
-    if (!done) return w;
-    list = list.filter((o) => o !== w);
-  }
+  const list = occurrences(liveRules(stream, t), t, t + 1).filter((o) => o.start <= t && t < o.end && !skip.has(o.key)).filter((o) => {
+    const seg = d.select().from(schema.segments).where(eq(schema.segments.id, o.segmentId)).get();
+    return seg?.kind === 'single' ? !logged(o.key, 'song') && !!playable(seg.trackId, t) : !seg || !sequenceFinished(seg, o.key);
+  });
+  return split(list, defaultPlays);
+}
+
+/** Of several blocks sharing the air at t, the one the next song comes from. Counted since a block last began or ended. */
+function whoseTurn(parts: Part<Occurrence>[], stream: string, t: number): Part<Occurrence> {
+  const since = Math.max(...occurrences(liveRules(stream, t), t - 86_400_000, t + 1).flatMap((o) => [o.start, o.end]).filter((x) => x <= t));
+  const songs = db().select({ ruleId: schema.playLog.ruleId }).from(schema.playLog)
+    .where(and(eq(schema.playLog.stream, stream), eq(schema.playLog.kind, 'song'), gte(schema.playLog.expectedStart, since)))
+    .orderBy(desc(schema.playLog.id)).limit(500).all();
+  const of = (x: { ruleId: number | null }) => parts.findIndex((p) => (p.o?.ruleId ?? null) === x.ruleId);
+  const counts = parts.map(() => 0);
+  for (const s of songs) { const i = of(s); if (i >= 0) counts[i]++; }
+  return parts[turn(parts.map((p) => p.pct), counts, songs.length ? of(songs[0]) : -1)];
+}
+
+/** The segment a block key belongs to ("<ruleId>@…" or "default:<stream>@…"). */
+function segmentOfKey(key: string): Segment | undefined {
+  const d = db();
+  const def = /^default:(.*)@/.exec(key);
+  const id = def ? d.select({ id: schema.streams.defaultSegmentId }).from(schema.streams).where(eq(schema.streams.name, def[1])).get()?.id
+    : d.select({ id: schema.rules.segmentId }).from(schema.rules).where(eq(schema.rules.id, Number(key.split('@')[0]))).get()?.id;
+  return id == null ? undefined : d.select().from(schema.segments).where(eq(schema.segments.id, id)).get();
 }
 
 // ---------- Zostava (segment with order_mode = sequence) ----------
@@ -115,13 +135,13 @@ function sequenceFinished(seg: Segment, key: string): boolean {
   return !!st && st.occ === key && st.pos >= sequenceSlots(seg.id).length;
 }
 
-function sequenceItem(seg: Segment, cur: Slot, t: number, lastTrackId: number | null | undefined): NextItem | null {
+function sequenceItem(seg: Segment, cur: Slot, t: number, lastTrackId: number | null | undefined, logKey = cur.key): NextItem | null {
   const d = db();
   const slots = sequenceSlots(seg.id);
   const st = seqStateOf(seg);
   let { pos, n } = st && (st.occ === cur.key || seg.seqLoop) ? st : { pos: 0, n: 0 };
   // tracks already played in this block: a song in two segments of the same Zostava doesn't come twice in a row of slots
-  const recent = new Set(d.select({ id: schema.playLog.trackId }).from(schema.playLog).where(eq(schema.playLog.occurrence, cur.key))
+  const recent = new Set(d.select({ id: schema.playLog.trackId }).from(schema.playLog).where(eq(schema.playLog.occurrence, logKey))
     .orderBy(desc(schema.playLog.id)).limit(30).all().map((r) => r.id));
   for (let tries = 0; tries <= slots.length * 2 && slots.length; tries++) {
     if (pos >= slots.length) {
@@ -140,7 +160,7 @@ function sequenceItem(seg: Segment, cur: Slot, t: number, lastTrackId: number | 
     n++;
     if (slot.type === 'track' || n >= slot.count) { pos++; n = 0; }
     saveSeqState(seg.id, { occ: cur.key, pos, n });
-    return hand(track, track.kind === 'jingle' ? 'jingle' : 'song', cur, seg.name, t);
+    return hand(track, track.kind === 'jingle' ? 'jingle' : 'song', { ...cur, key: logKey }, seg.name, t);
   }
   saveSeqState(seg.id, { occ: cur.key, pos: seg.seqLoop ? pos : slots.length, n: 0 });
   return null;
@@ -195,12 +215,14 @@ export function nextItem(stream: string, now = Date.now(), skip = new Set<string
 
   // what is on air at t: a rule, or else the Default segment. Each Default gap between rules is its own occurrence,
   // so Default's start/end jingles (if set) play around every segment.
-  const on = onAirAt(t, stream, skip);
+  const st = d.select().from(schema.streams).where(eq(schema.streams.name, stream)).get();
+  const parts = onAirAt(t, stream, skip, !!st && segmentTracks(st.defaultSegmentId, 'song', t).length > 0);
+  const on = parts[parts.length - 1].o; // the host
+
   const dflt = `default:${stream}@`;
   let cur: Slot;
   if (on) cur = { ...on, stream };
   else {
-    const st = d.select().from(schema.streams).where(eq(schema.streams.name, stream)).get();
     const def = st && d.select().from(schema.segments).where(eq(schema.segments.id, st.defaultSegmentId)).get();
     if (!def) return null;
     cur = { key: recentLast?.occurrence.startsWith(dflt) ? recentLast.occurrence : `${dflt}${t}`, ruleId: null, segmentId: def.id, stream };
@@ -216,8 +238,8 @@ export function nextItem(stream: string, now = Date.now(), skip = new Set<string
   }
 
   // 1. end jingle of the segment that just went off air
-  if (recentLast?.segmentId && recentLast.occurrence !== cur.key && recentLast.kind !== 'end_jingle') {
-    const prev = d.select().from(schema.segments).where(eq(schema.segments.id, recentLast.segmentId)).get();
+  if (recentLast?.segmentId && recentLast.occurrence !== cur.key && recentLast.kind !== 'end_jingle' && !parts.some((p) => p.o?.key === recentLast.occurrence)) {
+    const prev = segmentOfKey(recentLast.occurrence);
     const jingle = playable(prev?.endJingleId, t);
     if (prev && jingle && !logged(recentLast.occurrence, 'end_jingle')) {
       return hand(jingle, 'end_jingle', { key: recentLast.occurrence, ruleId: recentLast.ruleId, segmentId: prev.id, stream }, prev.name, t);
@@ -242,8 +264,22 @@ export function nextItem(stream: string, now = Date.now(), skip = new Set<string
     }
   }
 
+  // sharing the air: this song may belong to one of the blocks above the host
+  const next = parts.length > 1 ? whoseTurn(parts, stream, t).o : on;
+  const guest = next !== on && next ? next : null;
+  const guestItem = (g: Occurrence): NextItem | null => {
+    const gs = d.select().from(schema.segments).where(eq(schema.segments.id, g.segmentId)).get()!;
+    const slot = { ...g, stream };
+    const song = gs.orderMode === 'sequence' ? null : bucketPick(segmentTracks(gs.id, 'song', t), last?.trackId);
+    const item = gs.orderMode === 'sequence' ? sequenceItem(gs, slot, t, last?.trackId, cur.key) : song && hand(song, 'song', { ...slot, key: cur.key }, gs.name, t);
+    if (item) return item;
+    skip.add(g.key); // nothing to play: the others take its share
+    return nextItem(stream, now, skip);
+  };
+
   // a Zostava: its slots in order; nothing (left) to play → the layer below this block
   if (seg.orderMode === 'sequence') {
+    if (guest) return guestItem(guest);
     const item = sequenceItem(seg, cur, t, last?.trackId);
     if (item || cur.ruleId == null) return item;
     skip.add(cur.key);
@@ -276,6 +312,7 @@ export function nextItem(stream: string, now = Date.now(), skip = new Set<string
   }
 
   // 5. song
+  if (guest) return guestItem(guest);
   const song = bucketPick(songs, last?.trackId);
   if (song) return hand(song, 'song', cur, seg.name, t);
   return cur.ruleId == null ? null : below(); // an empty segment: whatever lies under it

@@ -20,6 +20,7 @@ export interface SegmentInput {
   orderMode?: 'shuffle' | 'sequence'; // only when creating
   seqLoop?: boolean; slots?: SlotInput[]; // Zostava
   expireDays?: number; expireTo?: number | null; // songs leave after N days: out, or to another segment
+  dupHidden?: boolean; // its name is left out when an upload turns out to be in the library already
   folders?: { folder: string; role: 'song' | 'jingle' }[]; // linked library folders
 }
 
@@ -116,6 +117,7 @@ export function saveSegment(u: User, input: SegmentInput, id?: number): number {
   const fields = {
     ...(input.expireDays !== undefined && { expireDays: Math.max(0, Math.min(3650, Math.round(Number(input.expireDays)) || 0)) }),
     ...(input.expireTo !== undefined && { expireTo: input.expireTo == null ? null : Number(input.expireTo) }),
+    ...(input.dupHidden !== undefined && { dupHidden: !!input.dupHidden }),
     ...(input.name !== undefined && { name: input.name.trim().slice(0, 60) || 'Bez názvu' }),
     ...(input.color !== undefined && /^#[0-9a-f]{6}$/i.test(input.color) && { color: input.color }),
     ...(input.jingleEvery !== undefined && { jingleEvery: Math.max(0, Math.min(50, Math.round(input.jingleEvery))) }),

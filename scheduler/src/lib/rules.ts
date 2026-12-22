@@ -10,12 +10,14 @@ export interface RuleInput {
   startMinute: number; lengthMin: number;
   repeat: 'weekly' | 'once'; priority?: number;
   until?: number | null; // weekly only, ms
+  share?: number; // % of the songs when others overlap with it
   punctual?: boolean; // single: start exactly on time
 }
 
 /** Playlists top out here; a single file always runs at SINGLE_PRIORITY, above all of them. */
 export const MAX_PRIORITY = 999;
 export const SINGLE_PRIORITY = 1000;
+export const MIN_SHARE = 5;
 
 export function ruleValues(b: RuleInput) {
   const repeat = b.repeat === 'once' ? 'once' : 'weekly';
@@ -33,7 +35,8 @@ export function ruleValues(b: RuleInput) {
     segmentId: Number(b.segmentId), stream: streamOf(b.stream), name: (b.name ?? '').trim().slice(0, 40) || 'Pravidlo',
     days: JSON.stringify(repeat === 'weekly' ? days : []), date, startMinute, lengthMin, repeat, priority,
   } as const;
-  return { ...v, ...(b.punctual !== undefined && { punctual: !!b.punctual }), expiresAt: expiryFor({ repeat, date, startMinute, lengthMin, expiresAt: repeat === 'weekly' ? b.until ?? null : null }) };
+  if (b.share !== undefined && !(Number(b.share) >= MIN_SHARE && Number(b.share) <= 100)) throw new HttpError(400, `Podiel musí byť ${MIN_SHARE} až 100 %.`);
+  return { ...v, ...(b.share !== undefined && { share: Math.round(Number(b.share)) }), ...(b.punctual !== undefined && { punctual: !!b.punctual }), expiresAt: expiryFor({ repeat, date, startMinute, lengthMin, expiresAt: repeat === 'weekly' ? b.until ?? null : null }) };
 }
 
 export const allRules = () => db().select().from(schema.rules).all();

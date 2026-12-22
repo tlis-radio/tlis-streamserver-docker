@@ -19,6 +19,8 @@ export interface Segment {
   orderMode: 'shuffle' | 'sequence'; seqLoop: boolean; slots: Slot[];
   /** songs leave N days after they were added (0 = never): out, or into segment `expireTo` */
   expireDays: number; expireTo: number | null;
+  /** not named when an upload turns out to be in the library already */
+  dupHidden: boolean;
   /** linked library folders; their tracks are in songIds / jingleIds too, with `via` set in `added` */
   folders: SegFolder[]; added: Record<number, { at: number; via: string | null }>;
 }
@@ -32,9 +34,9 @@ export type BlockKind = 'playlist' | 'single' | 'live';
 export interface Slot { type: 'segment' | 'track'; segmentId: number | null; pick: 'song' | 'jingle'; count: number; trackId: number | null }
 export interface Rule {
   id: number; segmentId: number; stream: string; name: string; days: string; date: string | null; startMinute: number; lengthMin: number;
-  repeat: 'weekly' | 'once'; priority: number; expiresAt: number | null; punctual: boolean;
+  repeat: 'weekly' | 'once'; priority: number; share: number; expiresAt: number | null; punctual: boolean;
 }
-export interface Occurrence { key: string; ruleId: number; ruleName: string; segmentId: number; priority: number; start: number; end: number; kind?: BlockKind }
+export interface Occurrence { key: string; ruleId: number; ruleName: string; segmentId: number; priority: number; share: number; start: number; end: number; kind?: BlockKind }
 export interface LiveSession { id: number; input: 'studio' | 'extra'; start: number; end: number; running: boolean }
 export interface CmsEpisode { id: string; title: string; date: string | null; hasAudio: boolean; durationSec: number | null }
 /** Hours the station is authorised to air shows; day is the ISO weekday 1 = Mon .. 7 = Sun. */
@@ -116,6 +118,8 @@ export const hhmm = (min: number) => `${String(Math.floor(min / 60)).padStart(2,
 export const parseHhmm = (s: string) => { const [h, m] = s.split(':').map(Number); return (h || 0) * 60 + (m || 0); };
 export const dur = (sec: number) => sec >= 3600 ? `${Math.floor(sec / 3600)}:${String(Math.floor(sec / 60) % 60).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}` : `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
 export const clock = (ms: number) => new Date(ms).toLocaleTimeString('sk-SK', { hour: '2-digit', minute: '2-digit' });
+/** "P3", or "P3 · 30 %" when it takes only a part of the songs. */
+export const prioText = (r: { priority: number; share: number }) => `P${r.priority}${r.share < 100 ? ` · ${r.share} %` : ''}`;
 export function ruleText(r: Rule) {
   const when = r.repeat === 'once'
     ? new Date(`${r.date}T00:00`).toLocaleDateString('sk-SK', { weekday: 'short', day: 'numeric', month: 'numeric' })

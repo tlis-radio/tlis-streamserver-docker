@@ -83,6 +83,7 @@ export const segments = sqliteTable('segments', {
   // songs leave this many days after they were added (0 = never): out of the segment, or over to another one. See lib/expiry.ts
   expireDays: integer('expire_days').notNull().default(0),
   expireTo: integer('expire_to').references((): AnySQLiteColumn => segments.id, { onDelete: 'set null' }), // null = just out
+  dupHidden: integer('dup_hidden', { mode: 'boolean' }).notNull().default(false), // not named when an upload is already in the library
   createdAt: integer('created_at').notNull(),
 });
 
@@ -181,6 +182,7 @@ export const rules = sqliteTable('rules', {
   lengthMin: integer('length_min').notNull(),
   repeat: text('repeat', { enum: ['weekly', 'once'] }).notNull().default('weekly'),
   priority: integer('priority').notNull().default(1), // higher wins when rules overlap (playlists 1..999, a single is always 1000)
+  share: integer('share').notNull().default(100), // % of the songs it takes when others overlap with it (lib/share.ts)
   punctual: integer('punctual', { mode: 'boolean' }).notNull().default(true), // single: cut the playing song and start exactly on time
   expiresAt: integer('expires_at'), // ms; once rules: their end, weekly rules: optional "until"
   createdBy: text('created_by').references(() => users.id, { onDelete: 'set null' }),

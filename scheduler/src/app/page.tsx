@@ -29,6 +29,7 @@ import TranscriptsView from '@/ui/TranscriptsView';
 import { TranscriptPage } from '@/ui/TranscriptPanel';
 import EditorView from '@/ui/EditorView';
 import { DialogHost } from '@/ui/dialogs';
+import { DuplicateHost } from '@/ui/duplicates';
 
 export default function Page() {
   const [me, setMe] = useState<Me | null | undefined>(undefined);
@@ -164,6 +165,7 @@ export default function Page() {
   return (
     <NavContext.Provider value={nav ? { ...nav, route: r } : null}>
       <DialogHost />
+      <DuplicateHost />
       <button onClick={() => setDrawer(true)} className="md:hidden fixed top-2 left-2 z-30 bg-gray-800 text-white p-2 rounded-md shadow-lg">
         <FontAwesomeIcon icon={faBars} />
       </button>

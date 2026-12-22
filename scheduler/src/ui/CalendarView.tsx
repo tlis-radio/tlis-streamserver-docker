@@ -2,7 +2,7 @@
 // Week view of one mountpoint. The whole day always fits the window (the hour height is computed from it).
 //
 // What is drawn:
-//   playlist blocks   solid = on air; a block covered by a higher priority = striped lane on the right edge; empty = Default
+//   playlist blocks   solid = on air (blocks sharing the air stand side by side, as wide as their share); a block covered by a higher priority = striped lane on the right edge; empty = Default
 //   single            one file played start to end (pre-recorded show); always above playlists, at least 18 px tall
 //   Live marker       dashed red outline: which episode the studio broadcast is; plays nothing
 //   real broadcasts   red bar on the left edge of the day: when the studio was actually connected
@@ -47,9 +47,9 @@ interface Ghost { idx: number; start: number; length: number; color: string; lab
 /** What is being dragged out of the source panel (dataTransfer can't be read during dragover, so it lives here). */
 interface Source { trackId?: number; episodeId?: string; title: string; durationSec: number }
 let dragSource: Source | null = null;
-type Editor = { rule?: Rule; init?: Partial<RuleForm> } | { block: 'single' | 'live'; rule?: Rule; init?: BlockInit };
+type Editor = { rule?: Rule; init?: Partial<RuleForm>; at?: number } | { block: 'single' | 'live'; rule?: Rule; init?: BlockInit };
 
-interface CalData { occurrences: Occurrence[]; onAir: { key: string; start: number; end: number }[]; sessions: LiveSession[] }
+interface CalData { occurrences: Occurrence[]; onAir: { key: string; start: number; end: number; pct: number; off: number }[]; sessions: LiveSession[] }
 
 const NOTHING: Set<string> = new Set();
 
@@ -137,7 +137,7 @@ export default function CalendarView() {
     const r = ruleById.get(o.ruleId);
     if (!r || !canEdit(o)) return;
     const k = kindOf(o);
-    setEditor(k === 'playlist' ? { rule: r } : { block: k, rule: r });
+    setEditor(k === 'playlist' ? { rule: r, at: o.start } : { block: k, rule: r });
   };
 
   /** Pieces of a time range that fall on the given day, as top/height in px. */
@@ -357,11 +357,13 @@ export default function CalendarView() {
                     // a single (one song, a few minutes) stays readable and above the blocks around it
                     const h = single ? Math.max(18, p.height) : p.height;
                     const right = 4 + lanesBeside(cov, a.start, a.end) * (LANE + 2);
+                    const part = a.pct < 100 ? `${Math.round(a.pct)} %` : null;
+                    const room = `(100% - ${6 + right}px)`;
                     return (
                       <div key={`a-${a.key}-${a.start}`}
-                        title={`${seg?.name} · ${single ? 'súbor, hrá od začiatku do konca' : `${o.ruleName} · priorita ${o.priority}`}${bad ? ' · MIMO POVOLENÉHO ČASU' : ''}`}
-                        className={`absolute left-1.5 rounded-md px-1.5 text-[11px] leading-tight text-white overflow-hidden shadow transition-opacity ${single ? 'z-[11] ring-1 ring-white/60' : 'z-10'} ${grab ? 'cursor-grab active:cursor-grabbing touch-none' : can ? 'cursor-pointer hover:brightness-110' : ''} ${movingId === o.ruleId ? 'opacity-30' : ''} ${bad ? 'ring-2 ring-amber-400' : ''}`}
-                        style={{ top: p.top, height: h, right, background: bad ? '#b45309' : seg?.color ?? '#4b5563' }}
+                        title={`${seg?.name} · ${single ? 'súbor, hrá od začiatku do konca' : `${o.ruleName} · priorita ${o.priority}${part ? ` · ${part} skladieb` : ''}`}${bad ? ' · MIMO POVOLENÉHO ČASU' : ''}`}
+                        className={`absolute rounded-md ${part ? 'px-1' : 'px-1.5'} text-[11px] leading-tight text-white overflow-hidden shadow transition-opacity ${single ? 'z-[11] ring-1 ring-white/60' : 'z-10'} ${grab ? 'cursor-grab active:cursor-grabbing touch-none' : can ? 'cursor-pointer hover:brightness-110' : ''} ${movingId === o.ruleId ? 'opacity-30' : ''} ${bad ? 'ring-2 ring-amber-400' : ''}`}
+                        style={{ top: p.top, height: h, left: `calc(6px + ${room} * ${a.off / 100})`, width: `calc(${room} * ${a.pct / 100} - ${a.off + a.pct < 99.9 ? 2 : 0}px)`, background: bad ? '#b45309' : seg?.color ?? '#4b5563' }}
                         onClick={() => { if (!grab) open(o); }}
                         onPointerDown={(e) => {
                           if (!grab || e.button !== 0) return;
@@ -374,7 +376,8 @@ export default function CalendarView() {
                           {bad && <FontAwesomeIcon icon={faTriangleExclamation} className="mr-1 text-amber-200" />}
                           {single && <FontAwesomeIcon icon={faFileAudio} className="mr-1 opacity-80" />}{seg?.name ?? '?'}
                         </div>}
-                        {h > 30 && <div className="opacity-80 truncate">{clock(a.start)}–{clock(a.end)}{bad ? ' · nepovolený čas' : single ? '' : ` · P${o.priority}`}</div>}
+                        {h > 30 && part && <div className="font-semibold opacity-90 truncate">{part}</div>}
+                        {h > (part ? 44 : 30) && <div className="opacity-80 truncate">{clock(a.start)}–{clock(a.end)}{bad ? ' · nepovolený čas' : single ? '' : ` · P${o.priority}`}</div>}
                         {grab && lastPiece && !single && (
                           <div className="absolute inset-x-0 bottom-0 h-2 cursor-ns-resize flex justify-center items-end pb-0.5"
                             onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); setDrag({ type: 'resize', rule: r!, o, idx0: Math.floor((o.start - week) / DAY), length: r!.lengthMin, moved: false }); }}>
@@ -425,7 +428,7 @@ export default function CalendarView() {
 
       {editor && ('block' in editor
         ? <BlockDrawer kind={editor.block} rule={editor.rule} seg={editor.rule ? segById.get(editor.rule.segmentId) : undefined} init={editor.init} stream={stream} windows={windows} onClose={() => setEditor(null)} onSaved={load} />
-        : <RuleDrawer rule={editor.rule} init={editor.init} segments={segs} stream={stream} onClose={() => setEditor(null)} onSaved={load} />)}
+        : <RuleDrawer rule={editor.rule} init={editor.init} at={editor.at} segments={segs} stream={stream} onClose={() => setEditor(null)} onSaved={load} />)}
     </>
   );
 }

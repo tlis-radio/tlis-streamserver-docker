@@ -9,24 +9,24 @@ import {
   faPlus, faTrash, faPen, faXmark, faCalendarDays, faMusic, faBell, faTowerBroadcast, faFolder, faChevronRight, faCheck, faUpload, faGuitar, faHashtag, faLock,
   faListOl, faShuffle, faRotate, faFlagCheckered, faGripVertical, faLayerGroup, faFilter, faLink, faLinkSlash, faHourglassHalf, faRotateLeft, faUser,
 } from '@fortawesome/free-solid-svg-icons';
-import { api, dateSk, dur, ruleText, timeLeft, type Rule, type SegFolder, type Segment, type Slot, type Track } from './api';
+import { api, dateSk, dur, prioText, ruleText, timeLeft, type Rule, type SegFolder, type Segment, type Slot, type Track } from './api';
 import { FilterBar } from './kit';
 import { useLive } from './live';
 import { streamCrumbs, useNav } from './nav';
 import { DropZone, UploadProgress, usePreventWindowDrop, useUploader } from './upload';
 import { PlayButton, PreviewBar } from './preview';
-import { COLORS, ColorField, Drawer, Field, KindIcon, NumberField, SearchBox, Segmented, Select, TRACK_KINDS, TrackTitle, kindInfo } from './controls';
+import { Checkbox, COLORS, ColorField, Drawer, Field, KindIcon, NumberField, SearchBox, Segmented, Select, TRACK_KINDS, TrackTitle, kindInfo } from './controls';
 import { confirmDialog, toast } from './dialogs';
 import RuleDrawer from './RuleDrawer';
 
 type Mode = Segment['orderMode'];
-type Draft = Pick<Segment, 'name' | 'color' | 'jingleEvery' | 'startJingleId' | 'endJingleId' | 'songIds' | 'jingleIds' | 'seqLoop' | 'slots' | 'expireDays' | 'expireTo' | 'folders'>;
+type Draft = Pick<Segment, 'name' | 'color' | 'jingleEvery' | 'startJingleId' | 'endJingleId' | 'songIds' | 'jingleIds' | 'seqLoop' | 'slots' | 'expireDays' | 'expireTo' | 'folders' | 'dupHidden'>;
 type Added = Segment['added'];
 /** Songs and jingles added by hand; the ones from a linked folder come and go with the folder. */
 const byHand = (s: Segment, list: number[]) => list.filter((id) => !s.added[id]?.via);
 const draftOf = (s: Segment | null): Draft => s
-  ? { name: s.name, color: s.color, jingleEvery: s.jingleEvery, startJingleId: s.startJingleId, endJingleId: s.endJingleId, songIds: byHand(s, s.songIds), jingleIds: byHand(s, s.jingleIds), seqLoop: s.seqLoop, slots: s.slots, expireDays: s.expireDays, expireTo: s.expireTo, folders: s.folders }
-  : { name: '', color: COLORS[Math.floor(Math.random() * (COLORS.length - 2))], jingleEvery: 3, startJingleId: null, endJingleId: null, songIds: [], jingleIds: [], seqLoop: true, slots: [], expireDays: 0, expireTo: null, folders: [] };
+  ? { name: s.name, color: s.color, jingleEvery: s.jingleEvery, startJingleId: s.startJingleId, endJingleId: s.endJingleId, songIds: byHand(s, s.songIds), jingleIds: byHand(s, s.jingleIds), seqLoop: s.seqLoop, slots: s.slots, expireDays: s.expireDays, expireTo: s.expireTo, folders: s.folders, dupHidden: s.dupHidden }
+  : { name: '', color: COLORS[Math.floor(Math.random() * (COLORS.length - 2))], jingleEvery: 3, startJingleId: null, endJingleId: null, songIds: [], jingleIds: [], seqLoop: true, slots: [], expireDays: 0, expireTo: null, folders: [], dupHidden: false };
 
 /**
  * Someone else saved the segment while it is open here: their version, plus what was changed here and not saved yet.
@@ -132,7 +132,7 @@ export default function SegmentsView() {
                             <div key={r.id} className="flex items-center gap-2 text-xs text-gray-300 whitespace-nowrap">
                               <FontAwesomeIcon icon={faTowerBroadcast} className="text-[10px] text-gray-500" />
                               <span className="truncate flex-1">{ruleText(r)}</span>
-                              <span className="font-bold text-orange-400">P{r.priority}</span>
+                              <span className="font-bold text-orange-400">{prioText(r)}</span>
                             </div>
                           ))}
                           {mine.length > 3 && <div className="text-[11px] text-gray-500">+ {mine.length - 3} ďalšie</div>}
@@ -263,6 +263,8 @@ function SegmentDrawer({ seg, segs, segName, tracks, rules, stream, reload, onCr
             <Select small className="w-56" value={draft.expireTo ?? 0} disabled={!editable} onChange={(v) => set('expireTo', v || null)}
               options={[{ value: 0, label: 'ide preč' }, ...targets.map((s) => ({ value: s.id, label: `presunie sa do: ${s.name}` }))]} />
           </> : <span>(0 = nikdy)</span>}
+          <span className="flex-1" />
+          <Checkbox checked={draft.dupHidden} disabled={!editable} onChange={(v) => set('dupHidden', v)} label={<span title="Keď niekto nahrá skladbu, ktorá tu už je, názov tohto bloku sa neukáže">Skryť pri duplikátoch</span>} />
         </div>
         <TrackPicker key="song" kind="song" {...pickerProps('song')} expireDays={draft.expireDays} all={songs} chosen={draft.songIds} editable={editable} onChange={(ids) => set('songIds', ids)}
           hint="Hrajú náhodne: najprv nehrané, potom tie, čo hrali najdávnejšie." />
@@ -304,7 +306,7 @@ function SegmentDrawer({ seg, segs, segName, tracks, rules, stream, reload, onCr
                           {ruleText(r)} · {r.repeat === 'once' ? (expired ? 'jednorazovo, skončilo' : 'jednorazovo') : `každý týždeň${r.expiresAt ? ` do ${new Date(r.expiresAt).toLocaleDateString('sk-SK')}` : ''}`}
                         </div>
                       </div>
-                      <span className="text-sm font-bold text-orange-400">P{r.priority}</span>
+                      <span className="text-sm font-bold text-orange-400 whitespace-nowrap">{prioText(r)}</span>
                       {can && <FontAwesomeIcon icon={faPen} className="text-xs text-gray-400" />}
                     </div>
                   );
@@ -391,7 +393,7 @@ function TrackPicker({ kind, all, chosen, editable, hint, onChange, seg, folders
     if (!editable || !files.length) return;
     const done = await up.upload(files, kf || kind, dir);
     setExtra((e) => [...done, ...e]);
-    onChange([...chosen, ...done.filter((t) => !roots.some((r) => under(t.folder, r))).map((t) => t.id)]); // a linked folder brings its own
+    onChange([...new Set([...chosen, ...done.filter((t) => !roots.some((r) => under(t.folder, r))).map((t) => t.id)])]); // a linked folder brings its own
   };
   const empty = async () => {
     if (await confirmDialog({ title: `Odobrať všetkých ${inSeg.size} z bloku?`, text: roots.length ? 'V knižnici ostanú. Odpoja sa aj priečinky.' : 'V knižnici ostanú.', confirmLabel: 'Odobrať', danger: true })) { onChange([]); onFolders(folders.filter((x) => x.role !== role)); }

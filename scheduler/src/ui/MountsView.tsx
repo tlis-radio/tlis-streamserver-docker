@@ -10,7 +10,7 @@ import { useNav } from './nav';
 
 interface Status {
   mounts: { mount: string; listeners: number; title: string | null }[];
-  onAir: { stream: string; rule: Occurrence | null }[];
+  onAir: { stream: string; rule: Occurrence | null; split: { segmentId: number | null; pct: number }[] }[];
 }
 
 /** Every mountpoint with what's on air, its listeners and links into its calendar and segments. */
@@ -47,7 +47,9 @@ export default function MountsView() {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
         {nav.streams.map((s) => {
           const mount = status?.mounts.find((m) => m.mount === `/${s.name}.mp3`);
-          const on = status?.onAir.find((o) => o.stream === s.name)?.rule;
+          const air = status?.onAir.find((o) => o.stream === s.name);
+          const on = air?.rule;
+          const shared = (air?.split.length ?? 0) > 1 ? air!.split.map((p) => `${segName(p.segmentId ?? s.defaultSegmentId)} ${p.pct} %`).join(' + ') : null;
           const listeners = mount?.listeners ?? 0;
           return (
             <div key={s.name} className="card">
@@ -69,7 +71,7 @@ export default function MountsView() {
               <div className="grid grid-cols-2 gap-3 mb-3">
                 <div className="bg-gray-700 rounded-lg p-2.5 min-w-0">
                   <div className="text-[11px] text-gray-400 mb-0.5">Na vysielaní</div>
-                  <div className="text-sm font-semibold text-red-400 truncate">{on ? segName(on.segmentId) : segName(s.defaultSegmentId)}</div>
+                  <div className="text-sm font-semibold text-red-400 truncate" title={shared ?? undefined}>{shared ?? segName(on ? on.segmentId : s.defaultSegmentId)}</div>
                   <div className="text-[11px] text-gray-500 truncate">{on ? `${on.ruleName} · do ${clock(on.end)} · P${on.priority}` : 'Default'}</div>
                 </div>
                 <div className="bg-gray-700 rounded-lg p-2.5 min-w-0">

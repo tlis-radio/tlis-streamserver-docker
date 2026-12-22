@@ -15,20 +15,20 @@ From the meeting notes, 2026-12-22. Status: waiting / doing / done / deferred.
 
 | # | Feature | How it works | Status |
 |---|---|---|---|
-| 5 | Duplicates on upload (high priority) | Match artist + title: "this exists", close matches: "Did you mean". Show which bloky the song is in, hide the FALLBACK ones, Pumptracks may show; preferably a toggle per blok. | waiting, go through it with kordo |
+| 5 | Duplicates on upload | Same artist + title: "Táto skladba už existuje"; close match: "Mysleli ste túto?". Pick the existing one or upload anyway; shows its bloky. Toggle per blok hides its name (on for the FALLBACK ones). | done |
 | 6 | Explicit songs | true/false per song, hard rule: plays only 22:00–06:00. | done |
 | 7 | Library filters | Who added it, blok, explicit, length, added, played. | done |
 | 8 | Move folders | Drag a folder onto another one. | done |
 | 9 | Song info on the website | Who added the song and whose blok it is. The curator sends it; the player shows it on the cms-web branch `feat/curator-now-playing`, not deployed. | doing |
 | 10 | Segment → Blok | In all texts. | done |
 | 11 | Login page | "Ak si zabudol login, napíš Žltému." | done |
-| 12 | Percentage split | Bloky that overlap share the air by a ratio, also with Novinky and at equal priority. Priorities stay. | waiting, go through it with kordo |
+| 12 | Percentage split | Every rule has a share of the songs (100 % = as before). The higher priority takes its share first, the rest goes to what is below. Shown side by side in the calendar and in the rule drawer. | done |
 
 ## Bug
 
 | # | Problem | Cause | Status |
 |---|---|---|---|
-| 13 | The 4:20 jingle never played | Test at 16:30 with priority 6 played. The nightly rule still has priority 2 and loses to Ranný chill (5) on Tue, Sat and Sun: it needs 6 or more. | doing |
+| 13 | The 4:20 jingle never played | It lost to Ranný chill (priority 5). The nightly rule now has priority 6; a song longer than its 5 min window can still skip it. | done |
 
 ## Open questions
 

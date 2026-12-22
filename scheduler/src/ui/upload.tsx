@@ -4,13 +4,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faCloudArrowUp } from '@fortawesome/free-solid-svg-icons';
 import { CLIENT_ID, tokens, type Track } from './api';
+import { resolveDuplicates, type Uploaded } from './duplicates';
 
 export interface UploadItem { name: string; pct: number; err?: string }
 
 // what the library takes: audio, and pictures and videos (material for clips)
 const AUDIO = /\.(mp3|flac|ogg|opus|wav|m4a|aac|png|jpe?g|webp|gif|mp4|webm|mov)$/i;
 
-function uploadOne(file: File, kind: Track['kind'], folder: string, onPct: (p: number) => void): Promise<Track> {
+function uploadOne(file: File, kind: Track['kind'], folder: string, onPct: (p: number) => void): Promise<Uploaded> {
   return new Promise((resolve, reject) => {
     const x = new XMLHttpRequest();
     x.open('POST', `/api/tracks?kind=${kind}&name=${encodeURIComponent(file.name)}&folder=${encodeURIComponent(folder)}`);
@@ -18,7 +19,7 @@ function uploadOne(file: File, kind: Track['kind'], folder: string, onPct: (p: n
     x.setRequestHeader('X-Client', CLIENT_ID);
     x.upload.onprogress = (e) => e.lengthComputable && onPct(Math.round((e.loaded / e.total) * 100));
     x.onload = () => {
-      if (x.status < 300) return resolve(JSON.parse(x.responseText) as Track);
+      if (x.status < 300) return resolve(JSON.parse(x.responseText) as Uploaded);
       try { reject(new Error(JSON.parse(x.responseText).error)); } catch { reject(new Error(`HTTP ${x.status}`)); }
     };
     x.onerror = () => reject(new Error('Sieťová chyba'));
@@ -26,7 +27,7 @@ function uploadOne(file: File, kind: Track['kind'], folder: string, onPct: (p: n
   });
 }
 
-/** Uploads files one by one; returns the created tracks. Non-audio files are reported, not sent. */
+/** Uploads files one by one; returns the tracks to use: the new ones, or the existing ones picked instead of a duplicate. Non-audio files are reported, not sent. */
 export function useUploader() {
   const [items, setItems] = useState<UploadItem[]>([]);
   const busy = items.some((i) => i.pct < 100 && !i.err);
@@ -34,7 +35,7 @@ export function useUploader() {
   const upload = useCallback(async (files: File[], kind: Track['kind'], folder = ''): Promise<Track[]> => {
     const start = files.map((f) => ({ name: f.name, pct: 0, err: AUDIO.test(f.name) ? undefined : 'tento typ súboru knižnica neberie' }));
     setItems(start);
-    const done: Track[] = [];
+    const done: Uploaded[] = [];
     for (let i = 0; i < files.length; i++) {
       if (start[i].err) continue;
       const set = (p: Partial<UploadItem>) => setItems((q) => q.map((u, j) => (j === i ? { ...u, ...p } : u)));
@@ -42,7 +43,7 @@ export function useUploader() {
       catch (e) { set({ err: (e as Error).message }); }
     }
     setItems((q) => q.filter((u) => u.err)); // keep only failures on screen
-    return done;
+    return resolveDuplicates(done);
   }, []);
 
   return { items, busy, upload, clear: () => setItems([]) };

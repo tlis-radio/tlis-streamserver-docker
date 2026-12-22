@@ -3,6 +3,7 @@ import path from 'node:path';
 import { db, schema } from '@/db';
 import { route, requireUser, HttpError } from '@/lib/auth';
 import { AUDIO_EXT, IMAGE_EXT, VIDEO_EXT, fileKind, libraryPath, saveUpload, readTags } from '@/lib/library';
+import { duplicatesOf } from '@/lib/duplicates';
 import { trackOut } from '@/lib/tracks';
 import { cleanGenres, cleanPath, createFolder } from '@/lib/folders';
 
@@ -41,5 +42,7 @@ export const POST = route(async (req) => {
     kind, file: rel, folder, title: tags.title ?? path.basename(name, path.extname(name)), artist: tags.artist, genres: JSON.stringify(cleanGenres(tags.genres)),
     durationSec: tags.durationSec, uploadedBy: u.id, createdAt: Date.now(),
   }).returning().get();
-  return Response.json(trackOut(row), { status: 201 });
+  // already in the library? The file is kept either way; the screen asks and deletes it again if the old one is used
+  const duplicates = what === 'audio' ? duplicatesOf(row) : [];
+  return Response.json({ ...trackOut(row), duplicates }, { status: 201 });
 });
