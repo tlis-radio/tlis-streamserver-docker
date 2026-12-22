@@ -13,7 +13,15 @@ interface Stats {
   daily: { day: number; listeners: number; hours: number; avgMin: number; peak: number; bots: number }[];
   bots: { id: number; ip: string; userAgent: string; sessions: number; hours: number; reason: string | null; override: string | null; lastSeen: number }[];
   mounts: string[];
+  web: Web;
 }
+interface Heard { key: string; title: string; artist: string | null; segment: string | null; state: string; listeners: number; heard: number; minutes: number; left: number }
+interface Web {
+  now: number; listeners: number; hours: number; plays: number; errors: number; items: Heard[]; segments: Heard[];
+  devices: { name: string; listeners: number }[]; sites: { name: string; listeners: number }[]; locales: { name: string; listeners: number }[];
+}
+const DEVICE: Record<string, string> = { phone: 'mobil', tablet: 'tablet', computer: 'počítač' };
+const list = (x: { name: string; listeners: number }[]) => x.filter((i) => i.name).map((i) => `${DEVICE[i.name] ?? i.name} ${i.listeners}`).join(' · ');
 
 const since = (t: number) => { const m = Math.floor((Date.now() - t) / 60_000); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; };
 /** "Mozilla/5.0 (iPhone; ...) ... Safari" → "iPhone · Safari" */
@@ -59,6 +67,12 @@ export default function ListenersView({ me }: { me: Me }) {
     { key: 'since', head: 'Pripojený', num: true, cell: (l) => since(l.since) },
     { key: 'n', head: 'Spojení', num: true, hide: 'md', cell: (l) => <span className="text-gray-400">{l.sessions}</span> },
     { key: 'act', num: true, cell: (l) => me.manageAll && <button className="btn-ghost" onClick={() => verdict(l.listenerId, l.isBot ? 'human' : 'bot')}>{l.isBot ? 'je človek' : 'je bot'}</button> },
+  ];
+  const heardCols = (what: string): Column<Heard>[] => [
+    { key: 'title', head: what, main: true, cell: (x) => (what === 'Blok' ? x.segment : <TitleCell title={x.title} sub={x.state === 'music' ? x.artist : x.state === 'live' ? 'naživo' : 'relácia'} />) },
+    { key: 'people', head: 'Ľudí', num: true, cell: (x) => <span className="font-semibold text-purple-400">{x.listeners}</span> },
+    { key: 'min', head: 'Minút', num: true, cell: (x) => x.minutes },
+    { key: 'left', head: 'Vyplo', num: true, title: 'Koľkokrát niekto počas toho vypol prehrávač', cell: (x) => x.left },
   ];
   const botCols: Column<Bot>[] = [
     { key: 'ua', head: 'User agent', main: true, cell: (b) => <div className="max-w-[70ch]"><TitleCell title={<span title={b.userAgent} className="text-gray-200 text-xs">{b.userAgent || '(prázdny)'}</span>} sub={<span className="font-mono">{b.ip}</span>} /></div> },
@@ -116,6 +130,22 @@ export default function ListenersView({ me }: { me: Me }) {
         </Card>
         <Card flush className="xl:col-span-2" title="Po dňoch" hint="Len ľudia.">
           <DataTable rows={s?.daily ?? []} columns={dayCols} rowKey={(d) => d.day} pageSize={14} />
+        </Card>
+      </div>
+
+      <Stats className="md:grid-cols-5">
+        <Stat label="Na webe práve teraz" value={s?.web.now ?? '…'} tone="blue" />
+        <Stat label="Na webe ľudí" value={s?.web.listeners ?? '…'} tone="purple" sub={s ? list(s.web.devices) : undefined} />
+        <Stat label="Na webe hodín" value={s?.web.hours ?? '…'} tone="orange" sub={s ? list(s.web.sites) : undefined} />
+        <Stat label="Spustení" value={s?.web.plays ?? '…'} sub={s ? list(s.web.locales) : undefined} />
+        <Stat label="Nepodarilo sa spustiť" value={s?.web.errors ?? '…'} tone={s?.web.errors ? 'red' : 'white'} />
+      </Stats>
+      <div className="grid grid-cols-1 xl:grid-cols-5 gap-3 mb-3 items-start">
+        <Card flush className="xl:col-span-3" title="Čo počúvali na webe" hint="Stream v prehrávači na stránke. Archív je v Reláciách.">
+          <DataTable rows={s?.web.items ?? []} columns={heardCols('Skladba')} rowKey={(x) => x.key} empty="Zatiaľ nikto nepočúval." pageSize={15} />
+        </Card>
+        <Card flush className="xl:col-span-2" title="Na webe podľa bloku">
+          <DataTable rows={s?.web.segments ?? []} columns={heardCols('Blok')} rowKey={(x) => x.key} empty="Zatiaľ nikto nepočúval." pageSize={15} />
         </Card>
       </div>
 

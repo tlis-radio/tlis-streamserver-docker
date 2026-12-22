@@ -8,6 +8,7 @@ import { ruleValues, type RuleInput } from './rules';
 import { occurrences, liveRules, defaultPlays, splitAt } from './schedule';
 import { pieces } from './share';
 import { listenerStats } from './listeners';
+import { webListenStats } from './webListens';
 import { listStreams, streamNames, streamOf, streamsFor, assertCanProgram } from './streams';
 import { listFolders, cleanPath, cleanTags, parseTags } from './folders';
 import { loadTrack, patchTrack, type TrackPatch } from './tracks';
@@ -301,7 +302,7 @@ type "zostava" instead makes a Zostava: ${ZOSTAVA_HINT}`,
   },
   {
     name: 'get_listener_stats',
-    description: 'Listener statistics for the last N days (1–90): live listeners, humans over time, per day (unique, hours, average, peak, bots), per segment, detected bots. IPs are masked unless your role may see them.',
+    description: 'Listener statistics for the last N days (1–90): live listeners, humans over time, per day (unique, hours, average, peak, bots), per segment, detected bots. IPs are masked unless your role may see them. web = listeners of the stream on the website: now, unique, hours, plays, failed starts, and per song / show and per blok how many heard it, for how long and how many switched off during it (left).',
     inputSchema: { type: 'object', properties: { days: num } },
     run: (u, a) => {
       const s = listenerStats({ days: Math.min(90, Math.max(1, Number(a.days) || 1)), fullIps: u.viewIps });
@@ -310,6 +311,7 @@ type "zostava" instead makes a Zostava: ${ZOSTAVA_HINT}`,
         daily: s.daily.map((x) => ({ ...x, day: new Date(x.day).toISOString().slice(0, 10) })),
         segments: s.segments, bots: s.bots.map((b) => ({ ...b, lastSeen: time(b.lastSeen) })),
         series: s.series.map((p) => ({ at: time(p.at), humans: p.humans, total: p.total })),
+        web: webListenStats(Math.min(90, Math.max(1, Number(a.days) || 1))),
       };
     },
   },

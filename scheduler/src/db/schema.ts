@@ -262,6 +262,37 @@ export const listenerSamples = sqliteTable('listener_samples', {
   segment: text('segment'), // scheduler segment on air (null = studio / not from the scheduler)
 }, (t) => [index('samples_at').on(t.at)]);
 
+// ---------- listeners of the stream on the website (reported by the site, see lib/webListens.ts) ----------
+export const webListens = sqliteTable('web_listens', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  session: text('session').notNull(), // one-way code of the listener, made by the site
+  anonymous: integer('anonymous', { mode: 'boolean' }).notNull(), // no cookie consent: a new code every day
+  site: text('site').notNull(), // host the player ran on (tlis.sk, web-dev.vs03.tlis.sk)
+  device: text('device', { enum: ['phone', 'tablet', 'computer'] }).notNull(),
+  locale: text('locale').notNull(),
+  stream: text('stream').notNull(),
+  item: text('item').notNull(), // what was on air: "log:<play_log id>", "live:<start ms>" or "none"
+  state: text('state', { enum: ['live', 'episode', 'music'] }).notNull(),
+  title: text('title'), artist: text('artist'), segment: text('segment'), // as they were then
+  trackId: integer('track_id').references(() => tracks.id, { onDelete: 'set null' }),
+  segmentId: integer('segment_id').references(() => segments.id, { onDelete: 'set null' }),
+  episodeId: text('episode_id'),
+  startedAt: integer('started_at').notNull(), // ms, when this listener started hearing it
+  lastSeen: integer('last_seen').notNull(),
+  ms: integer('ms').notNull().default(0), // time really listened
+  endsAt: integer('ends_at'), // ms, when the item itself ends (null = live or unknown)
+  stopped: integer('stopped', { mode: 'boolean' }).notNull().default(false), // pressed pause or left the page during it
+}, (t) => [index('web_listens_session').on(t.session), index('web_listens_seen').on(t.lastSeen)]);
+
+export const webEvents = sqliteTable('web_events', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  at: integer('at').notNull(),
+  session: text('session').notNull(),
+  stream: text('stream').notNull(),
+  site: text('site').notNull(),
+  kind: text('kind', { enum: ['play', 'stop', 'error'] }).notNull(),
+}, (t) => [index('web_events_at').on(t.at), index('web_events_session').on(t.session)]);
+
 // ---------- diagnostics (Nastavenia › Diagnostika, see lib/diag.ts) ----------
 //   diag_traffic     requests per hour: who called whom (liquidsoap → playout, UI → web, web → icecast / CMS …)
 //   diag_problems    only the failures, one row per repeating problem (count + first/last time)

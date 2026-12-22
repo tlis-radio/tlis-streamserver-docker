@@ -19,7 +19,7 @@ From the meeting notes, 2026-12-22. Status: waiting / doing / done / deferred.
 | 6 | Explicit songs | true/false per song, hard rule: plays only 22:00–06:00. | done |
 | 7 | Library filters | Who added it, blok, explicit, length, added, played. | done |
 | 8 | Move folders | Drag a folder onto another one. | done |
-| 9 | Song info on the website | Who added the song and whose blok it is. The curator sends it; the player shows it on the cms-web branch `feat/curator-now-playing`, not deployed. | doing |
+| 9 | Song info on the website | Who added the song and whose blok it is. The curator sends it; web-dev plays the curator's stream, shows it and reports its listeners back (Poslucháči). tlis.sk still plays the old stream. | doing |
 | 10 | Segment → Blok | In all texts. | done |
 | 11 | Login page | "Ak si zabudol login, napíš Žltému." | done |
 | 12 | Percentage split | Every rule has a share of the songs (100 % = as before). The higher priority takes its share first, the rest goes to what is below. Shown side by side in the calendar and in the rule drawer. | done |
