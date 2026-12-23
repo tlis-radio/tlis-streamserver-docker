@@ -5,9 +5,9 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import {
-  faUpload, faTrash, faFolder, faFolderOpen, faFolderPlus, faPen, faXmark, faTags, faChevronRight, faChevronDown, faMusic, faBell, faGuitar, faHashtag, faLayerGroup, faUser, faFilter, faClock, faCalendarDay, faTowerBroadcast,
+  faUpload, faTrash, faFolder, faFolderOpen, faFolderPlus, faPen, faXmark, faTags, faChevronRight, faChevronDown, faMusic, faBell, faGuitar, faHashtag, faLayerGroup, faUser, faFilter, faClock, faCalendarDay, faTowerBroadcast, faDownload,
 } from '@fortawesome/free-solid-svg-icons';
-import { api, dur, type Folder, type Me, type Segment, type Track } from './api';
+import { api, dateSk, dur, type Folder, type Me, type Segment, type Track } from './api';
 import { FilterBar, type Crumb } from './kit';
 import { useLive } from './live';
 import { DropTarget, DropZone, UploadProgress, usePreventWindowDrop, useUploader } from './upload';
@@ -166,7 +166,7 @@ export default function LibraryView({ me }: { me: Me }) {
                   <tr>
                     <th className="w-7"><Checkbox checked={allSel} partial={sel.size > 0} onChange={() => setSel(allSel ? new Set() : new Set(shown.map((t) => t.id)))} /></th>
                     <th className="w-9" /><th className="col-main">Názov / interpret</th><th className="w-48">Žánre</th><th className="w-48">Tagy</th>
-                    {searching && <th>Priečinok</th>}<th className="w-32">Pridal</th><th className="w-14">Dĺžka</th><th className="w-16" />
+                    {searching && <th>Priečinok</th>}<th className="w-32">Pridal</th><th className="w-14">Dĺžka</th><th className="w-24" />
                   </tr>
                 </thead>
                 <tbody>
@@ -198,12 +198,18 @@ export default function LibraryView({ me }: { me: Me }) {
                           <td className="max-w-[12rem]"><Chips list={t.genres} empty="žáner" editable={mine(t)} onEdit={() => setEdit([t.id])} onPick={setGenre} /></td>
                           <td className="max-w-[12rem]"><Chips list={t.tags} prefix="#" empty="tag" editable={mine(t)} onEdit={() => setEdit([t.id])} onPick={setTag} /></td>
                           {searching && <td><button className="text-xs text-gray-400 hover:text-white whitespace-nowrap" onClick={() => { clear(); setDir(t.folder); }}><FontAwesomeIcon icon={faFolder} className="mr-1.5 text-yellow-500/80" />{t.folder || 'Knižnica'}</button></td>}
-                          <td className="text-gray-400 text-xs truncate max-w-[8rem]">{t.uploaderName ?? '—'}</td>
+                          <td className="text-gray-400 text-xs max-w-[8rem]">
+                            <div className="truncate">{t.uploaderName ?? '—'}</div>
+                            <div className="text-[11px] text-gray-500 tabular-nums whitespace-nowrap" title="Pridané do knižnice">{dateSk(t.createdAt)}</div>
+                          </td>
                           <td className="text-gray-400 text-xs tabular-nums">{dur(t.durationSec)}</td>
-                          <td className="text-right whitespace-nowrap">{mine(t) && <>
-                            <button className="btn-ghost" title="Upraviť" onClick={() => setEdit([t.id])}><FontAwesomeIcon icon={faPen} /></button>
-                            <button className="btn-ghost hover:text-red-400" title="Zmazať" onClick={() => deleteTrack(t)}><FontAwesomeIcon icon={faTrash} /></button>
-                          </>}</td>
+                          <td className="text-right whitespace-nowrap">
+                            {t.previewUrl && <a className="btn-ghost" title="Stiahnuť" href={`${t.previewUrl}&download=1`} download><FontAwesomeIcon icon={faDownload} /></a>}
+                            {mine(t) && <>
+                              <button className="btn-ghost" title="Upraviť" onClick={() => setEdit([t.id])}><FontAwesomeIcon icon={faPen} /></button>
+                              <button className="btn-ghost hover:text-red-400" title="Zmazať" onClick={() => deleteTrack(t)}><FontAwesomeIcon icon={faTrash} /></button>
+                            </>}
+                          </td>
                         </tr>
                       ))}
                     </Fragment>

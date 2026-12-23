@@ -15,7 +15,11 @@ export function serveAudio(req: Request, abs: string, cache = 'private, max-age=
   const size = fs.statSync(abs).size;
   const type = TYPES[path.extname(abs).toLowerCase()] ?? 'application/octet-stream';
   const headers: Record<string, string> = { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Cache-Control': cache };
-  if (download) headers['Content-Disposition'] = `attachment; filename="${download.replace(/["\\\r\n]/g, '')}"`;
+  // header values must be ASCII: a plain fallback, and the real name (diacritics) in filename*
+  if (download) {
+    const ascii = download.normalize('NFD').replace(/[^\x20-\x7e]|["\\]/g, '');
+    headers['Content-Disposition'] = `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(download)}`;
+  }
   const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.get('range') ?? '');
   if (m && (m[1] || m[2])) {
     let start = m[1] ? Number(m[1]) : size - Number(m[2]);
