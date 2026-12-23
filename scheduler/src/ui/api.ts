@@ -21,6 +21,8 @@ export interface Segment {
   expireDays: number; expireTo: number | null;
   /** not named when an upload turns out to be in the library already */
   dupHidden: boolean;
+  /** the website's player leaves its name out */
+  webHidden: boolean;
   /** linked library folders; their tracks are in songIds / jingleIds too, with `via` set in `added` */
   folders: SegFolder[]; added: Record<number, { at: number; via: string | null }>;
 }

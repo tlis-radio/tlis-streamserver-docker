@@ -1,0 +1,1 @@
+ALTER TABLE `segments` ADD `web_hidden` integer DEFAULT false NOT NULL;

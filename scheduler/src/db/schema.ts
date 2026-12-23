@@ -84,6 +84,7 @@ export const segments = sqliteTable('segments', {
   expireDays: integer('expire_days').notNull().default(0),
   expireTo: integer('expire_to').references((): AnySQLiteColumn => segments.id, { onDelete: 'set null' }), // null = just out
   dupHidden: integer('dup_hidden', { mode: 'boolean' }).notNull().default(false), // not named when an upload is already in the library
+  webHidden: integer('web_hidden', { mode: 'boolean' }).notNull().default(false), // its name is not shown on the website's player
   createdAt: integer('created_at').notNull(),
 });
 

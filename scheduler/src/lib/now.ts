@@ -36,7 +36,11 @@ const userName = (id: string | null | undefined) => (id ? db().select({ name: sc
 
 export const nowPlaying = (stream: string, now = Date.now()): NowPlaying => onAir(stream, now).now;
 
-export function onAir(stream: string, now = Date.now()): { now: NowPlaying; item: OnAirItem } {
+/** A segment's name as the website may show it. */
+const webName = (seg: { name: string; webHidden: boolean } | null | undefined) => (seg && !seg.webHidden ? seg.name : null);
+
+// songsOnly (the website): jingles and teasers are passed over, the song before them stays on
+export function onAir(stream: string, now = Date.now(), songsOnly = false): { now: NowPlaying; item: OnAirItem } {
   const d = db();
   const main = listStreams().find((s) => s.isMain)?.name;
   const live = stream === main ? currentLive(now) : null;
@@ -47,8 +51,8 @@ export function onAir(stream: string, now = Date.now()): { now: NowPlaying; item
       item: { key: `live:${live.startedAt}`, trackId: null, segmentId: block?.id ?? null, endsAt: null },
     };
   }
-  const last = d.select().from(schema.playLog).where(and(eq(schema.playLog.stream, stream), isNotNull(schema.playLog.startedAt))).orderBy(desc(schema.playLog.startedAt)).limit(1).get();
-  if (!last || now > last.startedAt! + last.durationSec * 1000 + 20_000) {
+  const last = d.select().from(schema.playLog).where(and(eq(schema.playLog.stream, stream), isNotNull(schema.playLog.startedAt), songsOnly ? eq(schema.playLog.kind, 'song') : undefined)).orderBy(desc(schema.playLog.startedAt)).limit(1).get();
+  if (!last || now > last.startedAt! + last.durationSec * 1000 + (songsOnly ? 90_000 : 20_000)) {
     return { now: { state: 'music', title: null, artist: null, episodeId: null, planned: false, startedAt: null, segment: null, ...NOBODY }, item: { key: 'none', trackId: null, segmentId: null, endsAt: null } };
   }
   const item = { key: `log:${last.id}`, trackId: last.trackId, segmentId: last.segmentId, endsAt: last.startedAt! + last.durationSec * 1000 };
@@ -56,16 +60,16 @@ export function onAir(stream: string, now = Date.now()): { now: NowPlaying; item
   const track = last.trackId ? d.select().from(schema.tracks).where(eq(schema.tracks.id, last.trackId)).get() : undefined;
   if (seg?.kind === 'single') return { now: { state: 'episode', title: seg.name, artist: null, episodeId: seg.episodeId, planned: true, startedAt: last.startedAt, segment: null, ...NOBODY }, item };
   const who = last.kind === 'song' ? { addedBy: userName(track?.uploadedBy), segmentOwner: userName(seg?.ownerId) } : NOBODY;
-  return { now: { state: 'music', title: track?.title ?? null, artist: track?.artist ?? null, episodeId: null, planned: false, startedAt: last.startedAt, segment: seg?.name ?? null, ...who }, item };
+  return { now: { state: 'music', title: track?.title ?? null, artist: track?.artist ?? null, episodeId: null, planned: false, startedAt: last.startedAt, segment: webName(seg), ...who }, item };
 }
 
 /** The last songs before the one on air, newest first. */
 export function playedSongs(stream: string, limit = 5, now = Date.now()): PlayedSong[] {
-  const pl = schema.playLog, { item } = onAir(stream, now);
+  const pl = schema.playLog, { item } = onAir(stream, now, true);
   return db().select({ log: pl, track: schema.tracks, seg: schema.segments }).from(pl)
     .innerJoin(schema.tracks, eq(schema.tracks.id, pl.trackId)).leftJoin(schema.segments, eq(schema.segments.id, pl.segmentId))
     .where(and(eq(pl.stream, stream), eq(pl.kind, 'song'), isNotNull(pl.startedAt), ne(pl.id, item.key.startsWith('log:') ? Number(item.key.slice(4)) : 0)))
     .orderBy(desc(pl.startedAt)).limit(limit * 2).all()
     .filter((x) => x.seg?.kind !== 'single').slice(0, limit)
-    .map((x) => ({ title: x.track.title, artist: x.track.artist, startedAt: x.log.startedAt!, segment: x.seg?.name ?? null, addedBy: userName(x.track.uploadedBy), segmentOwner: userName(x.seg?.ownerId) }));
+    .map((x) => ({ title: x.track.title, artist: x.track.artist, startedAt: x.log.startedAt!, segment: webName(x.seg), addedBy: userName(x.track.uploadedBy), segmentOwner: userName(x.seg?.ownerId) }));
 }

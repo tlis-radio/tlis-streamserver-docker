@@ -20,13 +20,13 @@ import { confirmDialog, toast } from './dialogs';
 import RuleDrawer from './RuleDrawer';
 
 type Mode = Segment['orderMode'];
-type Draft = Pick<Segment, 'name' | 'color' | 'jingleEvery' | 'startJingleId' | 'endJingleId' | 'songIds' | 'jingleIds' | 'seqLoop' | 'slots' | 'expireDays' | 'expireTo' | 'folders' | 'dupHidden'>;
+type Draft = Pick<Segment, 'name' | 'color' | 'jingleEvery' | 'startJingleId' | 'endJingleId' | 'songIds' | 'jingleIds' | 'seqLoop' | 'slots' | 'expireDays' | 'expireTo' | 'folders' | 'dupHidden' | 'webHidden'>;
 type Added = Segment['added'];
 /** Songs and jingles added by hand; the ones from a linked folder come and go with the folder. */
 const byHand = (s: Segment, list: number[]) => list.filter((id) => !s.added[id]?.via);
 const draftOf = (s: Segment | null): Draft => s
-  ? { name: s.name, color: s.color, jingleEvery: s.jingleEvery, startJingleId: s.startJingleId, endJingleId: s.endJingleId, songIds: byHand(s, s.songIds), jingleIds: byHand(s, s.jingleIds), seqLoop: s.seqLoop, slots: s.slots, expireDays: s.expireDays, expireTo: s.expireTo, folders: s.folders, dupHidden: s.dupHidden }
-  : { name: '', color: COLORS[Math.floor(Math.random() * (COLORS.length - 2))], jingleEvery: 3, startJingleId: null, endJingleId: null, songIds: [], jingleIds: [], seqLoop: true, slots: [], expireDays: 0, expireTo: null, folders: [], dupHidden: false };
+  ? { name: s.name, color: s.color, jingleEvery: s.jingleEvery, startJingleId: s.startJingleId, endJingleId: s.endJingleId, songIds: byHand(s, s.songIds), jingleIds: byHand(s, s.jingleIds), seqLoop: s.seqLoop, slots: s.slots, expireDays: s.expireDays, expireTo: s.expireTo, folders: s.folders, dupHidden: s.dupHidden, webHidden: s.webHidden }
+  : { name: '', color: COLORS[Math.floor(Math.random() * (COLORS.length - 2))], jingleEvery: 3, startJingleId: null, endJingleId: null, songIds: [], jingleIds: [], seqLoop: true, slots: [], expireDays: 0, expireTo: null, folders: [], dupHidden: false, webHidden: false };
 
 /**
  * Someone else saved the segment while it is open here: their version, plus what was changed here and not saved yet.
@@ -245,6 +245,7 @@ function SegmentDrawer({ seg, segs, segName, tracks, rules, stream, reload, onCr
         <ColorField value={draft.color} disabled={!editable} onChange={(v) => set('color', v)} />
         <input className="field text-base font-semibold flex-1 min-w-[200px]" placeholder={zostava ? 'Názov zostavy' : 'Názov bloku'} autoFocus={!seg} maxLength={60}
           value={draft.name} disabled={!editable || isDefault} onChange={(e) => set('name', e.target.value)} />
+        <Checkbox checked={!draft.webHidden} disabled={!editable} onChange={(v) => set('webHidden', !v)} label={<span title="Či prehrávač na webe ukazuje názov tohto bloku">Názov na webe</span>} />
         <Segmented value={tab} onChange={setTab} options={[
           ...(zostava
             ? [{ value: 'slots' as const, label: `Poradie · ${draft.slots.length}`, icon: faListOl }]
