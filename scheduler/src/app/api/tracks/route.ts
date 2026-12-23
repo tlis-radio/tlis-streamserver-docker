@@ -1,8 +1,9 @@
 import { desc, eq, notInArray } from 'drizzle-orm';
+import fs from 'node:fs';
 import path from 'node:path';
 import { db, schema } from '@/db';
 import { route, requireUser, HttpError } from '@/lib/auth';
-import { AUDIO_EXT, IMAGE_EXT, VIDEO_EXT, fileKind, libraryPath, saveUpload, readTags } from '@/lib/library';
+import { AUDIO_EXT, IMAGE_EXT, VIDEO_EXT, fileKind, libraryPath, saveUpload, readTags, removeFile } from '@/lib/library';
 import { duplicatesOf } from '@/lib/duplicates';
 import { trackOut } from '@/lib/tracks';
 import { cleanGenres, cleanPath, createFolder } from '@/lib/folders';
@@ -36,6 +37,12 @@ export const POST = route(async (req) => {
   if (folder) createFolder(u, folder);
   const rel = libraryPath(kind, name);
   const abs = await saveUpload(req.body, rel);
+  // never keep a file that is not exactly what the browser sent
+  const sent = Number(req.headers.get('content-length'));
+  if (sent && fs.statSync(abs).size !== sent) {
+    removeFile(rel);
+    throw new HttpError(500, 'Súbor sa nenahral celý, skús to znova.');
+  }
   // a picture has no tags and no length; a video has a length
   const tags = what === 'image' ? { durationSec: 0, title: null, artist: null, genres: [] as string[] } : await readTags(abs);
   const row = db().insert(schema.tracks).values({

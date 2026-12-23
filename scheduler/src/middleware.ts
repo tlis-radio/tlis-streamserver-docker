@@ -7,8 +7,9 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
 // /editor/* is only passed on to the editor container (next.config.mjs): the roles below do not concern it, and a
-// big upload must not go through here
-export const config = { runtime: 'nodejs', matcher: ['/((?!editor(?:/|$)).*)'] };
+// big upload must not go through here. /api/tracks takes the library uploads: a request that passes a middleware has its
+// body copied by Next, and a streamed upload then arrives doubled or without its beginning.
+export const config = { runtime: 'nodejs', matcher: ['/((?!editor(?:/|$)|api/tracks$).*)'] };
 
 export function middleware(req: NextRequest) {
   const role = process.env.SCHEDULER_ROLE ?? 'all';
