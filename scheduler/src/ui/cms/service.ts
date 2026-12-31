@@ -1,6 +1,7 @@
 
 // Folded in from cms-web (src/lib/dashboard/dashboard-service.ts): the statistics behind tlis.sk/dashboard.
 // Only the imports differ, so a fix on one side can be carried over to the other.
+import type { LiveRow } from './live';
 import { readItems, aggregate, asset, type RestClient } from './sdk';
 import {
    TrackView,
@@ -1276,25 +1277,9 @@ export class DashboardService {
       }
    }
 
-   // Get all stream listeners
-   async getAllStreamListeners(): Promise<Array<{ id: number; count: number; date_created: string }>> {
-      try {
-         const listeners = await this.client.request<Array<{ id: number; count: number; date_created: string }>>(
-            readItems('stream_listeners', {
-               sort: ['-date_created'],
-               limit: -1,
-            })
-         );
-         return listeners || [];
-      } catch (error) {
-         console.error('Error fetching stream listeners:', error);
-         return [];
-      }
-   }
-
    async getEpisodeStreamStats(): Promise<{
       episodes: Episode[];
-      sessions: Array<{ episode_id: string; session_id: string; date_created: string }>;
+      sessions: LiveRow[];
       episodeShowSlugs: Map<string, string>;
    }> {
       try {
@@ -1307,9 +1292,9 @@ export class DashboardService {
                   limit: -1,
                })
             ),
-            this.client.request<Array<{ episode_id: string; session_id: string; date_created: string }>>(
+            this.client.request<LiveRow[]>(
                readItems('ListeningSessionsStream', {
-                  fields: ['episode_id', 'session_id', 'date_created'],
+                  fields: ['episode_id', 'session_id', 'date_created', 'segments'],
                   limit: -1,
                })
             ),
@@ -1337,115 +1322,5 @@ export class DashboardService {
          console.error('Error fetching episode stream stats:', error);
          return { episodes: [], sessions: [], episodeShowSlugs: new Map() };
       }
-   }
-
-   getStreamListenerInsights(
-      listeners: Array<{ id: number; count: number; date_created: string }>,
-      episodes: Episode[],
-      sessions: Array<{ episode_id: string; session_id: string; date_created: string }>,
-      episodeShowSlugs: Map<string, string> = new Map()
-   ): {
-      lastStream: {
-         start: string;
-         end: string;
-         peakListeners: number;
-         avgListeners: number;
-         uniqueListeners: number;
-         episode: Episode | null;
-         showSlug: string | null;
-      } | null;
-      topEpisodes: Array<{ episode: Episode; uniqueListeners: number; peakListeners: number; showSlug: string | null }>;
-      allTimePeak: { count: number; date: string } | null;
-   } {
-      const LIVE_WINDOW_MS = 2 * 60 * 60 * 1000; // 2 hours
-      const STREAM_GAP_MS = 45 * 60 * 1000; // 45 min gap = separate stream
-
-      const showSlugFor = (episode: Episode | null): string | null =>
-         episode ? episodeShowSlugs.get(String(episode.id)) ?? null : null;
-
-      const uniqueListenersFor = (episodeId: string | number): number =>
-         new Set(sessions.filter((s) => String(s.episode_id) === String(episodeId)).map((s) => s.session_id)).size;
-
-      let allTimePeak: { count: number; date: string } | null = null;
-      listeners.forEach((l) => {
-         if (!allTimePeak || l.count > allTimePeak.count) {
-            allTimePeak = { count: l.count, date: l.date_created };
-         }
-      });
-
-      // Cluster samples chronologically into distinct streams
-      const sorted = [...listeners].sort(
-         (a, b) => new Date(a.date_created).getTime() - new Date(b.date_created).getTime()
-      );
-      const clusters: Array<typeof sorted> = [];
-      sorted.forEach((sample) => {
-         const last = clusters[clusters.length - 1];
-         const lastSample = last?.[last.length - 1];
-         if (
-            last &&
-            lastSample &&
-            new Date(sample.date_created).getTime() - new Date(lastSample.date_created).getTime() <= STREAM_GAP_MS
-         ) {
-            last.push(sample);
-         } else {
-            clusters.push([sample]);
-         }
-      });
-
-      let lastStream = null as ReturnType<DashboardService['getStreamListenerInsights']>['lastStream'];
-      const lastCluster = clusters[clusters.length - 1];
-      if (lastCluster && lastCluster.length > 0) {
-         const start = lastCluster[0].date_created;
-         const end = lastCluster[lastCluster.length - 1].date_created;
-         const peakListeners = Math.max(...lastCluster.map((s) => s.count));
-         const avgListeners = lastCluster.reduce((sum, s) => sum + s.count, 0) / lastCluster.length;
-         const startTime = new Date(start).getTime();
-
-         // Best-matching episode: most recent one scheduled at/just before the
-         // stream start (allowing a little slack for clock drift/late starts).
-         const SLACK_MS = 30 * 60 * 1000;
-         let episode: Episode | null = null;
-         let bestDiff = Infinity;
-         episodes.forEach((ep) => {
-            if (!ep.Date) return;
-            const epTime = new Date(ep.Date).getTime();
-            if (epTime > startTime + SLACK_MS) return;
-            if (epTime < startTime - LIVE_WINDOW_MS) return;
-            const diff = startTime - epTime;
-            if (diff < bestDiff) {
-               bestDiff = diff;
-               episode = ep;
-            }
-         });
-
-         lastStream = {
-            start,
-            end,
-            peakListeners,
-            avgListeners,
-            uniqueListeners: episode ? uniqueListenersFor((episode as Episode).id) : 0,
-            episode,
-            showSlug: showSlugFor(episode),
-         };
-      }
-
-      const topEpisodes = episodes
-         .filter((ep) => ep.Date)
-         .map((ep) => {
-            const epStart = new Date(ep.Date).getTime();
-            const epEnd = epStart + LIVE_WINDOW_MS;
-            const samplesInWindow = listeners.filter((l) => {
-               const t = new Date(l.date_created).getTime();
-               return t >= epStart && t <= epEnd;
-            });
-            const peakListeners = samplesInWindow.length > 0 ? Math.max(...samplesInWindow.map((s) => s.count)) : 0;
-            const uniqueListeners = uniqueListenersFor(ep.id);
-            return { episode: ep, uniqueListeners, peakListeners, showSlug: showSlugFor(ep) };
-         })
-         .filter((stat) => stat.uniqueListeners > 0 || stat.peakListeners > 0)
-         .sort((a, b) => b.uniqueListeners - a.uniqueListeners || b.peakListeners - a.peakListeners)
-         .slice(0, 5);
-
-      return { lastStream, topEpisodes, allTimePeak };
    }
 }

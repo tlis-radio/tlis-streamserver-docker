@@ -1,5 +1,5 @@
 'use client';
-// Naživo na webe: how many people had the live player on tlis.sk open (samples the website stores in the CMS),
+// Relácie naživo: how many people heard a show live on tlis.sk (worked out in live.ts from their listening sessions),
 // the last broadcast and the best live episodes. Icecast's own numbers are under Poslucháči streamu.
 import { useEffect, useMemo, useState } from 'react';
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
@@ -7,6 +7,7 @@ import { Card, Cover, Empty, Loading, PageBar, Pills, Row, Rows, Stat, Stats, Ti
 import { useNav } from '../nav';
 import { asset, thumb } from './client';
 import { day, service } from './data';
+import { liveSeries, liveStats, type LiveRow } from './live';
 import type { Episode } from './types';
 
 type Range = '1h' | '24h' | '7d' | '30d' | 'all';
@@ -15,31 +16,17 @@ const SPAN: Record<Range, number> = { '1h': 3_600_000, '24h': 86_400_000, '7d': 
 // one point = the most listeners at once within: a minute, half an hour, an hour, four hours, a day
 const STEP: Record<Range, number> = { '1h': 60_000, '24h': 1_800_000, '7d': 3_600_000, '30d': 4 * 3_600_000, all: 86_400_000 };
 
-type Sample = { id: number; count: number; date_created: string };
-type Session = { episode_id: string; session_id: string; date_created: string };
-
 export default function WebStreamView() {
   const nav = useNav();
-  const [range, setRange] = useState<Range>('24h');
-  const [d, setD] = useState<{ samples: Sample[]; episodes: Episode[]; sessions: Session[]; slugs: Map<string, string> } | null>(null);
+  const [range, setRange] = useState<Range>('7d');
+  const [d, setD] = useState<{ episodes: Episode[]; sessions: LiveRow[]; slugs: Map<string, string> } | null>(null);
   useEffect(() => {
-    Promise.all([service.getAllStreamListeners(), service.getEpisodeStreamStats()])
-      .then(([samples, st]) => setD({ samples, episodes: st.episodes, sessions: st.sessions, slugs: st.episodeShowSlugs }));
+    service.getEpisodeStreamStats().then((st) => setD({ episodes: st.episodes, sessions: st.sessions, slugs: st.episodeShowSlugs }));
   }, []);
 
-  const insights = useMemo(() => (d ? service.getStreamListenerInsights(d.samples, d.episodes, d.sessions, d.slugs) : null), [d]);
-  const series = useMemo(() => {
-    const buckets = new Map<number, number>();
-    const now = Date.now(), tz = new Date().getTimezoneOffset() * 60_000;
-    (d?.samples ?? []).forEach((s) => {
-      const t = new Date(s.date_created).getTime();
-      if (now - t > SPAN[range]) return;
-      // local-time buckets, so a day starts at midnight here
-      const k = Math.floor((t - tz) / STEP[range]) * STEP[range] + tz;
-      buckets.set(k, Math.max(buckets.get(k) ?? 0, s.count));
-    });
-    return [...buckets.entries()].map(([at, listeners]) => ({ at, listeners })).sort((a, b) => a.at - b.at);
-  }, [d, range]);
+  const insights = useMemo(() => (d ? liveStats(d.sessions, d.episodes, d.slugs) : null), [d]);
+  // local-time buckets (the offset), so a day starts at midnight here
+  const series = useMemo(() => liveSeries(insights?.samples ?? [], STEP[range], Date.now() - SPAN[range], new Date().getTimezoneOffset() * 60_000), [insights, range]);
 
   const tick = (t: number) => new Date(t).toLocaleString('sk-SK', range === '1h' || range === '24h' ? { hour: '2-digit', minute: '2-digit' } : { month: 'short', day: 'numeric', ...(range === '7d' && { hour: '2-digit' }) });
   const peak = series.length ? Math.max(...series.map((p) => p.listeners)) : null;
@@ -49,8 +36,8 @@ export default function WebStreamView() {
 
   return (
     <>
-      <PageBar title="Naživo na webe"><Pills value={range} options={RANGES} onChange={setRange} /></PageBar>
-      {!d ? <Loading text="Načítavam poslucháčov vysielania…" /> : !d.samples.length ? <Card><Empty>Zatiaľ nie sú dáta o poslucháčoch vysielania.</Empty></Card> : (
+      <PageBar title="Relácie naživo"><Pills value={range} options={RANGES} onChange={setRange} /></PageBar>
+      {!d ? <Loading text="Načítavam poslucháčov vysielania…" /> : !insights?.samples.length ? <Card><Empty>Zatiaľ nikto nepočúval reláciu naživo na webe.</Empty></Card> : (
         <>
           <Stats className="md:grid-cols-3">
             <Stat label="Najviac naraz vo zvolenom období" tone="blue" value={peak ?? '—'} />
@@ -58,7 +45,7 @@ export default function WebStreamView() {
             <Stat label="Posledné vysielanie" tone="red" value={last ? last.episode?.Title ?? day(last.start) : '—'} sub={last ? day(last.start) : undefined} />
           </Stats>
 
-          <Card className="mb-3" title="Poslucháči v čase">
+          <Card className="mb-3" title="Poslucháči relácií na webe">
             {series.length ? (
               <ResponsiveContainer width="100%" height={300}>
                 <LineChart data={series}>

@@ -32,7 +32,7 @@ export const VIEWS: Partial<Record<View, { label: string; icon: IconDefinition; 
   shows: { label: 'Relácie', icon: faMicrophone },
   audience: { label: 'Poslucháči webu', icon: faUsers },
   shares: { label: 'Zdieľania', icon: faShareNodes },
-  webstream: { label: 'Naživo na webe', icon: faSatelliteDish },
+  webstream: { label: 'Relácie naživo', icon: faSatelliteDish },
   mounts: { label: 'Mountpointy', icon: faTowerBroadcast },
   library: { label: 'Knižnica', icon: faMusic },
   replay: { label: 'Záznamy', icon: faClockRotateLeft },

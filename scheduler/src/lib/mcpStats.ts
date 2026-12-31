@@ -16,6 +16,7 @@ import { stationStatus } from './station';
 import { streamOf } from './streams';
 import { EDGES, HOSTS, NODES, OTHERS } from '@/ui/infra';
 import { countQualifiedListensForEpisode, estimateEpisodeDurationSeconds } from '@/ui/cms/metrics';
+import { liveStats } from '@/ui/cms/live';
 import type { ShowStat } from '@/ui/cms/stats';
 
 type Json = Record<string, unknown>;
@@ -273,14 +274,14 @@ export const STAT_TOOLS: Tool[] = [
   },
   {
     name: 'get_web_live_stats',
-    description: 'Screen "Naživo na webe": how many people had the live player on tlis.sk open. The highest count ever, the last broadcast (peak, average, distinct listeners, matched episode), the best live episodes, and the daily peak for the last N days (default 30). Icecast\'s own numbers are in get_listener_stats.',
+    description: 'Screen "Relácie naživo": how many people heard a show live on tlis.sk (music between shows is not counted). The highest count ever, the last broadcast (peak, average, distinct listeners, matched episode), the best live episodes, and the daily peak for the last N days (default 30). Icecast\'s own numbers are in get_listener_stats.',
     inputSchema: { type: 'object', properties: { days: num } },
     run: async (_u, a) => {
       const s = cmsService();
-      const [samples, st] = await Promise.all([s.getAllStreamListeners(), s.getEpisodeStreamStats()]);
-      const i = s.getStreamListenerInsights(samples, st.episodes, st.sessions, st.episodeShowSlugs);
+      const st = await s.getEpisodeStreamStats();
+      const i = liveStats(st.sessions, st.episodes, st.episodeShowSlugs);
       const from = Date.now() - limitOf(a.days, 30, 365) * 86_400_000, daily = new Map<string, number>();
-      samples.forEach((x) => { if (new Date(x.date_created).getTime() < from) return; const d = x.date_created.slice(0, 10); daily.set(d, Math.max(daily.get(d) ?? 0, x.count)); });
+      i.samples.forEach((x) => { if (x.at < from) return; const d = new Date(x.at).toISOString().slice(0, 10); daily.set(d, Math.max(daily.get(d) ?? 0, x.count)); });
       return {
         allTimePeak: i.allTimePeak,
         lastBroadcast: i.lastStream && { start: i.lastStream.start, end: i.lastStream.end, peak: i.lastStream.peakListeners, average: round(i.lastStream.avgListeners), distinctListeners: i.lastStream.uniqueListeners, episode: i.lastStream.episode?.Title ?? null, episodeId: i.lastStream.episode?.id ?? null },
