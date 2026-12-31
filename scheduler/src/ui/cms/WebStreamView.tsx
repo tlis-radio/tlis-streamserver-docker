@@ -18,7 +18,7 @@ const STEP: Record<Range, number> = { '1h': 60_000, '24h': 1_800_000, '7d': 3_60
 
 export default function WebStreamView() {
   const nav = useNav();
-  const [range, setRange] = useState<Range>('7d');
+  const [range, setRange] = useState<Range>('30d');
   const [d, setD] = useState<{ episodes: Episode[]; sessions: LiveRow[]; slugs: Map<string, string> } | null>(null);
   useEffect(() => {
     service.getEpisodeStreamStats().then((st) => setD({ episodes: st.episodes, sessions: st.sessions, slugs: st.episodeShowSlugs }));
