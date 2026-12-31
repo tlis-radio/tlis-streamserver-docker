@@ -302,7 +302,7 @@ type "zostava" instead makes a Zostava: ${ZOSTAVA_HINT}`,
   },
   {
     name: 'get_listener_stats',
-    description: 'Listener statistics for the last N days (1–90): live listeners, humans over time, per day (unique, hours, average, peak, bots), per segment, detected bots. IPs are masked unless your role may see them. web = listeners of the stream on the website: now, unique, hours, plays, failed starts, and per song / show and per blok how many heard it, for how long and how many switched off during it (left).',
+    description: 'Listener statistics for the last N days (1–90): live listeners, humans over time, per day (unique, hours, average, peak, bots), per segment, detected bots. IPs are masked unless your role may see them. offNow and off in the series = people connected who are not on the website (radio apps, the mp3 address). web = listeners of the stream on the website: now, unique, hours, plays, failed starts, and per song / show and per blok how many heard it, for how long and how many switched off during it (left).',
     inputSchema: { type: 'object', properties: { days: num } },
     run: (u, a) => {
       const s = listenerStats({ days: Math.min(90, Math.max(1, Number(a.days) || 1)), fullIps: u.viewIps });

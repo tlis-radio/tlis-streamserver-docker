@@ -213,12 +213,20 @@ export function listenerStats(opts: { days: number; fullIps: boolean }) {
     const p = perPoll.get(s.at) ?? { humans: 0, total: 0, segment: s.segment };
     p.humans += s.humans; p.total += s.total; perPoll.set(s.at, p);
   }
-  const buckets = new Map<number, { humans: number; total: number }>();
-  for (const [at, p] of perPoll) {
+  // off = people connected to Icecast whom no player on the website reported: radio apps, catalogs, the mp3 address.
+  // Unknown (null) before the website started reporting.
+  const times = [...perPoll.keys()].sort((a, b) => a - b);
+  const onWeb = webOn(times, from - WEB_AFTER);
+  const reportsFrom = d.select({ at: schema.webListens.startedAt }).from(schema.webListens).orderBy(schema.webListens.id).limit(1).get()?.at ?? Infinity;
+  const buckets = new Map<number, { humans: number; total: number; off: number | null }>();
+  times.forEach((at, i) => {
+    const p = perPoll.get(at)!;
     const k = Math.floor(at / bucket) * bucket;
-    const b = buckets.get(k) ?? { humans: 0, total: 0 };
-    b.humans = Math.max(b.humans, p.humans); b.total = Math.max(b.total, p.total); buckets.set(k, b);
-  }
+    const b = buckets.get(k) ?? { humans: 0, total: 0, off: null };
+    b.humans = Math.max(b.humans, p.humans); b.total = Math.max(b.total, p.total);
+    if (at >= reportsFrom) b.off = Math.max(b.off ?? 0, p.humans - onWeb[i]);
+    buckets.set(k, b);
+  });
   const series = [...buckets].sort((a, b) => a[0] - b[0]).map(([at, b]) => ({ at, ...b }));
 
   // per segment: average humans while it was on air
@@ -256,7 +264,27 @@ export function listenerStats(opts: { days: number; fullIps: boolean }) {
     .orderBy(desc(schema.listeners.totalSec)).limit(50).all()
     .map((l) => ({ id: l.id, ip: ip(l.ip), userAgent: l.userAgent, sessions: l.sessions, hours: Math.round(l.totalSec / 360) / 10, reason: l.botReason, override: l.override, lastSeen: l.lastSeen }));
 
-  return { live, series, bucket, segments, daily, bots, mounts: mounts() };
+  const liveHumans = live.filter((l) => !l.isBot).length;
+  const offNow = Math.max(0, liveHumans - webOn([now], now - WEB_AFTER)[0]);
+
+  return { live, offNow, series, bucket, segments, daily, bots, mounts: mounts() };
+}
+
+// A player on the website beats about every 15 s and we poll Icecast every 30 s: this much either side still counts.
+const WEB_BEFORE = 20_000;
+const WEB_AFTER = 30_000;
+
+/** How many players on the website were on at each of these moments (ascending), from their own reports. */
+function webOn(times: number[], from: number): number[] {
+  const wl = schema.webListens;
+  const rows = db().select({ session: wl.session, start: wl.startedAt, end: wl.lastSeen }).from(wl)
+    .where(gte(wl.lastSeen, from)).all().sort((a, b) => a.start - b.start);
+  let next = 0, on: typeof rows = [];
+  return times.map((at) => {
+    while (next < rows.length && rows[next].start - WEB_BEFORE <= at) on.push(rows[next++]);
+    on = on.filter((x) => x.end + WEB_AFTER >= at);
+    return new Set(on.map((x) => x.session)).size;
+  });
 }
 
 export function setOverride(listenerId: number, override: 'human' | 'bot' | null) {

@@ -7,8 +7,8 @@ import { Card, DataTable, Empty, ErrorBox, PageBar, Pills, Row, Stat, Stats, Tit
 
 interface Live { sessionId: number; listenerId: number; mount: string; ip: string; userAgent: string; since: number; sessions: number; isBot: boolean; botReason: string | null; override: 'human' | 'bot' | null }
 interface Stats {
-  live: Live[];
-  series: { at: number; humans: number; total: number }[]; bucket: number;
+  live: Live[]; offNow: number;
+  series: { at: number; humans: number; total: number; off: number | null }[]; bucket: number;
   segments: { name: string; avg: number; peak: number; minutes: number }[];
   daily: { day: number; listeners: number; hours: number; avgMin: number; peak: number; bots: number }[];
   bots: { id: number; ip: string; userAgent: string; sessions: number; hours: number; reason: string | null; override: string | null; lastSeen: number }[];
@@ -90,8 +90,9 @@ export default function ListenersView({ me }: { me: Me }) {
       <PageBar title="Poslucháči streamu"><Pills value={days} options={RANGES} onChange={setDays} /></PageBar>
       <ErrorBox>{err}</ErrorBox>
 
-      <Stats className="md:grid-cols-5">
+      <Stats className="md:grid-cols-3 xl:grid-cols-6">
         <Stat label="Práve počúva" value={s ? humansNow : '…'} tone="blue" />
+        <Stat label="Z toho mimo webu" value={s?.offNow ?? '…'} tone="orange" />
         <Stat label="Boti práve teraz" value={s ? s.live.length - humansNow : '…'} />
         <Stat label="Dnes unikátnych" value={today?.listeners ?? '—'} tone="purple" />
         <Stat label="Dnes hodín počúvania" value={today?.hours ?? '—'} tone="orange" />
@@ -99,7 +100,7 @@ export default function ListenersView({ me }: { me: Me }) {
       </Stats>
 
       <div className="grid grid-cols-1 xl:grid-cols-5 gap-3 mb-3 items-start">
-        <Card className="xl:col-span-3" title="Poslucháči v čase" hint="Najviac súbežných poslucháčov v danom úseku. Boti sú v sivej čiare navyše.">
+        <Card className="xl:col-span-3" title="Poslucháči v čase" hint="Najviac súbežných v danom úseku. Oranžová: ľudia mimo webu. Sivá: aj s botmi.">
           {s && s.series.length > 1 ? (
             <ResponsiveContainer width="100%" height={300}>
               <LineChart data={s.series}>
@@ -110,6 +111,7 @@ export default function ListenersView({ me }: { me: Me }) {
                 <Legend wrapperStyle={{ fontSize: 12 }} />
                 <Line type="monotone" dataKey="humans" stroke={chart.color.blue} name="Ľudia" strokeWidth={2} dot={false} />
                 <Line type="monotone" dataKey="total" stroke={chart.color.gray} name="Všetky spojenia" strokeWidth={1.5} dot={false} />
+                <Line type="monotone" dataKey="off" stroke={chart.color.amber} name="Mimo webu" strokeWidth={2} dot={false} />
               </LineChart>
             </ResponsiveContainer>
           ) : <Empty>Pre zvolené obdobie nie sú dostupné žiadne dáta.</Empty>}
